@@ -145,3 +145,41 @@ class TestLedger:
         assert SqlTarget(engine).completed_file_exists("a.csv") is True
         sql = sql_text(engine)
         assert "COMPLETED_WITH_REJECTS" in sql
+
+
+class TestPublishWithExpected:
+    """H4: العد والكتابة في ترانزاكشن واحدة، والترويسة بتتكتب مرة واحدة."""
+
+    def test_count_and_insert_share_one_transaction(self):
+        engine = FakeEngine(columns={}, count_value=3, insert_rowcount=3)
+        expected, inserted = SqlTarget(engine).publish_with_expected(
+            "TBL_X", "STG_X", "TBL_X", ["CBR", "SYS_HASH"])
+
+        assert (expected, inserted) == (3, 3)
+        text_sql = sql_text(engine)
+        # جملة العد بقت جوه نفس الاتصال (مفيش اتصال تاني للعد)
+        assert "SELECT COUNT(*)" in text_sql
+        assert "INSERT INTO" in text_sql
+        # العد بياخد نفس القفل اللي الكتابة بتاخده
+        assert text_sql.count("WITH (UPDLOCK, HOLDLOCK)") >= 2
+
+    def test_publish_still_returns_only_the_inserted_count(self):
+        engine = FakeEngine(columns={}, count_value=2, insert_rowcount=2)
+        assert SqlTarget(engine).publish("TBL_X", "STG_X", "TBL_X", ["CBR", "SYS_HASH"]) == 2
+
+    def test_unknown_rowcount_returns_expected_and_none(self):
+        engine = FakeEngine(columns={}, count_value=5, insert_rowcount=-1)
+        expected, inserted = SqlTarget(engine).publish_with_expected(
+            "TBL_X", "STG_X", "TBL_X", ["CBR", "SYS_HASH"])
+        assert expected == 5
+        assert inserted is None
+
+    def test_the_decor_row_is_inserted_only_if_absent(self):
+        engine = FakeEngine(columns={})
+        SqlTarget(engine).insert_decor_row("TBL_X", {"CBR": "BR", "SYS_HASH": "HEADER_DECOR_ARABIC_ONLY"})
+
+        statement, params = engine.statements[-1]
+        assert "NOT EXISTS" in statement
+        assert "WITH (UPDLOCK, HOLDLOCK)" in statement
+        assert params["header_hash"] == "HEADER_DECOR_ARABIC_ONLY"
+        assert "HEADER_DECOR_ARABIC_ONLY" not in statement  # القيمة parameter مش نص

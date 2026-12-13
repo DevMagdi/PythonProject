@@ -222,8 +222,17 @@ class SqlTarget:
             f"({', '.join(quote_identifier(c) for c in columns)}) VALUES ({placeholders})"
         )
         bind_values = {f"v{index}": values_by_column[column] for index, column in enumerate(columns)}
+        header_hash = values_by_column.get("SYS_HASH") or "HEADER_DECOR_ARABIC_ONLY"
+        bind_values["header_hash"] = header_hash
+        # مش بنكتب صف الترويسة مرتين: الشرط والقفل في نفس الجملة، فلو مستخدمين
+        # بدأوا على جدول فاضي في نفس اللحظة واحد بس بيكتب
+        guarded_sql = (
+            sql
+            + f" WHERE NOT EXISTS (SELECT 1 FROM {quote_identifier(table)} WITH (UPDLOCK, HOLDLOCK) "
+              "WHERE SYS_HASH = :header_hash)"
+        )
         with self.engine.begin() as conn:
-            conn.execute(text(sql), bind_values)
+            conn.execute(text(guarded_sql), bind_values)
 
     # --------------------------------------------------------
     # الترحيل (staging) والنشر
@@ -250,16 +259,20 @@ class SqlTarget:
             f"WHERE M.DESTINATION = :dest AND M.SYS_HASH = S.SYS_HASH)"
         )
 
-    def count_new(self, staging_table, destination, columns):
-        """عدد الصفوف الجديدة اللي هتتكتب فعلاً (بدون تكرار داخل نفس الشيت)."""
+    def _count_rows_sql(self, staging_table, columns, lock):
+        """جملة عد الصفوف الجديدة (بصفر أو بقفل على الفهرس)."""
         cols = ", ".join(quote_identifier(c) for c in columns)
-        sql = f"""
+        return f"""
             SELECT COUNT(*) FROM (
                 SELECT DISTINCT {cols}, S.SYS_HASH
                 FROM {quote_identifier(staging_table)} AS S
-                WHERE {self._new_rows_filter(staging_table)}
+                WHERE {self._new_rows_filter(staging_table, lock=lock)}
             ) AS T
         """  # noqa: sql-safe: _new_rows_filter بترجّع ثوابت وparameters مربوطة بس
+
+    def count_new(self, staging_table, destination, columns):
+        """عدد الصفوف الجديدة اللي هتتكتب فعلاً (بدون تكرار داخل نفس الشيت)."""
+        sql = self._count_rows_sql(staging_table, columns, lock=False)
         with self.engine.connect() as conn:
             return int(conn.execute(text(sql), {"dest": destination}).scalar() or 0)
 
@@ -267,13 +280,26 @@ class SqlTarget:
         """
         ينشر الصفوف الجديدة في جدول الوجهة ويسجلها في الفهرس — ترانزاكشن واحدة.
 
+        يرجّع عدد الصفوف المكتوبة فعلاً، أو None لو السيرفر مابلّغش بالعدد.
+        """
+        _expected, inserted = self.publish_with_expected(table, staging_table, destination, columns)
+        return inserted
+
+    def publish_with_expected(self, table, staging_table, destination, columns):
+        """
+        ينشر الصفوف ويرجّع (المتوقع، المكتوب) — الاتنين من **نفس الترانزاكشن**.
+
+        ليه: لو العد اتحسب في اتصال تاني قبل القفل، المستخدم التاني بيشوف
+        الصفوف "جديدة" (مش متسجلة في الفهرس لسه)، وبعد القفل بيكتب صفر، فيسجل
+        فرق بين المتوقع والمكتوب ويكتب في التقرير إنها صفوف مكررة — وده غلط.
+        العد جوه نفس الترانزاكشن بيشوف الفهرس بعد القفل، فالرقمين بيتفقوا.
+
         التشغيل المتزامن: الفلتر بياخد قفل مدى على الفهرس بتاع نفس الوجهة،
         فأول تشغيل بيسجل الصفوف والتاني بيتخطاها بدل ما يكررها، والتعارض
         المؤقت (deadlock) بيتعاد تلقائياً بدل ما يفشل التشغيل.
-
-        يرجّع عدد الصفوف المكتوبة فعلاً، أو None لو السيرفر مابلّغش بالعدد.
         """
         cols = ", ".join(quote_identifier(c) for c in columns)
+        count_rows = self._count_rows_sql(staging_table, columns, lock=True)
         insert_rows = f"""
             INSERT INTO {quote_identifier(table)} ({cols})
             SELECT DISTINCT {cols}
@@ -289,14 +315,19 @@ class SqlTarget:
 
         def _publish_once():
             with self.engine.begin() as conn:
+                # العد والقفل والكتابة في ترانزاكشن واحدة
+                expected = int(conn.execute(text(count_rows), {"dest": destination}).scalar() or 0)
                 result = conn.execute(text(insert_rows), {"dest": destination})
                 conn.execute(text(insert_index), {"dest": destination})
-                return result.rowcount
+                return expected, result.rowcount
 
-        inserted = self._retry(_publish_once, label="publish")
+        result = self._retry(_publish_once, label="publish")
+        if result is None:
+            return None, None
+        expected, inserted = result
         if inserted is None or inserted < 0:
-            return None  # السيرفر مابلّغش بعدد الصفوف
-        return int(inserted)
+            return expected, None  # السيرفر مابلّغش بعدد الصفوف
+        return expected, int(inserted)
 
     def drop_table_if_exists(self, table):
         with self.engine.begin() as conn:
