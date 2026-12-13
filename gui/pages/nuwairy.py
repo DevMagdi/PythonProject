@@ -20,6 +20,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+import statement_balance
 from utils import safe_table
 from bidi.algorithm import get_display
 from PIL import Image
@@ -356,6 +357,14 @@ class NuwairyPage(LegacyInquiryPage):
 
         self.sheet.set_column_widths([120, 460, 130, 130, 150, 180, 170, 140, 90, 90, 200])
 
+        # سطر الحقيقة تحت الجدول: عدد الحركات والإجماليات والرصيد الختامي.
+        # مفيش سقف صامت: لو الكشف أطول من المعروض، السطر بيقولها بالأرقام.
+        self.lbl_statement_summary = ctk.CTkLabel(
+            parent, text="", font=("Segoe UI", 12, "bold"), text_color=TEXT_MUTED,
+            justify="right", anchor="e",
+        )
+        self.lbl_statement_summary.pack(side="bottom", fill="x", padx=6, pady=(6, 0))
+
         self.sheet.pack(fill="both", expand=True)
 
     def nuwairy_fetch_accounts(self, event=None):
@@ -687,48 +696,41 @@ class NuwairyPage(LegacyInquiryPage):
             # =========================================================
             if date_from_val:
                 try:
-                    # 🔥 تعديل: ضفنا ndatm للـ SELECT و ORDER BY عشان نحسب الرصيد حركة بحركة صح
-                    bal_query = f"""
-                                    SELECT ncod1, namt, ndatm
-                                    FROM {table_name}
-                                    WHERE NCLNT = :client_no 
-                                      AND ngl = :acc_code 
-                                      AND ncur = :curr_code 
-                                      AND ndatm < :date_from
-                                    ORDER BY ndatm ASC
-                                """
+                    # الجزء اللي قبل أو في 2016-06-30 بس هو اللي بيتقري صف صف،
+                    # لأن تصفير المكشوف بيعتمد على ترتيب الحركات. باقي التاريخ
+                    # بيتجمع في SQL في صف واحد بدل ما يتقري كله في بايثون.
                     bal_params = {"client_no": client_no, "acc_code": str(acc_type_code),
                                   "curr_code": str(currency_code), "date_from": date_from_val}
 
                     with engine.connect() as conn:
-                        bal_df = pd.read_sql(text(bal_query), conn, params=bal_params)
+                        hist_df = pd.read_sql(
+                            text(statement_balance.history_floor_query(table_name)), conn, params=bal_params
+                        )
+                        agg_row = None
+                        if str(date_from_val).strip() > statement_balance.CUTOFF:
+                            agg_row = conn.execute(
+                                text(statement_balance.history_totals_query(table_name)), bal_params
+                            ).fetchone()
+
+                    actual_opening_balance = statement_balance.opening_balance_records(
+                        hist_df.itertuples(index=False)
+                    )
 
                     debug_total_in = 0.0
                     debug_total_out = 0.0
+                    for r_bal in hist_df.itertuples(index=False):
+                        credit_part, debit_part = statement_balance.credit_debit(
+                            getattr(r_bal, "ncod1", ""), getattr(r_bal, "namt", 0.0)
+                        )
+                        debug_total_in += credit_part
+                        debug_total_out += debit_part
 
-                    for r_bal in bal_df.itertuples(index=False):
-                        t_code = str(getattr(r_bal, "ncod1", "")).strip()
-                        t_amt = float(getattr(r_bal, "namt", 0.0) or 0.0)
-                        t_ndatm = str(getattr(r_bal, "ndatm", "")).strip() # 🔥 استخراج التاريخ
-                        amt_abs = abs(t_amt)
-
-                        if t_code in ("3", "4"):  # خصم
-                            actual_opening_balance -= amt_abs
-                            debug_total_out += amt_abs
-                        elif t_code in ("1", "2"):  # إضافة
-                            actual_opening_balance += amt_abs
-                            debug_total_in += amt_abs
-                        else:
-                            if t_amt < 0:
-                                actual_opening_balance -= amt_abs
-                                debug_total_out += amt_abs
-                            else:
-                                actual_opening_balance += amt_abs
-                                debug_total_in += amt_abs
-
-                        # 🔥 تعديل تصفير المكشوف: لو الرصيد الافتتاحي نزل سالب قبل أو في 30-6 بنصفره
-                        if actual_opening_balance < 0 and t_ndatm <= '20160630':
-                            actual_opening_balance = 0.0
+                    if agg_row is not None:
+                        actual_opening_balance = statement_balance.opening_balance_from_totals(
+                            actual_opening_balance, agg_row[0]
+                        )
+                        debug_total_in += float(agg_row[1] or 0.0)
+                        debug_total_out += float(agg_row[2] or 0.0)
 
                     if hasattr(self, 'sys_logger'):
                         self.sys_logger.log(
@@ -741,23 +743,16 @@ class NuwairyPage(LegacyInquiryPage):
             # نهاية التدخل الجراحي الموحد
             # =========================================================
 
-            query = f"""
-                SELECT TOP 5000 ngl, ncur, ndatm, nbian, namt, ncod1, nsb, nseq, ncod2
-                FROM {table_name}
-                WHERE NCLNT = :client_no 
-                  AND ngl = :acc_code 
-                  AND ncur = :curr_code
-            """
+            # كل الحركات المطابقة، بدون TOP: الرصيد لازم يتحسب على الكشف كله.
+            query = statement_balance.movements_query(
+                table_name, bool(date_from_val), bool(date_to_val)
+            )
             params_dict = {"client_no": client_no, "acc_code": str(acc_type_code), "curr_code": str(currency_code)}
 
             if date_from_val:
-                query += " AND ndatm >= :date_from"
                 params_dict["date_from"] = date_from_val
             if date_to_val:
-                query += " AND ndatm <= :date_to"
                 params_dict["date_to"] = date_to_val
-
-            query += " ORDER BY ndatm ASC"
 
             with engine.connect() as conn:
                 view_df = pd.read_sql(text(query), conn, params=params_dict)
@@ -770,6 +765,8 @@ class NuwairyPage(LegacyInquiryPage):
                 if hasattr(self, "sheet"):
                     self.after(0, lambda: self.sheet.set_sheet_data([], reset_col_positions=False,
                                                                     reset_row_positions=True))
+                if hasattr(self, "lbl_statement_summary"):
+                    self.after(0, lambda: self.lbl_statement_summary.configure(text="لا توجد حركات مطابقة"))
                 return
 
             view_df["nbian"] = view_df["nbian"].fillna("").astype(str).str.strip()
@@ -786,83 +783,17 @@ class NuwairyPage(LegacyInquiryPage):
             trx_map = getattr(self, "trx_code_to_name", {})
             acc_map = getattr(self, "acc_code_to_name", {})
             add_map = getattr(self, "add_code_to_name", {})
-            rows_data = []
+            rows_data = statement_balance.rows_from_records(
+                view_df.itertuples(index=False), trx_map, acc_map, add_map
+            )
+            statement_balance.sort_rows(rows_data)
 
-            for r in view_df.itertuples(index=False):
-                ndatm = str(getattr(r, "ndatm", "")).strip()
-                ndatm_fmt = f"{ndatm[:4]}-{ndatm[4:6]}-{ndatm[6:]}" if len(ndatm) == 8 and ndatm.isdigit() else ndatm
-
-                trx_code = str(getattr(r, "ncod1", "")).strip()
-                trx_name = str(trx_map.get(trx_code, trx_code) or "").strip()
-                ncod2_val = str(getattr(r, "ncod2", "")).strip()
-                doc_name = str(add_map.get(ncod2_val, "")).strip()
-
-                amt = float(getattr(r, "namt", 0.0))
-                amt_abs = abs(amt)
-
-                if trx_code in ("3", "4"):
-                    credit, debit = 0.0, amt_abs
-                elif trx_code in ("1", "2"):
-                    credit, debit = amt_abs, 0.0
-                else:
-                    credit, debit = (0.0, amt_abs) if amt < 0 else (amt_abs, 0.0)
-
-                rows_data.append({
-                    'ndatm_raw': ndatm,
-                    'ndatm_fmt': ndatm_fmt,
-                    'desc': getattr(r, "nbian", ""),
-                    'credit': credit,
-                    'debit': debit,
-                    'trx_name': trx_name,
-                    'doc_code': ncod2_val,
-                    'gl_main_name': acc_map.get(str(getattr(r, "ngl", "")).strip(), str(getattr(r, "ngl", "")).strip()),
-                    'gl_sub': str(getattr(r, "nsb", "")).strip(),
-                    'nseq': str(getattr(r, "nseq", "")).strip(),
-                    'doc_name': doc_name
-                })
-
-            rows_data.sort(key=lambda x: (
-                x['ndatm_raw'],
-                x['debit'] > 0,
-                max(x['credit'], x['debit'])
-            ))
-
-            running_balance = actual_opening_balance
-            passed_cutoff = True if (date_from_val and date_from_val > '20160630') else False
-
-            final_rows_data = []
-
-            for item in rows_data:
-                if not passed_cutoff and item['ndatm_raw'] > '20160630':
-                    settlement_row = {
-                        'ndatm_raw': '20160630',
-                        'ndatm_fmt': '2016-06-30',
-                        'desc': 'رصيد منقول (PBAL)',
-                        'credit': 0.0,
-                        'debit': 0.0,
-                        'trx_name': 'تسوية',
-                        'gl_main_name': '',
-                        'gl_sub': '',
-                        'nseq': '',
-                        'doc_code': '',
-                        'doc_name': '',
-                        'balance': pbal_val
-                    }
-                    final_rows_data.append(settlement_row)
-                    running_balance = pbal_val
-                    passed_cutoff = True
-
-                running_balance += item['credit'] - item['debit']
-
-                # 🔥 تعديل تصفير المكشوف: لو الرصيد نزل بالسالب جوه كشف الحساب نفسه قبل 30-06-2016
-                if running_balance < 0 and item['ndatm_raw'] <= '20160630':
-                    running_balance = 0.0
-
-                item['balance'] = running_balance
-                final_rows_data.append(item)
-
+            # الرصيد الجاري على كل الحركات (وسطر «رصيد منقول» عند 2016-06-30)
             opening_balance = actual_opening_balance
-            rows_data = final_rows_data
+            rows_data = statement_balance.build_statement_rows(
+                rows_data, opening_balance, pbal_val, date_from_val
+            )
+            statement_totals = statement_balance.totals(rows_data)
 
             def fmt_money(x: float) -> str:
                 return f"{x:,.2f}" if x != 0.0 else ""
@@ -886,6 +817,10 @@ class NuwairyPage(LegacyInquiryPage):
             if not hasattr(self, "sheet"): return
             self.after(0, lambda: self.sheet.set_sheet_data(rows, reset_col_positions=False, reset_row_positions=True))
 
+            summary = self._statement_summary_text(statement_totals)
+            if hasattr(self, "lbl_statement_summary"):
+                self.after(0, lambda text=summary: self.lbl_statement_summary.configure(text=text))
+
             self.nuwairy_last_rows = rows
             self.nuwairy_last_meta = {
                 "client_no": client_no,
@@ -897,7 +832,12 @@ class NuwairyPage(LegacyInquiryPage):
                 "date_to": self.ent_date_to.get().strip() if hasattr(self, "ent_date_to") else "",
                 "client_info": self.lbl_branch_info.cget("text") if hasattr(self, "lbl_branch_info") else "",
                 "opening_balance": f"{opening_balance:,.2f}",
-                "balance_2017": f"{balance_2017_val:,.2f}"
+                "balance_2017": f"{balance_2017_val:,.2f}",
+                "row_count": statement_totals["count"],
+                "credit_total": f"{statement_totals['credit_total']:,.2f}",
+                "debit_total": f"{statement_totals['debit_total']:,.2f}",
+                "closing_balance": f"{statement_totals['closing_balance']:,.2f}",
+                "shown_rows": len(rows),
             }
             if hasattr(self, 'sys_logger'):
                 self.sys_logger.log(f"✅ تم عرض {len(rows)} حركة للعميل [{client_no}] بنجاح.")
@@ -909,6 +849,15 @@ class NuwairyPage(LegacyInquiryPage):
         finally:
             self._loading = False
             self._reset_search_btn()
+
+    def _statement_summary_text(self, totals):
+        """سطر الإجماليات تحت الجدول — بيتحسب من كل الحركات مش من المعروض."""
+        return (
+            f"{totals['count']:,} حركة مطابقة"
+            f"  |  دائن {totals['credit_total']:,.2f}"
+            f"  |  مدين {totals['debit_total']:,.2f}"
+            f"  |  الرصيد الختامي {totals['closing_balance']:,.2f}"
+        )
 
     def _reset_search_btn(self):
         if hasattr(self, 'btn_search'):
@@ -1032,6 +981,19 @@ class NuwairyPage(LegacyInquiryPage):
         if not rows:
             messagebox.showwarning("تنبيه", "لا توجد بيانات للتصدير. اعمل بحث الحركات أولاً.")
             return
+
+        # الـ PDF مابيستحملش كشف بعشرات الآلاف من الحركات. بنطبع أول PDF_MAX_ROWS
+        # وبنكتب في الملف نفسه إنه جزء، والإجماليات تحت بتتحسب على الكشف كله.
+        # مش سقف صامت: الشاشة والإكسل فيهم كل الحركات.
+        PDF_MAX_ROWS = 5000
+        pdf_rows = rows
+        pdf_truncated_note = ""
+        if len(rows) > PDF_MAX_ROWS:
+            pdf_rows = rows[:PDF_MAX_ROWS]
+            pdf_truncated_note = (
+                f"هذا الملف يحتوي أول {PDF_MAX_ROWS:,} حركة من {len(rows):,} حركة مطابقة. "
+                "باقي الحركات موجودة في الشاشة وفي تصدير Excel، والإجماليات تحت محسوبة على الكشف كامل."
+            )
 
         file_path = filedialog.asksaveasfilename(
             defaultextension=".pdf",
@@ -1312,6 +1274,11 @@ class NuwairyPage(LegacyInquiryPage):
                 ("BACKGROUND", (close_idx, 0), (close_idx, 0), CLOSE_BG),
             ]))
             story.append(kpi_tbl)
+
+            if pdf_truncated_note:
+                story.append(Spacer(1, 4 * mm))
+                story.append(Paragraph(ar(pdf_truncated_note), st_right_small))
+
             story.append(Spacer(1, 7 * mm))
 
             if lang == "en":
@@ -1325,7 +1292,7 @@ class NuwairyPage(LegacyInquiryPage):
 
             table_data = [header]
 
-            for r in rows:
+            for r in pdf_rows:
                 date = r[0] if len(r) > 0 else ""
                 desc = safe_one_line(r[1] if len(r) > 1 else "")
                 credit = r[2] if len(r) > 2 else ""
