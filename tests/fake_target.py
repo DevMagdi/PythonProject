@@ -9,6 +9,8 @@ class FakeTarget:
         self.index = set()    # (destination, hash)
         self.files = []       # سجل الملفات
         self.runs = {}        # سجل التشغيلات
+        self.rejected = []    # الصفوف المرفوضة (SYS_REJECTED_ROWS)
+        self.labels = {}      # destination -> {column: label}
         self.staged = {}      # staging name -> DataFrame
         self.fail_publish = False
         self.fail_stage = False
@@ -83,6 +85,21 @@ class FakeTarget:
             "run_id": run_id, "file_name": file_name, "status": status,
             "row_count": row_count, "reject_count": reject_count, "message": message,
         })
+
+    def record_rejects(self, run_id, destination, file_name, samples):
+        rows = list(samples or [])
+        for sample in rows:
+            self.rejected.append({
+                "run_id": run_id, "destination": destination, "file_name": file_name,
+                "reason": sample.get("reason", ""), "row": sample.get("row", ""),
+            })
+        return len(rows)
+
+    def record_column_labels(self, table, labels):
+        target = self.labels.setdefault(table, {})
+        for column, label in (labels or {}).items():
+            target[column] = label
+        return len(target)
 
     def completed_file_exists(self, file_name):
         return any(
