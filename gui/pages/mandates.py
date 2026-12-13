@@ -9,10 +9,9 @@ from utils import safe_table
 from tkinter import messagebox
 
 from gui.base_inquiry_page import BaseInquiryPage
-from gui.constants import (
-    BG_MAIN, CARD_BG, BOX_BG, TEXT_DARK, TEXT_MUTED,
-    FIB_GOLD, FIB_GREEN, DB_UNAVAILABLE_MESSAGE,
-)
+from gui.components import DataTable
+from gui.table_model import DATE, TEXT, column
+from gui.constants import CARD_BG, BOX_BG, TEXT_MUTED, FIB_GREEN, DB_UNAVAILABLE_MESSAGE
 
 
 class MandatesPage(BaseInquiryPage):
@@ -21,7 +20,6 @@ class MandatesPage(BaseInquiryPage):
     SEARCH_LABEL = "رقم العميل:"
     EMPTY_MESSAGE = "🔍 لا توجد توكيلات مسجلة لهذا العميل في هذا الفرع"
     LOADING_TEXT = "⚡ جاري البحث السريع عن التوكيلات..."
-    PAGE_SIZE = 30  # عرض 30 توكيل في الصفحة لمنع تهنيج الواجهة
 
     def build(self):
         # أسماء توافقية مع الكود القديم
@@ -33,7 +31,6 @@ class MandatesPage(BaseInquiryPage):
         self._client_name = "غير مسجل"
         self._cust_no = ""
         self._branch_name = ""
-        self._current_page = 0
 
     # =========================================================
     # ⚙️ البحث (فائق السرعة)
@@ -115,17 +112,12 @@ class MandatesPage(BaseInquiryPage):
             self._client_name = self.fix_arabic_name(client_name)
             self._cust_no = cust_no
             self._branch_name = branch_name
-            self._current_page = 0
             self._render_page()
 
         self.run_async(work, on_success)
 
-    def _change_page(self, delta):
-        self._current_page += delta
-        self._render_page()
-
     # =========================================================
-    # 🖼️ عرض النتائج (كروت + Pagination)
+    # 🖼️ عرض النتائج (جدول مشترك)
     # =========================================================
     def _render_page(self):
         self.clear_results()
@@ -135,131 +127,41 @@ class MandatesPage(BaseInquiryPage):
             return
 
         total_records = len(self._current_df)
-        total_pages = (total_records + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-        start_idx = self._current_page * self.PAGE_SIZE
-        end_idx = min(start_idx + self.PAGE_SIZE, total_records)
 
-        # =========================================
-        # 👤 1. كارت بيانات العميل الرئيسي
-        # =========================================
-        client_header_card = ctk.CTkFrame(
-            self.results_scroll, fg_color=CARD_BG, corner_radius=12,
-            border_width=1, border_color="#CBD5E1"
-        )
-        client_header_card.pack(fill="x", padx=10, pady=(5, 12))
-
-        client_inner = ctk.CTkFrame(client_header_card, fg_color="transparent")
-        client_inner.pack(fill="x", padx=20, pady=12)
-
-        ctk.CTkLabel(
-            client_inner, text=f"👤 اسم العميل: {self._client_name}",
-            font=("Segoe UI", 16, "bold"), text_color=FIB_GREEN
-        ).pack(side="right")
-
-        ctk.CTkLabel(
-            client_inner,
-            text=f"الفرع: {self._branch_name} | رقم العميل: {self._cust_no} | الإجمالي: {total_records}",
-            font=("Segoe UI", 13, "bold"),
-            text_color=TEXT_MUTED, fg_color=BOX_BG, corner_radius=6
-        ).pack(side="left", ipadx=10, ipady=3)
-
-        # =========================================
-        # 🔄 شريط التنقل بين الصفحات (إذا زادت النتائج عن 30)
-        # =========================================
-        if total_pages > 1:
-            nav_bar = ctk.CTkFrame(
-                self.results_scroll, fg_color=CARD_BG, corner_radius=10,
-                border_width=1, border_color="#E2E8F0"
-            )
-            nav_bar.pack(fill="x", padx=10, pady=(0, 10))
-
-            ctk.CTkLabel(
-                nav_bar,
-                text=f"عرض التوكيلات ({start_idx + 1} - {end_idx}) من أصل {total_records}",
-                font=("Segoe UI", 13, "bold"), text_color=TEXT_DARK
-            ).pack(side="right", padx=15, pady=8)
-
-            btns_frame = ctk.CTkFrame(nav_bar, fg_color="transparent")
-            btns_frame.pack(side="left", padx=15, pady=5)
-
-            ctk.CTkButton(
-                btns_frame, text="التالي ◀", width=80, height=30, font=("Segoe UI", 13, "bold"),
-                fg_color=FIB_GREEN, state="normal" if self._current_page < total_pages - 1 else "disabled",
-                command=lambda: self._change_page(1)
-            ).pack(side="left", padx=4)
-
-            ctk.CTkLabel(
-                btns_frame, text=f"صفحة {self._current_page + 1} من {total_pages}",
-                font=("Segoe UI", 13, "bold"), text_color=TEXT_DARK
-            ).pack(side="left", padx=8)
-
-            ctk.CTkButton(
-                btns_frame, text="▶ السابق", width=80, height=30, font=("Segoe UI", 13, "bold"),
-                fg_color=FIB_GREEN, state="normal" if self._current_page > 0 else "disabled",
-                command=lambda: self._change_page(-1)
-            ).pack(side="left", padx=4)
-
-        # =========================================
-        # 📑 2. كروت التوكيلات الخاصة بالصفحة الحالية فقط
-        # =========================================
-        page_df = self._current_df.iloc[start_idx:end_idx]
-
-        for _, row in page_df.iterrows():
+        # قبل كده كان كل توكيل بيتبني كارت من 9 عناصر واجهة، والشاشة بتعرض 30
+        # توكيل في الصفحة. دلوقتي كل التوكيلات في جدول واحد.
+        rows = []
+        for _, row in self._current_df.iterrows():
             agent_name = self.fix_arabic_name(row['sname'])
             mandate_num = str(row['stknum']).replace('.0', '') if pd.notna(row['stknum']) else "—"
             mandate_date = self.format_date_str(row['sdatt'])
 
             see_val = str(row['SEE']).replace('.0', '').strip() if pd.notna(row['SEE']) else ""
-
             if see_val == '1':
                 status_text = "ملغي 🛑"
-                status_color = "#DC2626"
-                status_bg = "#FEE2E2"
             elif see_val == '0':
                 status_text = "ساري ✅"
-                status_color = "#005C34"
-                status_bg = "#DCFCE7"
             else:
                 status_text = f"غير محدد ({see_val})"
-                status_color = TEXT_MUTED
-                status_bg = BOX_BG
 
-            card = ctk.CTkFrame(
-                self.results_scroll, fg_color=CARD_BG, corner_radius=12,
-                border_width=1, border_color="#E2E8F0"
-            )
-            card.pack(fill="x", padx=10, pady=8)
+            rows.append({
+                "mandate": mandate_num,
+                "agent": agent_name,
+                "date": mandate_date,
+                "status": status_text,
+            })
 
-            stripe_color = status_color if see_val in ['0', '1'] else FIB_GOLD
-            ctk.CTkFrame(card, fg_color=stripe_color, width=5, corner_radius=0).pack(side="right", fill="y", pady=10)
-
-            card_content = ctk.CTkFrame(card, fg_color="transparent")
-            card_content.pack(fill="both", expand=True, padx=20, pady=12)
-
-            header_row = ctk.CTkFrame(card_content, fg_color="transparent")
-            header_row.pack(fill="x", pady=(0, 8))
-
-            ctk.CTkLabel(
-                header_row, text=f"رقم التوكيل: {mandate_num} 📑",
-                font=("Segoe UI", 16, "bold"), text_color=TEXT_DARK
-            ).pack(side="right")
-
-            ctk.CTkLabel(
-                header_row, text=f"الحالة: {status_text}",
-                font=("Segoe UI", 13, "bold"),
-                text_color=status_color, fg_color=status_bg, corner_radius=6
-            ).pack(side="left", ipadx=8, ipady=2)
-
-            details_row = ctk.CTkFrame(card_content, fg_color="transparent")
-            details_row.pack(fill="x", pady=4)
-
-            ctk.CTkLabel(
-                details_row, text=f"اسم صاحب التوكيل: {agent_name} 📝",
-                font=("Segoe UI", 14, "bold"), text_color=TEXT_MUTED
-            ).pack(side="right")
-
-            ctk.CTkLabel(
-                details_row, text=f"تاريخ التوكيل: {mandate_date} 📅",
-                font=("Segoe UI", 13, "bold"),
-                text_color=FIB_GREEN, fg_color=BOX_BG, corner_radius=6
-            ).pack(side="left", ipadx=10, ipady=2)
+        self.mandates_table = DataTable(
+            self.results_scroll,
+            [
+                column("mandate", "رقم التوكيل", TEXT, 150),
+                column("agent", "اسم صاحب التوكيل", TEXT, 240),
+                column("date", "تاريخ التوكيل", DATE, 140),
+                column("status", "الحالة", TEXT, 130),
+            ],
+            height=14,
+            empty_text="لا توجد توكيلات لهذا العميل",
+        )
+        self.mandates_table.pack(fill="x", padx=10, pady=(0, 10))
+        self.mandates_table.set_rows(rows)
+        self._timing_rows = len(rows)
