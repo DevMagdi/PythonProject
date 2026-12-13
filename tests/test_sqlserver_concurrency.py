@@ -31,7 +31,9 @@ pytestmark = pytest.mark.skipif(
 )
 
 ROWS = 200
-COLUMNS = ("CNO", "CAMT", "SYS_HASH")
+# أعمدة العمل اللي بتتبني في الجدول، وأعمدة النشر اللي بتتضاف لها أعمدة النظام
+BUSINESS_COLUMNS = ["CNO", "CAMT"]
+PUBLISH_COLUMNS = ["CNO", "CAMT", "SYS_FOLDER", "SYS_FILE", "SYS_CREATED", "SYS_HASH"]
 
 DESTINATION = "dbo.TBL_CONC_PUBLISH"
 STAGING_A = "dbo.STG_CONC_A"
@@ -39,19 +41,19 @@ STAGING_B = "dbo.STG_CONC_B"
 AUDIT_TABLE = "FGS_APP_LOG_CONC"
 
 # كل جملة مكتوبة بنصها بالكامل: مفيش تنسيق ولا تجميع في نص SQL (شوف حارس الحقن).
-CREATE_STAGING_A = (
-    "CREATE TABLE dbo.STG_CONC_A (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, "
-    "SYS_HASH NVARCHAR(64) NULL)"
+STAGING_DDL = (
+    " (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, SYS_FOLDER NVARCHAR(255) NULL, "
+    "SYS_FILE NVARCHAR(255) NULL, SYS_CREATED NVARCHAR(30) NULL, SYS_HASH NVARCHAR(64) NULL)"
 )
-CREATE_STAGING_B = (
-    "CREATE TABLE dbo.STG_CONC_B (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, "
-    "SYS_HASH NVARCHAR(64) NULL)"
-)
+CREATE_STAGING_A = "CREATE TABLE dbo.STG_CONC_A" + STAGING_DDL
+CREATE_STAGING_B = "CREATE TABLE dbo.STG_CONC_B" + STAGING_DDL
 INSERT_STAGING_A = (
-    "INSERT INTO dbo.STG_CONC_A (CNO, CAMT, SYS_HASH) VALUES (:cno, :camt, :hash)"
+    "INSERT INTO dbo.STG_CONC_A (CNO, CAMT, SYS_FOLDER, SYS_FILE, SYS_CREATED, SYS_HASH) "
+    "VALUES (:cno, :camt, :folder, :file, :created, :hash)"
 )
 INSERT_STAGING_B = (
-    "INSERT INTO dbo.STG_CONC_B (CNO, CAMT, SYS_HASH) VALUES (:cno, :camt, :hash)"
+    "INSERT INTO dbo.STG_CONC_B (CNO, CAMT, SYS_FOLDER, SYS_FILE, SYS_CREATED, SYS_HASH) "
+    "VALUES (:cno, :camt, :folder, :file, :created, :hash)"
 )
 
 
@@ -81,7 +83,10 @@ def _create_staging(engine, create_sql, insert_sql):
     with engine.begin() as conn:
         conn.execute(text(create_sql))
         rows = [
-            {"cno": f"{index:06d}", "camt": f"{index}.50", "hash": f"H{index:04d}"}
+            {
+                "cno": f"{index:06d}", "camt": f"{index}.50", "folder": "Data",
+                "file": "a.csv", "created": "2026-12-13 20:00:00", "hash": f"H{index:04d}",
+            }
             for index in range(ROWS)
         ]
         conn.execute(text(insert_sql), rows)
@@ -119,10 +124,12 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
     _create_staging(engine, CREATE_STAGING_B, INSERT_STAGING_B)
 
     try:
-        target.ensure_table(DESTINATION, list(COLUMNS))
+        target.ensure_table(DESTINATION, list(BUSINESS_COLUMNS))
         results, errors = _run_together([
-            lambda: target.publish_with_expected(DESTINATION, STAGING_A, DESTINATION, list(COLUMNS)),
-            lambda: target.publish_with_expected(DESTINATION, STAGING_B, DESTINATION, list(COLUMNS)),
+            lambda: target.publish_with_expected(
+                DESTINATION, STAGING_A, DESTINATION, list(PUBLISH_COLUMNS)),
+            lambda: target.publish_with_expected(
+                DESTINATION, STAGING_B, DESTINATION, list(PUBLISH_COLUMNS)),
         ])
 
         assert errors == [], f"تشغيل فشل أثناء التزامن: {errors}"
