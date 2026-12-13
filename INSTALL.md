@@ -107,7 +107,10 @@
        "user": "fgs",
        "password": "********"
      },
-     "app_settings": { "root_folder": "\\\\fileserver\\share\\ETL\\Inbox" },
+     "app_settings": {
+       "root_folder": "\\\\fileserver\\share\\ETL\\Inbox",
+       "archive_processed_files": false
+     },
      "license_info": { "key": "...." },
      "audit_log": {
        "enabled": true,
@@ -205,6 +208,25 @@ sqlcmd -S SQL-SERVER\INSTANCE -d master -i deploy\sql\read_committed_snapshot.sq
 - التحقق بعد التشغيل: `SELECT name, is_read_committed_snapshot_on FROM sys.databases
   WHERE name = N'FIB';` لازم ترجع `1` (الاستعلام جوه السكربت).
 - الرجوع موجود في آخر السكربت، وبيرجّع الـ blocking — يعني قرار مكتوب مش إصلاح.
+
+---
+
+## 3.3 أرشفة الملفات بعد المعالجة (اختياري، مقفول)
+
+البرنامج بيقدر ينقل الملف بعد ما يتعالج بنجاح لفولدر `Processed` جوه مجلد المصدر،
+عشان ما يتقراش تاني في كل تشغيل. الخيار في الكونفج المشترك:
+
+```json
+"app_settings": { "root_folder": "...", "archive_processed_files": true }
+```
+
+- **الافتراضي مقفول.** طول ما هو مقفول، مفيش ملف بيتحرك، والسلوك زي ما هو بالحرف.
+- لما يتفتح: الملف اللي بينجح بينتقل، وفولدر `Processed` مبيتقراش.
+- ملفات `FAILED` و`STOPPED` و`EMPTY` مبتتحركش — تفضل في الفولدر عشان حد يشوفها.
+- نسخة مطابقة لملف اتعالج قبل كده (نفس المحتوى) بتتخطى؛ ملف بنفس الاسم بمحتوى
+  جديد بيتقرا عادي، فمفيش خطر إن شهر جديد يتفوّت.
+- النقل بيحصل جوه مجلد المصدر، فمحتاج صلاحية كتابة عليه للحساب اللي بيشغّل الـ ETL.
+  من غير الصلاحية، التحذير بيتكتب في اللوج والملف بيفضل مكانه.
 
 ---
 
