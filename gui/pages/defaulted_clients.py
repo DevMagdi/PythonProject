@@ -18,6 +18,8 @@ from sqlalchemy import text
 import screen_queries
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -32,13 +34,6 @@ class DefaultingClientPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات (نفس الثيم المعتمد)
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -142,13 +137,13 @@ class DefaultingClientPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.defaulter_results_scroll, text="⚡ جاري البحث عن بيانات العميل المتعثر...",
-                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(pady=50)
+                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     cust_str = cust_no.strip()
                     try:
@@ -187,7 +182,7 @@ class DefaultingClientPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.defaulter_results_scroll, text=f"❌ حدث خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
-                             text_color="#EF4444").pack(pady=40)
+                             text_color=ERROR_RED).pack(pady=40)
                 return
 
             if df.empty:
@@ -265,7 +260,7 @@ class DefaultingClientPage(LegacyInquiryPage):
             fin_header = ctk.CTkFrame(fin_card, fg_color="transparent")
             fin_header.pack(fill="x", padx=15, pady=(15, 5))
             ctk.CTkLabel(fin_header, text=f"💰 الموقف المالي (العملة: {currency_name})", font=("Segoe UI", 16, "bold"),
-                         text_color=FIB_GOLD).pack(side="right")
+                         text_color=FIB_GOLD_TEXT).pack(side="right")
 
             ctk.CTkFrame(fin_card, fg_color="#F1F5F9", height=2).pack(fill="x", padx=15, pady=5)
 

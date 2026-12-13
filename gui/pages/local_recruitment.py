@@ -18,6 +18,8 @@ from sqlalchemy import text
 import screen_queries
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -32,13 +34,6 @@ class LocalRecruitmentPage(LegacyInquiryPage):
         # =========================================
         # 🎨 1. Theme Colors & Styles
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         # الحاوية الرئيسية
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
@@ -182,7 +177,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
             lbl_loading = ctk.CTkLabel(
                 self.recruitment_results_scroll,
                 text="⚡ جاري الاستعلام عن التوظيف المحلي...",
-                font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD
+                font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT
             )
             lbl_loading.pack(pady=50)
 
@@ -190,7 +185,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # --- تجهيز رقم العميل ---
                     cust_str = cust_no.strip()
@@ -261,7 +256,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                 ctk.CTkLabel(
                     self.recruitment_results_scroll,
                     text=f"❌ حدث خطأ أثناء الاتصال بقاعدة البيانات:\n{error}",
-                    font=("Segoe UI", 14, "bold"), text_color="#EF4444"
+                    font=("Segoe UI", 14, "bold"), text_color=ERROR_RED
                 ).pack(pady=40)
                 return
 
@@ -359,5 +354,5 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                 create_info_box(data_grid, 3, "قيمة العملية", row.get('IAMT17', 0), val_color=TEXT_DARK)
                 create_info_box(data_grid, 2, "رصيد العملية", abs(float(row.get('IAMT19', 0) or 0)),
                                 val_color=FIB_GREEN)
-                create_info_box(data_grid, 1, "رصيد متناقص", abs(float(row.get('IAMT20', 0) or 0)), val_color=FIB_GOLD)
-                create_info_box(data_grid, 0, "متأخرات", abs(float(row.get('IAMT21', 0) or 0)), val_color="#DC2626")
+                create_info_box(data_grid, 1, "رصيد متناقص", abs(float(row.get('IAMT20', 0) or 0)), val_color=FIB_GOLD_TEXT)
+                create_info_box(data_grid, 0, "متأخرات", abs(float(row.get('IAMT21', 0) or 0)), val_color=COLOR_WARNING)

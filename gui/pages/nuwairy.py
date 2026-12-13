@@ -42,6 +42,8 @@ from gui.legacy_page import LegacyInquiryPage
 class NuwairyPage(LegacyInquiryPage):
     """شاشة استعلام الحسابات (Account Inquiry)."""
     LOAD_BRANCHES_ON_SHOW = False
+    SEARCH_BUTTON_TEXT = "بحث الحركات"
+    SEARCH_BUTTON_BUSY = "جاري التحميل…"
 
     def build(self):
         """بناء الشاشة — الكود القديم كما هو (parent = الشاشة نفسها)."""
@@ -112,6 +114,12 @@ class NuwairyPage(LegacyInquiryPage):
             if hasattr(self, "lbl_branch_info"):
                 self.lbl_branch_info.configure(text="—")
 
+            self._sheet_rows = []
+            if hasattr(self, "ent_search"):
+                self.ent_search.delete(0, "end")
+            self._statement_summary = ""
+            if hasattr(self, "lbl_statement_summary"):
+                self.lbl_statement_summary.configure(text="")
             if hasattr(self, "sheet"):
                 try:
                     self.sheet.set_sheet_data([], reset_col_positions=False, reset_row_positions=True)
@@ -134,8 +142,8 @@ class NuwairyPage(LegacyInquiryPage):
 
         self.btn_search_nuwairy = ctk.CTkButton(
             actions,
-            text="بحث الحركات 🔎",
-            fg_color=FIB_GOLD,
+            text=self.SEARCH_BUTTON_TEXT,
+            fg_color=FIB_GOLD_DARK,
             text_color="white",
             hover_color="#B78F38",
             font=("Segoe UI", 12, "bold"),
@@ -293,6 +301,10 @@ class NuwairyPage(LegacyInquiryPage):
         self.ent_search = ctk.CTkEntry(toolbar, placeholder_text="بحث داخل النتائج…", justify="right", height=36,
                                        corner_radius=10)
         self.ent_search.pack(side="right", fill="x", expand=True, padx=(10, 0))
+        # المربع ده كان معروض ومش مربوط بأي حاجة. بقى بيفلتر الصفوف اللي في الجدول
+        # (بدون أي استعلام جديد على قاعدة البيانات).
+        self.ent_search.bind("<KeyRelease>", self._on_sheet_filter_key)
+        self._sheet_filter_job = None
 
         # زراير التصدير تترص من اليمين للشمال
         btn_export = ctk.CTkButton(
@@ -364,6 +376,8 @@ class NuwairyPage(LegacyInquiryPage):
             justify="right", anchor="e",
         )
         self.lbl_statement_summary.pack(side="bottom", fill="x", padx=6, pady=(6, 0))
+
+        self._sheet_rows = []
 
         self.sheet.pack(fill="both", expand=True)
 
@@ -565,7 +579,7 @@ class NuwairyPage(LegacyInquiryPage):
         self._loading = True
 
         if hasattr(self, 'btn_search'):
-            self.btn_search.configure(text="جاري التحميل...", state="disabled")
+            self.btn_search.configure(text=self.SEARCH_BUTTON_BUSY, state="disabled")
 
         threading.Thread(target=self._bg_fetch_transactions_logic, args=(client_no, acc_type_name, currency_name),
                          daemon=True).start()
@@ -762,6 +776,7 @@ class NuwairyPage(LegacyInquiryPage):
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(f"⚠️ لا توجد حركات للعميل [{client_no}] تتطابق مع شروط البحث.", "WARNING")
 
+                self._sheet_rows = []
                 if hasattr(self, "sheet"):
                     self.after(0, lambda: self.sheet.set_sheet_data([], reset_col_positions=False,
                                                                     reset_row_positions=True))
@@ -815,9 +830,16 @@ class NuwairyPage(LegacyInquiryPage):
                 ])
 
             if not hasattr(self, "sheet"): return
-            self.after(0, lambda: self.sheet.set_sheet_data(rows, reset_col_positions=False, reset_row_positions=True))
+            display_rows = rows
+            self._sheet_rows = display_rows
+            self._timing_rows = len(display_rows)
+            self.after(0, lambda d=display_rows: self.sheet.set_sheet_data(
+                d, reset_col_positions=False, reset_row_positions=True))
 
+            # سطر واحد تحت الجدول: الإجماليات على الكشف كامل، والفلتر بيضيف
+            # «معروض X من Y» جنبه من غير ما يغيّر الأرقام.
             summary = self._statement_summary_text(statement_totals)
+            self._statement_summary = summary
             if hasattr(self, "lbl_statement_summary"):
                 self.after(0, lambda text=summary: self.lbl_statement_summary.configure(text=text))
 
@@ -859,9 +881,62 @@ class NuwairyPage(LegacyInquiryPage):
             f"  |  الرصيد الختامي {totals['closing_balance']:,.2f}"
         )
 
+    def _on_sheet_filter_key(self, _event=None):
+        """تصفية الجدول بعد ما المستخدم يبطّل كتابة (250 مللي)."""
+        if getattr(self, "_sheet_filter_job", None):
+            try:
+                self.after_cancel(self._sheet_filter_job)
+            except Exception:
+                pass
+        self._sheet_filter_job = self.after(250, self._apply_sheet_filter)
+
+    def _apply_sheet_filter(self):
+        """يفلتر صفوف الجدول بالنص المكتوب، من غير ما يمسح الاستعلام الأصلي."""
+        self._sheet_filter_job = None
+        rows = getattr(self, "_sheet_rows", None)
+        if rows is None or not hasattr(self, "sheet"):
+            return
+
+        query = (self.ent_search.get() or "").strip().lower()
+        shown = rows if not query else [row for row in rows if any(query in str(cell).lower() for cell in row)]
+
+        try:
+            self.sheet.set_sheet_data(shown, reset_col_positions=False, reset_row_positions=True)
+        except Exception:
+            return
+
+        if hasattr(self, "lbl_statement_summary") and getattr(self, "_statement_summary", ""):
+            # الفلتر مابيغيّرش الإجماليات: بيعرض المعروض بس جنب الحقيقة الكاملة
+            if query and len(shown) != len(rows):
+                text = f"معروض {len(shown):,} من {len(rows):,} حركة | {self._statement_summary}"
+            else:
+                text = self._statement_summary
+            self.lbl_statement_summary.configure(text=text)
+
+    def _default_date_range(self):
+        """
+        لو المستخدم لسه مادخلش تاريخ، بنملا آخر 30 يوم في الخانات.
+
+        الفترة إجبارية في الشاشة دي، وكان بيضطر يكتبها بإيده كل مرة.
+        القيم بتتحط في الخانات نفسها، فبيشوفها ويقدر يعدّلها.
+        """
+        from datetime import date, timedelta
+
+        today = date.today()
+        start = today - timedelta(days=30)
+        for entry, value in ((getattr(self, "ent_date_from", None), start),
+                             (getattr(self, "ent_date_to", None), today)):
+            if entry is None:
+                continue
+            try:
+                if not entry.get().strip():
+                    entry.insert(0, value.strftime("%Y-%m-%d"))
+            except Exception:
+                pass
+
     def _reset_search_btn(self):
         if hasattr(self, 'btn_search'):
-            self.after(0, lambda: self.btn_search.configure(text="بحث", state="normal"))
+            self.after(0, lambda: self.btn_search.configure(text=self.SEARCH_BUTTON_TEXT, state="normal"))
 
     def nuwairy_export_pdf(self):
         lang_choice = messagebox.askyesnocancel("اللغة / Language",
@@ -1806,3 +1881,4 @@ class NuwairyPage(LegacyInquiryPage):
         """نفس سلوك show_page القديم: تحميل الفروع عند فتح شاشة الحسابات."""
         if self.app is not None:
             self.app.nuwairy_load_branches()
+        self._default_date_range()

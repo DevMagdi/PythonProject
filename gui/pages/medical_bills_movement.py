@@ -15,6 +15,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -29,13 +31,6 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات المعتمدة
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -134,13 +129,13 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.bills_results_scroll, text="⚡ جاري جلب حركات الفواتير...", font=("Segoe UI", 16, "bold"),
-                         text_color=FIB_GOLD).pack(pady=50)
+                         text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # 1️⃣ جلب بيانات الموظف (الاسم، الفرع، رقم الحساب، تاريخ التعيين) من TBL_medical_treatment
                     q_info = "SELECT Pname, pclnt, PBr, PDATM FROM [dbo].[TBL_medical_treatment] WHERE PDOC = ?"
@@ -193,7 +188,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.bills_results_scroll, text=f"❌ حدث خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
-                             text_color="#EF4444").pack(pady=40)
+                             text_color=ERROR_RED).pack(pady=40)
                 return
 
             if not emp_info:
@@ -220,7 +215,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                          text_color=TEXT_DARK, fg_color=BOX_BG, corner_radius=6).pack(side="left", padx=4, ipadx=8,
                                                                                       ipady=3)
             ctk.CTkLabel(info_tags, text=f"الحساب: {emp_info['acc_no']}", font=("Segoe UI", 13, "bold"),
-                         text_color=FIB_GOLD, fg_color=BOX_BG, corner_radius=6).pack(side="left", padx=4, ipadx=8,
+                         text_color=FIB_GOLD_TEXT, fg_color=BOX_BG, corner_radius=6).pack(side="left", padx=4, ipadx=8,
                                                                                      ipady=3)
             ctk.CTkLabel(info_tags, text=f"الفرع: {emp_info['branch']}", font=("Segoe UI", 13, "bold"),
                          text_color=TEXT_MUTED, fg_color=BOX_BG, corner_radius=6).pack(side="left", padx=4, ipadx=8,

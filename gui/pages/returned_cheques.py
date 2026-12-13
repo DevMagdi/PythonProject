@@ -18,6 +18,8 @@ from sqlalchemy import text
 import screen_queries
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -32,13 +34,6 @@ class ReturnedChequesPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -176,13 +171,13 @@ class ReturnedChequesPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.cheque_results_scroll, text="⚡ جاري سحب وتجميع بيانات الشيكات...",
-                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(pady=50)
+                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     cust_str = cust_no.strip()
 
@@ -228,7 +223,7 @@ class ReturnedChequesPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.cheque_results_scroll, text=f"❌ حدث خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
-                             text_color="#EF4444").pack(pady=40)
+                             text_color=ERROR_RED).pack(pady=40)
                 return
 
             if summary_df.empty or df.empty:
@@ -279,15 +274,15 @@ class ReturnedChequesPage(LegacyInquiryPage):
                 header_row = ctk.CTkFrame(card, fg_color="transparent")
                 header_row.pack(fill="x", padx=15, pady=(15, 5))
                 ctk.CTkLabel(header_row, text=f"📊 ملخص المبالغ بعُملة: {row.get('CURR_NAME', '')}",
-                             font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(side="right")
+                             font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(side="right")
 
                 ctk.CTkFrame(card, fg_color="#F1F5F9", height=2).pack(fill="x", padx=15, pady=5)
 
                 stats_frame = ctk.CTkFrame(card, fg_color="transparent")
                 stats_frame.pack(fill="x", padx=15, pady=(5, 15))
 
-                create_stat_box(stats_frame, "إجمالي التعويض", format_money(row.get('total_camt8', 0)), "#DC2626")
-                create_stat_box(stats_frame, "إجمالي المتأخرات", format_money(row.get('total_camt7', 0)), "#EA580C")
+                create_stat_box(stats_frame, "إجمالي التعويض", format_money(row.get('total_camt8', 0)), TEXT_DARK)
+                create_stat_box(stats_frame, "إجمالي المتأخرات", format_money(row.get('total_camt7', 0)), COLOR_WARNING)
                 create_stat_box(stats_frame, "إجمالي المسدد", format_money(row.get('total_camt9', 0)), "#2563EB")
                 create_stat_box(stats_frame, "مجموع المبالغ", format_money(row.get('total_camt1', 0)), FIB_GREEN)
                 create_stat_box(stats_frame, "عدد الشيكات", str(row.get('check_count', 0)), TEXT_DARK)
@@ -354,7 +349,7 @@ class ReturnedChequesPage(LegacyInquiryPage):
                 if csub_val in ['nan', 'None', '']: csub_val = '—'
 
                 create_stat_box(detail_stats, "قيمة الشيك", format_money(row.get('camt1', 0)), FIB_GREEN)
-                create_stat_box(detail_stats, "المتأخرات", format_money(row.get('camt7', 0)), "#EA580C")
+                create_stat_box(detail_stats, "المتأخرات", format_money(row.get('camt7', 0)), COLOR_WARNING)
                 create_stat_box(detail_stats, "تاريخ الاستحقاق", cdat1_str, TEXT_DARK)
                 create_stat_box(detail_stats, "أستاذ عام", cgl_val, TEXT_MUTED)
                 create_stat_box(detail_stats, "أستاذ فرعي", csub_val, TEXT_MUTED)
