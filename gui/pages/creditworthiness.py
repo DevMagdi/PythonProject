@@ -192,8 +192,8 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                             L.IAMTD, L.IDAT2, L.IAMT2, 
                             L.IAMTY, L.IDAT3, L.IAMT3, 
                             L.IEE
-                        FROM [dbo].[TBL_creditworthinessLimits] L WITH (NOLOCK)
-                        LEFT JOIN [dbo].[TBL_creditworthinessCodes] C WITH (NOLOCK) ON L.ICOD = C.ICOD
+                        FROM [dbo].[TBL_creditworthinessLimits] L
+                        LEFT JOIN [dbo].[TBL_creditworthinessCodes] C ON L.ICOD = C.ICOD
                         WHERE L.IBR = :branch
                           AND (
                                (:cust <> '' AND (L.ICLNT = :cust OR L.ICLNT = :cust_int))

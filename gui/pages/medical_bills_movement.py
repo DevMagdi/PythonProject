@@ -143,7 +143,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                         raise Exception("لا يوجد اتصال بقاعدة البيانات.")
 
                     # 1️⃣ جلب بيانات الموظف (الاسم، الفرع، رقم الحساب، تاريخ التعيين) من TBL_medical_treatment
-                    q_info = "SELECT Pname, pclnt, PBr, PDATM FROM [dbo].[TBL_medical_treatment] WITH (NOLOCK) WHERE PDOC = ?"
+                    q_info = "SELECT Pname, pclnt, PBr, PDATM FROM [dbo].[TBL_medical_treatment] WHERE PDOC = ?"
                     df_info = pd.read_sql(q_info, engine, params=(file_no,))
 
                     if df_info.empty:
@@ -157,7 +157,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                     pdatm = df_info.iloc[0]['PDATM']
 
                     # 2️⃣ مطابقة PBr مع جدول الفروع لجلب اسم الفرع
-                    q_branch = "SELECT branchname FROM [dbo].[tbl_branches] WITH (NOLOCK) WHERE branchcode = ?"
+                    q_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
                     df_branch = pd.read_sql(q_branch, engine, params=(pbr,))
                     branch_name = str(df_branch.iloc[0]['branchname']).strip() if not df_branch.empty else pbr
 
@@ -172,7 +172,6 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                     q_bills = """
                               SELECT FDAT1, FTIM, FAMT, FCOD1, FKND2, FNO
                               FROM [dbo].[TBL_medical_treatment] \
-                              WITH (NOLOCK)
                               WHERE FDOC = ? AND FKND2 = ? \
                               """
                     df_bills = pd.read_sql(q_bills, engine, params=(file_no, type_val))

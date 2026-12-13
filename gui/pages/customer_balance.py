@@ -160,7 +160,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                     # 1. تحميل جداول العملات وأنواع الحسابات مرة واحدة في الذاكرة
                     if self._acc_types_cache is None:
                         try:
-                            acc_df = pd.read_sql("SELECT ccod, CNM FROM [dbo].[TBL_AccTypes] WITH (NOLOCK)", engine)
+                            acc_df = pd.read_sql("SELECT ccod, CNM FROM [dbo].[TBL_AccTypes]", engine)
                             self._acc_types_cache = {
                                 str(r['ccod']).replace('.0', '').strip(): str(r['CNM']).strip()
                                 for _, r in acc_df.iterrows() if pd.notna(r['ccod'])
@@ -170,7 +170,7 @@ class CustomerBalancePage(LegacyInquiryPage):
 
                     if self._currencies_cache is None:
                         try:
-                            cur_df = pd.read_sql("SELECT fcur, cnm FROM [dbo].[tbl_currency] WITH (NOLOCK)", engine)
+                            cur_df = pd.read_sql("SELECT fcur, cnm FROM [dbo].[tbl_currency]", engine)
                             self._currencies_cache = {
                                 str(r['fcur']).replace('.0', '').strip(): str(r['cnm']).strip()
                                 for _, r in cur_df.iterrows() if pd.notna(r['fcur'])
@@ -184,7 +184,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                     else:
                         get_branch_info_sql = """
                             SELECT TOP 1 [BranchCode], [tablename]
-                            FROM [dbo].[TBL_Branches] WITH (NOLOCK)
+                            FROM [dbo].[TBL_Branches]
                             WHERE [branchName] = ?
                         """
                         branch_df = pd.read_sql(get_branch_info_sql, engine, params=(branch_name,))
@@ -208,11 +208,11 @@ class CustomerBalancePage(LegacyInquiryPage):
 
                     sql = f"""
                         SELECT PGL, PCLNT, PCUR, PBAL, PAMTM, BNAME
-                        FROM {clean_tbl} WITH (NOLOCK)
+                        FROM {clean_tbl}
                         WHERE BCLNT IN ({placeholders})
                         UNION
                         SELECT PGL, PCLNT, PCUR, PBAL, PAMTM, BNAME
-                        FROM {clean_tbl} WITH (NOLOCK)
+                        FROM {clean_tbl}
                         WHERE PCLNT IN ({placeholders})
                     """
                     df = pd.read_sql(sql, engine, params=tuple(acc_variants + acc_variants))

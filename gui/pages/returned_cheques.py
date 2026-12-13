@@ -121,7 +121,7 @@ class ReturnedChequesPage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if engine:
-                        sql = "SELECT fcur, cnm FROM [dbo].[tbl_currency] WITH (NOLOCK) WHERE cnm IS NOT NULL"
+                        sql = "SELECT fcur, cnm FROM [dbo].[tbl_currency] WHERE cnm IS NOT NULL"
                         df = pd.read_sql(sql, engine)
                         self.currency_map_code_to_name.clear()
                         for _, row in df.iterrows():

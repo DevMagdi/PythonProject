@@ -61,7 +61,7 @@ class StoppedChequesPage(BaseInquiryPage):
             # 1️⃣ جلب اسم العميل مرة واحدة فقط
             sql_client = f"""
                 SELECT TOP 1 BNAME
-                FROM {table_name} WITH (NOLOCK)
+                FROM {table_name}
                 WHERE BCLNT = ? AND BNAME IS NOT NULL AND BNAME <> ''
             """
             df_client = pd.read_sql(sql_client, engine, params=(acc_num,))
@@ -70,7 +70,7 @@ class StoppedChequesPage(BaseInquiryPage):
             # 2️⃣ استخدام الـ Index الجديد BCLNT_Idx للسرعة القصوى
             sql_cheques = """
                 SELECT BCHNO, BDAT, BDAT1, BCOD
-                FROM [dbo].[TBL_cheques] WITH (NOLOCK)
+                FROM [dbo].[TBL_cheques]
                 WHERE BCLNT_Idx = ?
             """
             df_cheques = pd.read_sql(sql_cheques, engine, params=(str(acc_num),))
