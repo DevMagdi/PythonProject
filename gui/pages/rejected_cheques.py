@@ -5,10 +5,9 @@ from utils import safe_table
 from tkinter import messagebox
 
 from gui.base_inquiry_page import BaseInquiryPage
-from gui.constants import (
-    BG_MAIN, CARD_BG, BOX_BG, TEXT_DARK, TEXT_MUTED,
-    FIB_GOLD, FIB_GREEN, ERROR_RED, DB_UNAVAILABLE_MESSAGE,
-)
+from gui.components import DataTable
+from gui.table_model import DATE, MONEY, TEXT, column
+from gui.constants import CARD_BG, FIB_GREEN, DB_UNAVAILABLE_MESSAGE
 
 
 class RejectedChequesPage(BaseInquiryPage):
@@ -16,8 +15,7 @@ class RejectedChequesPage(BaseInquiryPage):
     SEARCH_PLACEHOLDER = "رقم الحساب..."
     SEARCH_LABEL = "رقم الحساب:"
     EMPTY_MESSAGE = "🔍 لا توجد شيكات مرفوضة لهذا الحساب في هذا الفرع"
-    LOADING_TEXT = "⚡ جاري البحث في قاعدة البيانات..."
-    PAGE_SIZE = 30
+    LOADING_TEXT = "جاري البحث في قاعدة البيانات…"
 
     def build(self):
         self.ent_rej_acc = self.search_entry
@@ -25,7 +23,6 @@ class RejectedChequesPage(BaseInquiryPage):
         self.rej_results_scroll = self.results_scroll
         self._current_df = pd.DataFrame()
         self._cust_name = "—"
-        self._current_page = 0
 
     def on_search(self):
         acc_num = self.search_entry.get().strip()
@@ -80,7 +77,6 @@ class RejectedChequesPage(BaseInquiryPage):
 
     def _on_data_loaded(self, result):
         self._cust_name, self._current_df = result
-        self._current_page = 0
         self._render_page()
 
     def _render_page(self):
@@ -90,85 +86,54 @@ class RejectedChequesPage(BaseInquiryPage):
             self.show_empty()
             return
 
-        total_records = len(self._current_df)
-        total_pages = (total_records + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-        start_idx = self._current_page * self.PAGE_SIZE
-        end_idx = min(start_idx + self.PAGE_SIZE, total_records)
+        header = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=10,
+                              border_width=1, border_color="#CBD5E1")
+        header.pack(fill="x", padx=10, pady=(0, 8))
+        ctk.CTkLabel(header, text=f"العميل: {self._cust_name}", font=("Segoe UI", 14, "bold"),
+                     text_color=FIB_GREEN).pack(side="right", padx=15, pady=10)
 
-        # شريط التنقل بين الصفحات
-        nav_bar = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=10, border_width=1, border_color="#CBD5E1")
-        nav_bar.pack(fill="x", padx=10, pady=(0, 10))
-
-        ctk.CTkLabel(
-            nav_bar,
-            text=f"إجمالي الشيكات المرفوضة: {total_records}  |  عرض ({start_idx + 1} - {end_idx})",
-            font=("Arial", 14, "bold"), text_color=FIB_GREEN
-        ).pack(side="right", padx=15, pady=10)
-
-        if total_pages > 1:
-            btns_frame = ctk.CTkFrame(nav_bar, fg_color="transparent")
-            btns_frame.pack(side="left", padx=15, pady=6)
-
-            ctk.CTkButton(btns_frame, text="التالي ◀", width=80, height=30, font=("Arial", 13, "bold"),
-                          fg_color=FIB_GREEN, state="normal" if self._current_page < total_pages - 1 else "disabled",
-                          command=lambda: self._change_page(1)).pack(side="left", padx=4)
-
-            ctk.CTkLabel(btns_frame, text=f"صفحة {self._current_page + 1} من {total_pages}",
-                         font=("Arial", 13, "bold"), text_color=TEXT_DARK).pack(side="left", padx=8)
-
-            ctk.CTkButton(btns_frame, text="▶ السابق", width=80, height=30, font=("Arial", 13, "bold"),
-                          fg_color=FIB_GREEN, state="normal" if self._current_page > 0 else "disabled",
-                          command=lambda: self._change_page(-1)).pack(side="left", padx=4)
-
-        page_df = self._current_df.iloc[start_idx:end_idx]
-
-        for _, row in page_df.iterrows():
+        # قبل كده كان كل شيك بيتبني كارت من 22 عنصر واجهة، والشاشة بتعرض 30 شيك
+        # في الصفحة، فالشيكات كلها كانت بتتقلّب صفحة صفحة. دلوقتي الجدول بياخد
+        # كل الصفوف مرة واحدة.
+        rows = []
+        for _, row in self._current_df.iterrows():
             chq_no = str(row['MCHNO']).replace('.0', '') if pd.notna(row['MCHNO']) else "غير معروف"
             reject_code = str(row['MCOD']).replace('.0', '') if pd.notna(row['MCOD']) else "—"
 
             try:
-                amount = f"{float(row['MAMT1']):,.2f}" if pd.notna(row['MAMT1']) else "0.00"
-                balance = f"{float(row['MBAL']):,.2f}" if pd.notna(row['MBAL']) else "0.00"
+                amount = float(row['MAMT1']) if pd.notna(row['MAMT1']) else 0.0
             except (TypeError, ValueError):
-                amount = str(row['MAMT1'])
-                balance = str(row['MBAL'])
+                amount = 0.0
+            try:
+                balance = float(row['MBAL']) if pd.notna(row['MBAL']) else 0.0
+            except (TypeError, ValueError):
+                balance = 0.0
 
             rej_date = str(row['MDAT1']).split()[0] if pd.notna(row['MDAT1']) else "—"
             due_date = str(row['MDAT2']).split()[0] if pd.notna(row['MDAT2']) else "—"
 
-            card = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=12,
-                                border_width=1, border_color="#E2E8F0")
-            card.pack(fill="x", padx=10, pady=6)
+            rows.append({
+                "cheque": chq_no,
+                "reject_code": reject_code,
+                "amount": amount,
+                "balance": balance,
+                "reject_date": rej_date,
+                "due_date": due_date,
+            })
 
-            ctk.CTkFrame(card, fg_color=FIB_GOLD, width=5, corner_radius=0).pack(side="right", fill="y", pady=10)
-
-            card_content = ctk.CTkFrame(card, fg_color="transparent")
-            card_content.pack(fill="both", expand=True, padx=20, pady=12)
-
-            header_row = ctk.CTkFrame(card_content, fg_color="transparent")
-            header_row.pack(fill="x", pady=(0, 5))
-
-            ctk.CTkLabel(header_row, text=f"شيك رقم : {chq_no} 🧾", font=("Arial", 17, "bold"),
-                         text_color=FIB_GREEN).pack(side="right")
-            ctk.CTkLabel(header_row, text=f"كود الرفض: {reject_code} ⛔", font=("Arial", 13, "bold"),
-                         text_color=ERROR_RED, fg_color="#FEE2E2", corner_radius=6).pack(side="left", ipadx=10, ipady=2)
-
-            name_row = ctk.CTkFrame(card_content, fg_color="transparent")
-            name_row.pack(fill="x", pady=(0, 8))
-            ctk.CTkLabel(name_row, text=f"العميل: {self._cust_name} 👤", font=("Arial", 14, "bold"),
-                         text_color=TEXT_MUTED).pack(side="right")
-
-            ctk.CTkFrame(card_content, fg_color="#F1F5F9", height=2).pack(fill="x", pady=4)
-
-            data_grid = ctk.CTkFrame(card_content, fg_color="transparent")
-            data_grid.pack(fill="x", pady=6)
-            data_grid.grid_columnconfigure((0, 1, 2, 3), weight=1)
-
-            self.create_info_box(data_grid, 0, 3, "مبلغ الشيك", f"{amount} EGP", val_color=FIB_GREEN)
-            self.create_info_box(data_grid, 0, 2, "تاريخ الاستحقاق", due_date)
-            self.create_info_box(data_grid, 0, 1, "تاريخ الرفض", rej_date, val_color=ERROR_RED)
-            self.create_info_box(data_grid, 0, 0, "رصيد الحساب", f"{balance} EGP", val_color=TEXT_DARK)
-
-    def _change_page(self, delta):
-        self._current_page += delta
-        self._render_page()
+        self.rejected_table = DataTable(
+            self.results_scroll,
+            [
+                column("cheque", "رقم الشيك", TEXT, 140),
+                column("reject_code", "كود الرفض", TEXT, 130),
+                column("amount", "مبلغ الشيك", MONEY, 140),
+                column("balance", "رصيد الحساب", MONEY, 140),
+                column("reject_date", "تاريخ الرفض", DATE, 130),
+                column("due_date", "تاريخ الاستحقاق", DATE, 130),
+            ],
+            height=14,
+            empty_text="لا توجد شيكات مرفوضة لهذا الحساب",
+        )
+        self.rejected_table.pack(fill="x", padx=10, pady=(0, 10))
+        self.rejected_table.set_rows(rows)
+        self._timing_rows = len(rows)
