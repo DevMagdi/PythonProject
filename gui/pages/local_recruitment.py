@@ -18,6 +18,7 @@ from sqlalchemy import text
 import page_errors
 import screen_queries
 
+from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -126,7 +127,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                self.after(500, load_branches_to_combo)
+                branch_loader.retry_later(self, 500, load_branches_to_combo)
 
         load_branches_to_combo()
         self.ent_recruitment_cust_no.bind("<Return>", lambda event: execute_search())

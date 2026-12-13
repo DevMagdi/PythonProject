@@ -18,6 +18,7 @@ from sqlalchemy import text
 import page_errors
 import screen_queries
 
+from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -122,7 +123,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                self.after(500, load_initial_data)
+                branch_loader.retry_later(self, 500, load_initial_data)
                 return  # استنى الفروع تحمل الأول
 
             # 2. تحميل العملات من قاعدة البيانات (Thread)
