@@ -13,6 +13,8 @@ app_paths — كل مسارات الملفات في مكان واحد (Citrix Re
 والنداء بيقول للمستخدم (وللوج) إنه اشتغل على البديل.
 """
 import getpass
+
+import identity
 import os
 import re
 import sys
@@ -41,9 +43,12 @@ def install_dir():
 def current_user_name():
     """اسم المستخدم اللي فاتح الجلسة (على سيتركس: المستخدم الحقيقي مش السيرفر)."""
     try:
-        name = getpass.getuser()
+        name = identity.current_user_name()
     except Exception:
-        name = os.environ.get("USERNAME") or os.environ.get("USER") or ""
+        try:
+            name = getpass.getuser()
+        except Exception:
+            name = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     name = str(name or "").strip()
     return name or "Unknown_User"
 
