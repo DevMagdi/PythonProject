@@ -15,6 +15,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -28,13 +30,6 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات المعتمدة (Premium Grid)
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         MAIN_FONT = "Arial"
 
@@ -127,13 +122,13 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.basic_data_results_frame, text="⚡ جاري جلب البيانات الأساسية...",
-                         font=(MAIN_FONT, 15, "bold"), text_color=FIB_GOLD).pack(pady=40)
+                         font=(MAIN_FONT, 15, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=40)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # الاستعلام مبني على TOP 1 للسرعة القصوى
                     query = """
@@ -225,7 +220,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.basic_data_results_frame, text=f"❌ {error}", font=(MAIN_FONT, 14, "bold"),
-                             text_color="#EF4444").pack(pady=30)
+                             text_color=ERROR_RED).pack(pady=30)
                 return
 
             if not emp_data:
@@ -247,7 +242,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
             info_tags = ctk.CTkFrame(top_row, fg_color="transparent")
             info_tags.pack(side="left", pady=15)
 
-            ctk.CTkLabel(info_tags, text=f"{file_no} :رقم الملف", font=(MAIN_FONT, 13, "bold"), text_color=FIB_GOLD,
+            ctk.CTkLabel(info_tags, text=f"{file_no} :رقم الملف", font=(MAIN_FONT, 13, "bold"), text_color=FIB_GOLD_TEXT,
                          fg_color=BOX_BG, corner_radius=6).pack(side="left", padx=6, ipadx=10, ipady=3)
             ctk.CTkLabel(info_tags, text=f"الفرع: {emp_data['branch']}", font=(MAIN_FONT, 13, "bold"),
                          text_color=TEXT_MUTED, fg_color=BOX_BG, corner_radius=6).pack(side="left", padx=6, ipadx=10,

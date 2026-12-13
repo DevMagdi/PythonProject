@@ -128,6 +128,13 @@ class MainWindow(ctk.CTk):
         # Window Setup
         self.title("Faisal Islamic Bank | Data Integration Hub")
         self.geometry("1200x800")
+        # سيتركس كتير بيشغّل 1024×768. نافذة 1200×800 من غير حد أدنى كانت بتقطع
+        # كارت الترخيص تحت حدود الشاشة، فبنحدد حد أدنى وبنفتح على الشاشة كاملة.
+        self.minsize(1024, 640)
+        try:
+            self.state("zoomed")
+        except Exception:
+            pass
         self.configure(fg_color=COLOR_BG)
 
         # ربط دالة الإغلاق الآمن
@@ -204,6 +211,12 @@ class MainWindow(ctk.CTk):
         for page in self.pages.values():
             page.pack_forget()
 
+        # ⏱️ قياس زمن البناء — مقفول افتراضياً (FIB_UI_TIMING=1 أو app_settings.ui_timing)
+        from gui import timing
+
+        timing_on = timing.enabled(getattr(self, "effective", None))
+        started = timing.start() if timing_on else None
+
         # 2. إنشاء الصفحة عند أول فتح فقط (Lazy Loading)
         if name not in self.pages:
             page = self._create_page(name)
@@ -215,6 +228,13 @@ class MainWindow(ctk.CTk):
         page = self.pages[name]
         page.pack(fill="both", expand=True)
         self._highlight_button(name)
+
+        if timing_on:
+            timing.log_page(
+                name, timing.elapsed_ms(started),
+                rows=timing.row_count_of(page), widgets=timing.count_widgets(page),
+                logger=getattr(self, "audit", None),
+            )
 
         # 4. hook تلقائي لكل شاشة (إعادة تحميل الفروع مثلاً)
         try:
@@ -412,11 +432,11 @@ class MainWindow(ctk.CTk):
         # 🆔 ACTIVATION & LICENSE CARD
         # ==========================================
         status_color = FIB_GREEN if getattr(self, 'lic_data', {}).get("active") else COLOR_RED_ALERT
-        status_text = "ACTIVE LICENSE" if getattr(self, 'lic_data', {}).get("active") else "INACTIVE / DEMO"
+        status_text = "الترخيص ساري" if getattr(self, 'lic_data', {}).get("active") else "غير مفعّل — نسخة تجريبية"
 
         # 🗂️ مصدر الإعدادات — لازم يبان للمستخدم: مشترك ولا نسخة بديلة محلية
         self.lbl_config_source = ctk.CTkLabel(
-            self.sidebar, text="CONFIG: ...", font=("Segoe UI", 9, "bold"), text_color="#64748B",
+            self.sidebar, text="الإعدادات: ...", font=("Segoe UI", 11, "bold"), text_color=TEXT_MUTED,
             justify="center", wraplength=240,
         )
         self.lbl_config_source.grid(row=10, column=0, padx=10, pady=(4, 0), sticky="ew")
@@ -441,8 +461,8 @@ class MainWindow(ctk.CTk):
         self.lbl_dot.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
 
         # Footer
-        ctk.CTkLabel(self.sidebar, text=f"{version_label()} Enterprise © FGS", font=("Arial", 9),
-                     text_color="#CCC").grid(
+        ctk.CTkLabel(self.sidebar, text=f"{version_label()} Enterprise © FGS", font=("Segoe UI", 10),
+                     text_color=COLOR_TEXT_FOOTER).grid(
             row=12, column=0, pady=(0, 10)
         )
 
@@ -522,12 +542,12 @@ class MainWindow(ctk.CTk):
     def show_admin_activation_popup(self):
         """نافذة سرية للمدير لتفعيل الرخصة بتفتح بالدبل كليك"""
         popup = ctk.CTkToplevel(self)
-        popup.title("Admin License Manager - Secret")
+        popup.title("إدارة الترخيص — للأدمن")
         popup.geometry("450x250")
         popup.attributes("-topmost", True)
         popup.resizable(False, False)
     
-        ctk.CTkLabel(popup, text="Enter New Activation Key:", font=("Segoe UI", 14, "bold")).pack(pady=(25, 10))
+        ctk.CTkLabel(popup, text="اكتب مفتاح التنشيط الجديد:", font=("Segoe UI", 14, "bold")).pack(pady=(25, 10))
     
         ent_key = ctk.CTkEntry(popup, width=350, justify="center", font=("Consolas", 12))
         ent_key.pack(pady=10)
@@ -538,7 +558,7 @@ class MainWindow(ctk.CTk):
         def do_activate():
             key_input = ent_key.get().strip()
             if not key_input:
-                messagebox.showwarning("تنبيه", "Please paste the key first.")
+                messagebox.showwarning("تنبيه", "الصق المفتاح الأول.")
                 return
     
             self.ent_lic_key = ent_key
@@ -546,12 +566,12 @@ class MainWindow(ctk.CTk):
     
             if hasattr(self, 'lic_data') and self.lic_data.get("active"):
                 self.lbl_dot.configure(text_color="#00563B")
-                self.lbl_status_text.configure(text="ACTIVE LICENSE", text_color="#00563B")
+                self.lbl_status_text.configure(text="الترخيص ساري", text_color=FIB_GREEN)
                 popup.destroy()
     
         ctk.CTkButton(
             popup,
-            text="Verify & Activate",
+            text="تحقق وتنشيط",
             fg_color="#C5A059",
             hover_color="#B58B00",
             command=do_activate
@@ -576,7 +596,8 @@ class MainWindow(ctk.CTk):
                         font=("Segoe UI", 10, "bold"),
                         relief="flat")
     
-        style.map("Treeview", background=[('selected', FIB_GOLD)], foreground=[('selected', 'white')])
+        # الاختيار كان أبيض على ذهبي (2.46:1) — أصعب حاجة تتقري في الجدول
+        style.map("Treeview", background=[('selected', FIB_GREEN)], foreground=[('selected', 'white')])
 
     def style_nuwairy_treeview(self):
         style = ttk.Style()
@@ -764,7 +785,7 @@ class MainWindow(ctk.CTk):
             corner_radius=10,
             border_width=1, border_color=LINE,
             fg_color=WHITE,
-            placeholder_text="ابحث عن الفرع..."
+            placeholder_text="اكتب كلمة للبحث…"
         )
         ent.pack(side="left", fill="x", expand=True, padx=(10, 8), pady=10)
         ent.focus_set()
@@ -1041,11 +1062,10 @@ class MainWindow(ctk.CTk):
             if "08001" in err or "Login timeout expired" in err or "could not open a connection" in err.lower():
                 messagebox.showerror(
                     "خطأ اتصال",
-                    "الاتصال بـ SQL Server فشل.\n\n"
-                    "راجع Configuration:\n"
-                    "- Server Host Address (اسم السيرفر/الـ Instance صحيح)\n"
-                    "- SQL Server شغال\n"
-                    "- جرّب Test Connection\n\n"
+                    "الاتصال بسيرفر قاعدة البيانات فشل.\n\n"
+                    "اللي بيتأكد منه الأدمن:\n"
+                    "- اسم السيرفر والـ Instance في الإعدادات المشتركة\n"
+                    "- إن SQL Server شغال ومتاح من جهازك\n\n"
                     f"تفاصيل: {err}"
                 )
             else:
@@ -1116,12 +1136,12 @@ class MainWindow(ctk.CTk):
             self.lbl_dot.configure(text_color=COLOR_RED_ALERT)
     
         if hasattr(self, 'lbl_status_text'):
-            self.lbl_status_text.configure(text="REVOKED / BLOCKED", text_color=COLOR_RED_ALERT)
+            self.lbl_status_text.configure(text="الترخيص موقوف", text_color=COLOR_RED_ALERT)
     
         # 3. قفل زر التشغيل الرئيسي (على شاشة الداشبورد لو انفتحت)
         btn_run = self._ui("dashboard", "btn_run")
         if btn_run is not None:
-            btn_run.configure(state="disabled", text="🚫 BLOCKED", fg_color="gray")
+            btn_run.configure(state="disabled", text="مقفول", fg_color="gray")
     
         # 4. قفل باقي الزراير (الإعدادات والتقارير)
         btn_save = self._ui("config_page", "btn_save")
@@ -1141,12 +1161,12 @@ class MainWindow(ctk.CTk):
             self.lbl_dot.configure(text_color=FIB_GREEN)
     
         if hasattr(self, 'lbl_status_text'):
-            self.lbl_status_text.configure(text="ACTIVE LICENSE", text_color=FIB_GREEN)
+            self.lbl_status_text.configure(text="الترخيص ساري", text_color=FIB_GREEN)
     
         # 3. تشغيل زر التشغيل الرئيسي (على شاشة الداشبورد لو انفتحت)
         btn_run = self._ui("dashboard", "btn_run")
         if btn_run is not None:
-            btn_run.configure(state="normal", text="🚀 START PROCESS", fg_color=FIB_GREEN)
+            btn_run.configure(state="normal", text="بدء الاستيراد", fg_color=FIB_GREEN)
     
         # 4. تشغيل باقي الزراير
         btn_save = self._ui("config_page", "btn_save")
@@ -1203,7 +1223,7 @@ class MainWindow(ctk.CTk):
     def create_stat_card(self, parent, title, val):
         f = ctk.CTkFrame(parent, fg_color=COLOR_WHITE, height=100)
         ctk.CTkLabel(f, text=title, font=("Segoe UI", 12), text_color="gray").pack(pady=(15, 5))
-        lbl = ctk.CTkLabel(f, text=val, font=("Arial", 28, "bold"), text_color=FIB_GREEN)
+        lbl = ctk.CTkLabel(f, text=val, font=("Segoe UI", 28, "bold"), text_color=FIB_GREEN)
         lbl.pack(pady=(0, 15))
         if "Total" in title:
             self.lbl_total_val = lbl
@@ -1368,13 +1388,13 @@ class MainWindow(ctk.CTk):
             return
         source = shared.source
         if source.kind == "shared":
-            text = "CONFIG: SHARED (READ-ONLY)"
+            text = "الإعدادات: مشتركة (قراءة فقط)"
             color = FIB_GREEN
         elif source.kind == "fallback":
-            text = "CONFIG: LOCAL FALLBACK"
-            color = "#B45309"
+            text = "الإعدادات: نسخة محلية بديلة"
+            color = COLOR_WARNING
         else:
-            text = "CONFIG: MISSING"
+            text = "الإعدادات: مش موجودة"
             color = COLOR_RED_ALERT
         try:
             label.configure(text=text, text_color=color)
@@ -1391,7 +1411,7 @@ class MainWindow(ctk.CTk):
             self.sys_logger.log(f"🔌 يتم الآن اختبار الاتصال بالسيرفر: [{srv}] قاعدة البيانات: [{db_n}]")
 
         if not srv or not db_n:
-            messagebox.showwarning("Missing Info", "Please enter Server and Database name.")
+            messagebox.showwarning("بيانات ناقصة", "اكتب اسم السيرفر واسم قاعدة البيانات الأول.")
             return
 
         btn_test = self._ui("config_page", "btn_test")
@@ -1424,8 +1444,16 @@ class MainWindow(ctk.CTk):
 
     def start_process(self):
         if not self.folder_path_var.get():
-            messagebox.showwarning("Warning", "Please select source folder in Configuration.")
-            self.show_page("config_page")
+            # شاشة الإعدادات مش موجودة في النسخة دي (بتتشال عن قصد)، فمينفعش
+            # نقول للمستخدم يروحلها. مسار الملفات بيتظبط من الإعدادات المشتركة
+            # اللي بيحطها الأدمن، وده اللي الرسالة بتقوله.
+            messagebox.showwarning(
+                "مسار الملفات مش متظبط",
+                "مسار ملفات الاستيراد مش متظبط في إعدادات البرنامج.\n"
+                "الإعدادات دي بيظبطها الأدمن على ملف الإعدادات المشترك — كلّم الأدمن.",
+            )
+            if hasattr(self, "sys_logger"):
+                self.sys_logger.log("⚠️ محاولة تشغيل استيراد من غير مسار ملفات متظبط.", "WARNING")
             return
     
         btn_run = self._ui("dashboard", "btn_run")
@@ -1523,7 +1551,7 @@ class MainWindow(ctk.CTk):
         btn_run = self._ui("dashboard", "btn_run")
         progress = self._ui("dashboard", "progress")
         if btn_run is not None:
-            btn_run.configure(state="normal", text="🚀 START PROCESS", fg_color=FIB_GREEN)
+            btn_run.configure(state="normal", text="بدء الاستيراد", fg_color=FIB_GREEN)
         if progress is not None:
             progress.stop()
             progress.pack_forget()

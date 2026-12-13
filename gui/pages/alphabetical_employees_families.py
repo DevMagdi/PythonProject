@@ -15,6 +15,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -29,13 +31,6 @@ class AlphabeticalEmployeesFamiliesPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات المعتمدة
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -134,13 +129,13 @@ class AlphabeticalEmployeesFamiliesPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.emp_results_scroll, text="⚡ جاري البحث في السجلات الطبية...",
-                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(pady=50)
+                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # الاستعلام: جلب الأسماء بدون تكرار وترتيبها أبجدياً
                     query = """
@@ -171,7 +166,7 @@ class AlphabeticalEmployeesFamiliesPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.emp_results_scroll, text=f"❌ حدث خطأ أثناء الاستعلام:\n{error}",
-                             font=("Segoe UI", 14, "bold"), text_color="#EF4444").pack(pady=40)
+                             font=("Segoe UI", 14, "bold"), text_color=ERROR_RED).pack(pady=40)
                 return
 
             if df.empty:
