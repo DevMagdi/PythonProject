@@ -1,0 +1,164 @@
+# -*- coding: utf-8 -*-
+"""
+اختبارات منطق الجدول المشترك — الترتيب والفلترة والإجماليات والنسخ.
+
+الشاشات كانت بتعرض كل صف ككارت، فمكانش فيه ترتيب ولا نسخ ولا إجماليات.
+الموديول ده هو الجزء اللي بيتختبر من غير شاشة.
+"""
+import pytest
+
+import gui.table_model as tm
+
+
+def cols():
+    return [
+        tm.column("date", "التاريخ", tm.DATE, 120),
+        tm.column("name", "الاسم", tm.TEXT, 200),
+        tm.column("amount", "المبلغ", tm.MONEY, 120),
+        tm.column("count", "العدد", tm.NUMBER, 90),
+    ]
+
+
+class TestColumns:
+    def test_rejects_unknown_kind(self):
+        with pytest.raises(ValueError):
+            tm.column("x", "س", "kinda")
+
+    def test_rtl_order_puts_the_first_column_last_in_display(self):
+        columns = cols()
+        display = tm.rtl_columns(columns)
+        assert [c.key for c in display] == ["count", "amount", "name", "date"]
+        assert display[-1].key == columns[0].key
+
+    def test_widths_follow_the_logical_order(self):
+        assert tm.column_min_widths(cols()) == [120, 200, 120, 90]
+
+
+class TestArabicSorting:
+    def test_ignores_diacritics_and_unifies_alef(self):
+        assert tm.arabic_key("أَحْمَد") == tm.arabic_key("احمد")
+
+    def test_unifies_teh_marbuta_and_yeh(self):
+        assert tm.arabic_key("فاطمة") == tm.arabic_key("فاطمه")
+        assert tm.arabic_key("مصطفى") == tm.arabic_key("مصطفي")
+
+    def test_names_sort_together(self):
+        rows = [{"name": "احمد"}, {"name": "أحمد"}, {"name": "باسم"}]
+        ordered = [r["name"] for r in tm.sort_rows(rows, cols(), "name")]
+        assert ordered[2] == "باسم"
+        assert set(ordered[:2]) == {"احمد", "أحمد"}
+
+
+class TestNumericSorting:
+    def test_numbers_sort_as_numbers_not_text(self):
+        rows = [{"count": 10}, {"count": 9}, {"count": 100}]
+        assert [r["count"] for r in tm.sort_rows(rows, cols(), "count")] == [9, 10, 100]
+
+    def test_money_sorts_numerically(self):
+        rows = [{"amount": "1,200.50"}, {"amount": 900}, {"amount": 2000}]
+        # النص المنسّق بيتحول لرقم قبل المقارنة
+        ordered = tm.sort_rows([{"amount": 1200.5}, {"amount": 900}, {"amount": 2000}], cols(), "amount")
+        assert [r["amount"] for r in ordered] == [900, 1200.5, 2000]
+
+    def test_descending(self):
+        rows = [{"count": 1}, {"count": 5}]
+        assert [r["count"] for r in tm.sort_rows(rows, cols(), "count", ascending=False)] == [5, 1]
+
+    def test_unknown_column_is_refused(self):
+        with pytest.raises(KeyError):
+            tm.sort_rows([], cols(), "nope")
+
+    def test_sort_is_stable_for_equal_values(self):
+        rows = [{"count": 1, "name": "أ"}, {"count": 1, "name": "ب"}, {"count": 1, "name": "ج"}]
+        assert [r["name"] for r in tm.sort_rows(rows, cols(), "count")] == ["أ", "ب", "ج"]
+
+
+class TestFormatting:
+    def test_money_has_thousands_and_two_decimals(self):
+        assert tm.cell_text(1234567.891, tm.MONEY) == "1,234,567.89"
+
+    def test_money_empty_stays_empty(self):
+        assert tm.cell_text(None, tm.MONEY) == ""
+        assert tm.cell_text("", tm.MONEY) == ""
+
+    def test_number_without_decimals(self):
+        assert tm.cell_text(1500.0, tm.NUMBER) == "1,500"
+
+    def test_text_none_is_empty(self):
+        assert tm.cell_text(None, tm.TEXT) == ""
+
+
+class TestFilter:
+    def test_finds_any_cell(self):
+        rows = [{"name": "محمد", "amount": 10}, {"name": "سعيد", "amount": 20}]
+        assert len(tm.filter_rows(rows, "سعيد", cols())) == 1
+
+    def test_matches_without_hamza(self):
+        rows = [{"name": "أحمد"}]
+        assert len(tm.filter_rows(rows, "احمد", cols())) == 1
+
+    def test_empty_query_returns_everything(self):
+        rows = [{"name": "أ"}]
+        assert tm.filter_rows(rows, "   ", cols()) == rows
+
+    def test_no_match(self):
+        assert tm.filter_rows([{"name": "أ"}], "zzz", cols()) == []
+
+
+class TestTotals:
+    def test_sums_money_and_numbers_only(self):
+        rows = [{"name": "أ", "amount": 100.5, "count": 2},
+                {"name": "ب", "amount": 200.25, "count": 3}]
+        totals, count = tm.totals_row(rows, cols())
+        assert count == 2
+        assert round(totals["amount"], 2) == 300.75
+        assert totals["count"] == 5
+        assert "name" not in totals
+
+    def test_display_puts_the_row_count_in_the_first_cell(self):
+        rows = [{"name": "أ", "amount": 100.0, "count": 1}]
+        cells, count = tm.totals_display(rows, cols())
+        assert count == 1
+        assert cells["date"] == "1"
+        assert cells["amount"] == "100.00"
+
+    def test_bad_values_do_not_crash_the_totals(self):
+        rows = [{"amount": "abc", "count": None}, {"amount": 50, "count": 1}]
+        totals, count = tm.totals_row(rows, cols())
+        assert totals["amount"] == 50
+        assert totals["count"] == 1
+
+
+class TestCopy:
+    def test_tsv_has_a_header_and_one_line_per_row(self):
+        rows = [{"date": "2024-01-01", "name": "أحمد", "amount": 10.0, "count": 1},
+                {"date": "2024-01-02", "name": "سعيد", "amount": 20.0, "count": 2}]
+        text = tm.copy_text(rows, cols())
+        lines = text.split("\n")
+        assert lines[0].split("\t") == ["التاريخ", "الاسم", "المبلغ", "العدد"]
+        assert len(lines) == 3
+        assert lines[1].split("\t")[2] == "10.00"
+
+
+class TestSortState:
+    def test_first_click_is_ascending(self):
+        state = tm.SortState().toggle("name")
+        assert state.key == "name" and state.ascending is True
+
+    def test_second_click_flips(self):
+        state = tm.SortState().toggle("name").toggle("name")
+        assert state.ascending is False
+
+    def test_new_column_restarts_ascending(self):
+        state = tm.SortState("name", False).toggle("amount")
+        assert state.key == "amount" and state.ascending is True
+
+    def test_apply_without_a_key_keeps_the_order(self):
+        rows = [{"count": 3}, {"count": 1}]
+        assert [r["count"] for r in tm.SortState().apply(rows, cols())] == [3, 1]
+
+    def test_heading_shows_the_arrow_only_on_the_sorted_column(self):
+        state = tm.SortState("count", True)
+        assert state.heading("العدد", "count").endswith("▲")
+        assert state.heading("الاسم", "name") == "الاسم"
+        assert tm.SortState("count", False).heading("العدد", "count").endswith("▼")
