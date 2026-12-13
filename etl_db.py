@@ -253,29 +253,6 @@ class SqlTarget:
         with self.engine.connect() as conn:
             return int(conn.execute(text(f"SELECT COUNT(*) FROM {quote_identifier(table)}")).scalar() or 0)
 
-    def insert_decor_row(self, table, values_by_column):
-        """سطر ترويسة عربي للعرض فقط — بيتكتب مرة واحدة عند إنشاء الجدول."""
-        columns = list(values_by_column.keys())
-        # أسماء الـ placeholders بأرقام: أسماء الأعمدة (جاية من ملف المستخدم)
-        # مش بتدخل نص الاستعلام غير متقوسة ومتحقق منها
-        placeholders = ", ".join(f":v{index}" for index in range(len(columns)))
-        sql = (
-            f"INSERT INTO {quote_identifier(table)} "
-            f"({', '.join(quote_identifier(c) for c in columns)}) VALUES ({placeholders})"
-        )
-        bind_values = {f"v{index}": values_by_column[column] for index, column in enumerate(columns)}
-        header_hash = values_by_column.get("SYS_HASH") or "HEADER_DECOR_ARABIC_ONLY"
-        bind_values["header_hash"] = header_hash
-        # مش بنكتب صف الترويسة مرتين: الشرط والقفل في نفس الجملة، فلو مستخدمين
-        # بدأوا على جدول فاضي في نفس اللحظة واحد بس بيكتب
-        guarded_sql = (
-            sql
-            + f" WHERE NOT EXISTS (SELECT 1 FROM {quote_identifier(table)} WITH (UPDLOCK, HOLDLOCK) "
-              "WHERE SYS_HASH = :header_hash)"
-        )
-        with self.engine.begin() as conn:
-            conn.execute(text(guarded_sql), bind_values)
-
     # --------------------------------------------------------
     # الترحيل (staging) والنشر
     # --------------------------------------------------------
