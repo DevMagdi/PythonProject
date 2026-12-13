@@ -13,6 +13,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -182,7 +183,8 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                         cust_int_str = cust_str
 
                     # بناء كويري مطابقة العميل مع الربط بجدول الأكواد TBL_creditworthinessCodes
-                    credit_query = f"""
+                    # كل القيم parameters — مفيش أي إدخال مستخدم داخل نص الاستعلام
+                    credit_query = """
                         SELECT 
                             L.INAME, L.ICLNTM, L.ICOD, 
                             C.INAMEC,
@@ -192,14 +194,19 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                             L.IEE
                         FROM [dbo].[TBL_creditworthinessLimits] L WITH (NOLOCK)
                         LEFT JOIN [dbo].[TBL_creditworthinessCodes] C WITH (NOLOCK) ON L.ICOD = C.ICOD
-                        WHERE L.IBR = '{branch_code}'
+                        WHERE L.IBR = :branch
                           AND (
-                               ('{cust_str}' <> '' AND (L.ICLNT = '{cust_str}' OR L.ICLNT = '{cust_int_str}'))
+                               (:cust <> '' AND (L.ICLNT = :cust OR L.ICLNT = :cust_int))
                                OR
-                               ('{cclntm_no}' <> '' AND L.ICLNTM = '{cclntm_no}')
+                               (:cclntm <> '' AND L.ICLNTM = :cclntm)
                           )
                     """
-                    df = pd.read_sql(credit_query, engine)
+                    df = pd.read_sql(text(credit_query), engine, params={
+                        "branch": str(branch_code).strip(),
+                        "cust": str(cust_str).strip(),
+                        "cust_int": str(cust_int_str).strip(),
+                        "cclntm": str(cclntm_no).strip(),
+                    })
 
                     self.after(0, lambda: update_results_ui(df, cust_no, cclntm_no, branch_name))
                 except Exception as e:
@@ -229,14 +236,14 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
             def format_money(val):
                 try:
                     return "{:,.2f}".format(float(val))
-                except:
+                except Exception:
                     return "0.00"
 
             def format_date(val):
                 if pd.isna(val): return "—"
                 try:
                     return pd.to_datetime(val).strftime('%Y-%m-%d')
-                except:
+                except Exception:
                     return str(val)
 
             def create_stat_box(parent, title, value, v_color=TEXT_DARK, bg_color=BOX_BG):
