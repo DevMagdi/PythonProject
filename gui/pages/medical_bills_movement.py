@@ -143,7 +143,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
 
                     if df_info.empty:
                         self.after(0, lambda: update_results_ui(None, None,
-                                                                error="لم يتم العثور على بيانات لرقم الملف المدخل."))
+                                                                empty="لم يتم العثور على بيانات لرقم الملف المدخل."))
                         return
 
                     emp_name = str(df_info.iloc[0]['Pname']).strip()
@@ -182,13 +182,19 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
         # =========================================
         # 📑 عرض الواجهة الإحصائية للنتائج
         # =========================================
-        def update_results_ui(emp_info, df_bills, error=None):
+        def update_results_ui(emp_info, df_bills, error=None, empty=None):
             for widget in self.bills_results_scroll.winfo_children():
                 widget.destroy()
 
             if error:
                 ctk.CTkLabel(self.bills_results_scroll, text=f"❌ حدث خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
                              text_color=ERROR_RED).pack(pady=40)
+                return
+
+            if empty:
+                # نتيجة فاضية مش خطأ: نفس الحالة المحايدة اللي باقي الشاشات بتعرضها
+                ctk.CTkLabel(self.bills_results_scroll, text=f"🔍 {empty}", font=("Segoe UI", 18, "bold"),
+                             text_color=TEXT_MUTED).pack(pady=60)
                 return
 
             if not emp_info:
