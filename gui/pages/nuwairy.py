@@ -337,7 +337,7 @@ class NuwairyPage(LegacyInquiryPage):
             selected_cells_fg="#111827",
         )
 
-        # ✅ لازم الهيدر يطابق عدد عناصر row = 9
+        # الهيدر لازم يطابق عدد عناصر الصف = 11
         headers = [
             "التاريخ",
             "البيان",
@@ -347,12 +347,13 @@ class NuwairyPage(LegacyInquiryPage):
             "اسم الحركة",
             "الحساب الرئيسي",
             "الحساب الفرعي",
-            "رقم النمارة",  # ✅ الجديد
+            "رقم النمارة",
+            "كود المستند",   # ncod2 — الكود اللي بيتحول لاسم المستند
+            "نوع المستند",   # الاسم المقروء للمستند
         ]
         self.sheet.headers(headers)
 
-        # ✅ 9 widths بدل 7 (الوصف أكبر + nseq صغير)
-        self.sheet.set_column_widths([120, 520, 130, 130, 150, 180, 170, 140, 90])
+        self.sheet.set_column_widths([120, 460, 130, 130, 150, 180, 170, 140, 90, 90, 200])
 
         self.sheet.pack(fill="both", expand=True)
 
@@ -808,6 +809,7 @@ class NuwairyPage(LegacyInquiryPage):
                     'credit': credit,
                     'debit': debit,
                     'trx_name': trx_name,
+                    'doc_code': ncod2_val,
                     'gl_main_name': acc_map.get(str(getattr(r, "ngl", "")).strip(), str(getattr(r, "ngl", "")).strip()),
                     'gl_sub': str(getattr(r, "nsb", "")).strip(),
                     'nseq': str(getattr(r, "nseq", "")).strip(),
@@ -837,6 +839,7 @@ class NuwairyPage(LegacyInquiryPage):
                         'gl_main_name': '',
                         'gl_sub': '',
                         'nseq': '',
+                        'doc_code': '',
                         'doc_name': '',
                         'balance': pbal_val
                     }
@@ -871,7 +874,8 @@ class NuwairyPage(LegacyInquiryPage):
                     item['gl_main_name'],
                     item['gl_sub'],
                     item['nseq'],
-                    item['doc_name']
+                    item['doc_code'],
+                    item['doc_name'],
                 ])
 
             if not hasattr(self, "sheet"): return
@@ -937,6 +941,7 @@ class NuwairyPage(LegacyInquiryPage):
             "كشف حساب": {"ar": "كشف حساب", "en": "Account Statement"},
             "فرع:": {"ar": "فرع:", "en": "Branch:"},
             "رقم النمارة:": {"ar": "رقم النمارة:", "en": "Doc No:"},
+            "كود المستند:": {"ar": "كود المستند:", "en": "Doc Code:"},
             "الرصيد": {"ar": "الرصيد", "en": "Balance"},
             "دائن": {"ar": "دائن", "en": "Credit"},
             "مدين": {"ar": "مدين", "en": "Debit"},
@@ -1322,8 +1327,9 @@ class NuwairyPage(LegacyInquiryPage):
                 debit = r[3] if len(r) > 3 else ""
                 bal = r[4] if len(r) > 4 else ""
                 nseq = (r[8] if len(r) > 8 else "")
-                # 🆕 ضيف السطر ده عشان تسحب اسم المستند اللي جه من الداتا
-                doc_name = (r[9] if len(r) > 9 else "")
+                # كود المستند (ncod2) واسمه — الاتنين بيتطبعوا مع بعض
+                doc_code = (r[9] if len(r) > 9 else "")
+                doc_name = (r[10] if len(r) > 10 else "")
 
                 desc_flow = []
 
@@ -1334,9 +1340,14 @@ class NuwairyPage(LegacyInquiryPage):
                 # 2. البيان (أساسي)
                 desc_flow.append(Paragraph(ar(t(desc) if desc else "—"), st_right))
 
-                # 3. رقم النمارة (لو موجود)
+                # 3. رقم النمارة وكود المستند جنب بعض (بالعربي والإنجليزي حسب اللغة)
+                nseq_line = []
                 if nseq:
-                    desc_flow.append(Paragraph(ar(f"{t('رقم النمارة:')} {nseq}"), st_right_small))
+                    nseq_line.append(f"{t('رقم النمارة:')} {nseq}")
+                if doc_code:
+                    nseq_line.append(f"{t('كود المستند:')} {doc_code}")
+                if nseq_line:
+                    desc_flow.append(Paragraph(ar("  |  ".join(nseq_line)), st_right_small))
                 if lang == "en":
                     table_data.append([date, desc_flow, debit, credit, bal])
                 else:
@@ -1473,13 +1484,14 @@ class NuwairyPage(LegacyInquiryPage):
                 credit = money_to_float(r[2]) if len(r) > 2 else 0.0
                 debit = money_to_float(r[3]) if len(r) > 3 else 0.0
                 bal = money_to_float(r[4]) if len(r) > 4 else 0.0
-                nseq = safe_txt(r[8]) if len(r) > 8 else ""  # ✅ رقم النمارة
+                nseq = safe_txt(r[8]) if len(r) > 8 else ""      # رقم النمارة
+                doc_code = safe_txt(r[9]) if len(r) > 9 else ""   # كود المستند (ncod2)
 
                 total_credit += credit
                 total_debit += debit
                 closing_balance = bal
 
-                table_rows.append((d, desc, debit, credit, bal, nseq))  # ✅ ضفناه فعليًا
+                table_rows.append((d, desc, debit, credit, bal, nseq, doc_code))
 
             # Keep exact meta period if exists; else infer
             if (not date_from or not date_to) and table_rows:
@@ -1493,13 +1505,13 @@ class NuwairyPage(LegacyInquiryPage):
             printed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
 
             # Summary prep
-            credits_only = [(d, desc, c) for (d, desc, deb, c, bal, nseq) in table_rows if c and c > 0]
-            debits_only = [(d, desc, deb) for (d, desc, deb, c, bal, nseq) in table_rows if deb and deb > 0]
+            credits_only = [(d, desc, c) for (d, desc, deb, c, bal, nseq, doc_code) in table_rows if c and c > 0]
+            debits_only = [(d, desc, deb) for (d, desc, deb, c, bal, nseq, doc_code) in table_rows if deb and deb > 0]
             top_credits = sorted(credits_only, key=lambda x: x[2], reverse=True)[:5]
             top_debits = sorted(debits_only, key=lambda x: x[2], reverse=True)[:5]
 
             daily = {}
-            for d, desc, deb, c, bal, nseq in table_rows:
+            for d, desc, deb, c, bal, nseq, doc_code in table_rows:
                 daily.setdefault(d, {"credit": 0.0, "debit": 0.0})
                 daily[d]["credit"] += c
                 daily[d]["debit"] += deb
@@ -1592,6 +1604,7 @@ class NuwairyPage(LegacyInquiryPage):
             ws.set_column("B:B", 50)  # البيان
             ws.set_column("C:E", 16)  # مدين/دائن/رصيد
             ws.set_column("F:F", 14)  # رقم النمارة
+            ws.set_column("G:G", 14)  # كود المستند
 
             ws.set_row(0, 50)
             ws.set_row(1, 30)
@@ -1600,7 +1613,7 @@ class NuwairyPage(LegacyInquiryPage):
             # ✅ Header: لازم يمتد لحد F علشان الشكل مايبقاش ناقص
             ws.merge_range("A1:E2", f"كشف حساب  |  فرع: {branch or '—'}", fmt_title)
             ws.merge_range("F1:F2", "", fmt_title)
-            ws.merge_range("A3:F3", "", fmt_gold_line)
+            ws.merge_range("A3:G3", "", fmt_gold_line)
 
             logo_path = resource_try("logo.png", "logo.png")
             if logo_path:
@@ -1658,7 +1671,7 @@ class NuwairyPage(LegacyInquiryPage):
             # ---- KPI Row ----
             kpi_row = 9
             ws.set_row(kpi_row, 44)
-            for c in range(0, 6):
+            for c in range(0, 7):
                 ws.write_blank(kpi_row, c, None, fmt_kpi_head)
 
             # ✅ خلي KPI على 5 خلايا + خلية فاضية مكانها F علشان اللوجو/التوازن
@@ -1668,6 +1681,7 @@ class NuwairyPage(LegacyInquiryPage):
             ws.write(kpi_row, 3, f"إجمالي دائن\n{total_credit:,.2f}", fmt_kpi_box)
             ws.write(kpi_row, 4, f"رصيد الافتتاح\n{opening_balance:,.2f}", fmt_kpi_open)
             ws.write(kpi_row, 5, "", fmt_kpi_box)
+            ws.write(kpi_row, 6, "", fmt_kpi_box)
 
             # ---- Main Table ----
             table_start = 11
@@ -1679,8 +1693,9 @@ class NuwairyPage(LegacyInquiryPage):
             ws.write(table_start, 3, "دائن", fmt_header)
             ws.write(table_start, 4, "الرصيد", fmt_header)
             ws.write(table_start, 5, "رقم النمارة", fmt_header)
+            ws.write(table_start, 6, "كود المستند", fmt_header)
 
-            for i, (d, desc, debit, credit, bal, nseq) in enumerate(table_rows):
+            for i, (d, desc, debit, credit, bal, nseq, doc_code) in enumerate(table_rows):
                 rr = table_start + 1 + i
                 zebra = (i % 2 == 1)
 
@@ -1694,7 +1709,8 @@ class NuwairyPage(LegacyInquiryPage):
                 ws.write_number(rr, 2, debit, f_mon)
                 ws.write_number(rr, 3, credit, f_mon)
                 ws.write_number(rr, 4, bal, f_mon)
-                ws.write(rr, 5, nseq, f_seq)  # ✅ اكتب رقم النمارة فعليًا
+                ws.write(rr, 5, nseq, f_seq)      # رقم النمارة
+                ws.write(rr, 6, doc_code, f_seq)  # كود المستند
 
             last_row = table_start + len(table_rows)
 
