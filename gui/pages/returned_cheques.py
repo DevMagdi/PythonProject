@@ -18,6 +18,8 @@ from sqlalchemy import text
 import screen_queries
 
 from gui.constants import *
+from gui.components import DataTable
+from gui.components.data_table import cheque_columns
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
@@ -300,26 +302,18 @@ class ReturnedChequesPage(LegacyInquiryPage):
             # =========================================
             # --- 3. رندر كروت التفاصيل (كل شيك لوحده) ---
             # =========================================
-            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, summary_df, client_name, cust_no, branch_name, error))
-            for index, row in (df if limit is None else df.iloc[:limit]).iterrows():
-                detail_card = ctk.CTkFrame(self.cheque_results_scroll, fg_color=CARD_BG, corner_radius=12,
-                                           border_width=1, border_color="#E2E8F0")
-                detail_card.pack(fill="x", padx=10, pady=6)
-
-                ctk.CTkFrame(detail_card, fg_color=FIB_GREEN, width=6, corner_radius=0).pack(side="right", fill="y",
-                                                                                             pady=10)
-
-                card_content = ctk.CTkFrame(detail_card, fg_color="transparent")
-                card_content.pack(fill="both", expand=True, padx=15, pady=12)
-
-                # رأس كارت الشيك
-                detail_header = ctk.CTkFrame(card_content, fg_color="transparent")
-                detail_header.pack(fill="x", pady=(0, 8))
-
-                cchno_val = str(row.get('cchno', '—')).strip()
-                if cchno_val in ['nan', 'None', '']: cchno_val = '—'
-
-                curr_display = row.get('CURR_NAME', str(row.get('ccur', '—')))
+            # =========================================
+            # --- 3. جدول التفاصيل (بدل كارت لكل شيك) ---
+            # =========================================
+            # قبل كده كان كل شيك بيتبني كارت من 8 عناصر واجهة + 5 مربعات إحصاء
+            # (حوالي 23 عنصر لكل شيك)، وكل شيكات العميل بتتعرض مع بعض في نفس
+            # الفتحة. دلوقتي الصفوف بقت بيانات في جدول واحد: ترتيب بالنقر،
+            # نسخ، وصف إجماليات — من غير أي عنصر واجهة لكل صف.
+            table_rows = []
+            for _index, row in df.iterrows():
+                cchno_val = str(row.get('cchno', '')).strip()
+                if cchno_val in ('nan', 'None', ''):
+                    cchno_val = '—'
 
                 cdat1_val = row.get('cdat1')
                 if pd.isna(cdat1_val):
@@ -330,26 +324,27 @@ class ReturnedChequesPage(LegacyInquiryPage):
                     except Exception:
                         cdat1_str = str(cdat1_val)
 
-                ctk.CTkLabel(detail_header, text=f"رقم الشيك: {cchno_val}", font=("Segoe UI", 16, "bold"),
-                             text_color=TEXT_DARK).pack(side="right")
-                ctk.CTkLabel(detail_header, text=f"العملة: {curr_display}", font=("Segoe UI", 12, "bold"),
-                             text_color="#FFFFFF", fg_color=TEXT_MUTED, corner_radius=6).pack(side="left", ipadx=8,
-                                                                                              ipady=2)
+                cgl_val = str(row.get('cgl', '')).strip()
+                if cgl_val in ('nan', 'None', ''):
+                    cgl_val = '—'
+                csub_val = str(row.get('csub', '')).strip()
+                if csub_val in ('nan', 'None', ''):
+                    csub_val = '—'
 
-                ctk.CTkFrame(card_content, fg_color="#F1F5F9", height=2).pack(fill="x", pady=4)
+                table_rows.append({
+                    'cchno': cchno_val,
+                    'currency': row.get('CURR_NAME', str(row.get('ccur', '—'))),
+                    'amount': row.get('camt1', 0),
+                    'overdue': row.get('camt7', 0),
+                    'due_date': cdat1_str,
+                    'gl': cgl_val,
+                    'sub': csub_val,
+                })
 
-                # قيم الشيك الفردية والحسابات
-                detail_stats = ctk.CTkFrame(card_content, fg_color="transparent")
-                detail_stats.pack(fill="x", pady=(5, 0))
-
-                cgl_val = str(row.get('cgl', '—')).strip()
-                if cgl_val in ['nan', 'None', '']: cgl_val = '—'
-
-                csub_val = str(row.get('csub', '—')).strip()
-                if csub_val in ['nan', 'None', '']: csub_val = '—'
-
-                create_stat_box(detail_stats, "قيمة الشيك", format_money(row.get('camt1', 0)), FIB_GREEN)
-                create_stat_box(detail_stats, "المتأخرات", format_money(row.get('camt7', 0)), COLOR_WARNING)
-                create_stat_box(detail_stats, "تاريخ الاستحقاق", cdat1_str, TEXT_DARK)
-                create_stat_box(detail_stats, "أستاذ عام", cgl_val, TEXT_MUTED)
-                create_stat_box(detail_stats, "أستاذ فرعي", csub_val, TEXT_MUTED)
+            self.cheque_table = DataTable(
+                self.cheque_results_scroll, cheque_columns(), height=14,
+                empty_text="لا توجد شيكات مرتجعة لهذا العميل",
+            )
+            self.cheque_table.pack(fill="x", padx=10, pady=(0, 10))
+            self.cheque_table.set_rows(table_rows)
+            self._timing_rows = len(table_rows)
