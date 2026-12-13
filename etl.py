@@ -660,10 +660,14 @@ class ETLOrchestrator:
                 insert_cols = valid_cols + ['SYS_FOLDER', 'SYS_FILE', 'SYS_CREATED', 'SYS_HASH']
 
                 self.target.stage(df_final, staging)
-                new_count = self.target.count_new(staging, self.table_name, insert_cols)
-                inserted = self.target.publish(self.table_name, staging, self.table_name, insert_cols)
+                # العد والكتابة في ترانزاكشن واحدة: مستخدم تاني مش هيشوف الصفوف
+                # "جديدة" قبل القفل فيسجل فروق وهمية
+                new_count, inserted = self.target.publish_with_expected(
+                    self.table_name, staging, self.table_name, insert_cols)
+                if new_count is None:
+                    new_count = 0
                 if inserted is None:
-                    # السيرفر مابلّغش بعدد الصفوف — بنعتمد على العدد اللي اتحسب قبل الكتابة
+                    # السيرفر مابلّغش بعدد الصفوف — بنعتمد على العدد المتوقع
                     inserted = new_count
 
                 outcome.new_rows += inserted
