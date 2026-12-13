@@ -19,6 +19,7 @@ import page_errors
 import screen_queries
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -201,7 +202,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     currency_map = {}
                     try:
                         curr_query = "SELECT fcur, cnm FROM [dbo].[tbl_currency]"
-                        curr_df = pd.read_sql(curr_query, engine)
+                        curr_df = query_cap.read_sql(curr_query, engine, notice=self.recruitment_results_scroll)
                         if not curr_df.empty:
                             for _, crow in curr_df.iterrows():
                                 if pd.notna(crow.get('fcur')) and pd.notna(crow.get('cnm')):
@@ -215,7 +216,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     target_table = None
                     try:
                         branch_query, branch_params = screen_queries.branch_table(branch_code)
-                        branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
+                        branch_df = query_cap.read_sql(text(branch_query), engine, params=branch_params, notice=self.recruitment_results_scroll)
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
                     except Exception as b_err:
@@ -227,7 +228,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                         try:
                             client_query, client_params = screen_queries.client_name(
                                 target_table, cust_str, cust_int_str)
-                            client_df = pd.read_sql(text(client_query), engine, params=client_params)
+                            client_df = query_cap.read_sql(text(client_query), engine, params=client_params, notice=self.recruitment_results_scroll)
                             if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                                 fetched_client_name = str(client_df.iloc[0].get('BNAME')).strip()
                         except Exception as cl_err:
@@ -235,7 +236,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
 
                     # 4. جلب بيانات التوظيف المحلي
                     sql, sql_params = screen_queries.local_recruitment_rows(cust_str, cust_int_str)
-                    df = pd.read_sql(text(sql), engine, params=sql_params)
+                    df = query_cap.read_sql(text(sql), engine, params=sql_params, notice=self.recruitment_results_scroll)
 
                     # 5. مطابقة كود العملة باسم العملة من tbl_currency
                     if not df.empty and 'ICUR' in df.columns:

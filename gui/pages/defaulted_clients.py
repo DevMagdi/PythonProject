@@ -19,6 +19,7 @@ import page_errors
 import screen_queries
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -157,7 +158,7 @@ class DefaultingClientPage(LegacyInquiryPage):
                     # 1. جلب اسم الجدول الديناميكي من جدول الفروع
                     target_table = None
                     branch_query, branch_params = screen_queries.branch_table(branch_code)
-                    branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
+                    branch_df = query_cap.read_sql(text(branch_query), engine, params=branch_params, notice=self.defaulter_results_scroll)
 
                     if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                         target_table = str(branch_df.iloc[0]['TableName']).strip()
@@ -167,7 +168,7 @@ class DefaultingClientPage(LegacyInquiryPage):
                     # 2. الاستعلام من الجدول الهدف — كل القيم parameters
                     client_query, client_params = screen_queries.defaulted_clients_rows(
                         branch_code, cust_str, cust_int_str)
-                    df = pd.read_sql(text(client_query), engine, params=client_params)
+                    df = query_cap.read_sql(text(client_query), engine, params=client_params, notice=self.defaulter_results_scroll)
 
                     self.after(0, lambda: update_results_ui(df, cust_no, branch_name))
                 except Exception as e:
