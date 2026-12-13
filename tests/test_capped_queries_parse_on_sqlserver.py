@@ -44,8 +44,15 @@ def _sql_strings():
     for path in sorted(glob.glob(os.path.join(ROOT, "gui", "pages", "*.py"))):
         with io.open(path, encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
+        inside_fstring = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.JoinedStr):
+                for piece in node.values:
+                    inside_fstring.add(id(piece))
         for node in ast.walk(tree):
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                if id(node) in inside_fstring:
+                    continue      # جزء من f-string: بيتجمع كامل تحت
                 if SQL_START.match(node.value or ""):
                     found.append((os.path.basename(path), node.lineno, node.value))
             elif isinstance(node, ast.JoinedStr):
