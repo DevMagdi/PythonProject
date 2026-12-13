@@ -103,9 +103,11 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                 self.cmb_col_branch.configure(values=branches)
                 self.cmb_col_branch.set(branches[0])
             else:
-                branch_loader.retry_later(self, 500, load_initial_branches)
+                if branch_loader.retry_later(self, 500, load_initial_branches) is None:
+                    branch_loader.offer_retry(self, self.cmb_col_branch, load_initial_branches)
 
-        branch_loader.retry_later(self, 500, load_initial_branches)
+        if branch_loader.retry_later(self, 500, load_initial_branches) is None:
+            branch_loader.offer_retry(self, self.cmb_col_branch, load_initial_branches)
         self.ent_col_account_no.bind("<Return>", lambda event: execute_search())
 
         def clear_search():

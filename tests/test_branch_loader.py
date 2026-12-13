@@ -73,3 +73,31 @@ def test_the_give_up_text_is_arabic_and_says_what_to_do():
     text = branch_loader.give_up_text()
     assert "مش قادر" in text
     assert "جرّب" in text
+
+
+def test_offer_retry_resets_the_counter_so_the_next_attempt_is_allowed():
+    widget = FakeWidget()
+    loop = lambda: None
+    _run_loop(widget, loop)
+    assert branch_loader.retry_later(widget, 500, loop) is None
+
+    branch_loader.offer_retry(widget, combo=None, callback=loop)   # من غير واجهة: بيتجاهل الزرار
+    assert branch_loader.attempts_used(widget) == 0
+    assert branch_loader.retry_later(widget, 500, loop) is not None
+
+
+def test_every_screen_offers_the_retry_after_giving_up():
+    """الـ12 شاشة لازم تعرض محاولة تانية لما الحلقة تستسلم."""
+    import io
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    screens = ["sponsors_inquiry", "returned_cheques", "local_recruitment", "defaulted_clients",
+               "total_liabilities_inquiry", "customer_collaterals_inquiry", "customer_balance",
+               "instructions", "client_history", "creditworthiness", "cancelled_certs", "guarantees"]
+    missing = []
+    for name in screens:
+        source = io.open(os.path.join(root, "gui", "pages", name + ".py"), encoding="utf-8").read()
+        if "branch_loader.offer_retry(" not in source:
+            missing.append(name)
+    assert not missing, "شاشات من غير زرار محاولة تانية: " + ", ".join(missing)
