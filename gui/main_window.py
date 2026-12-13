@@ -30,6 +30,7 @@ from gui import branch_loader
 from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS, resource_path, ...
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
 from utils import EnterpriseLogger, safe_table
+from etl_logic import duplicate_cell_text
 from database import DatabaseEngine, DatabaseUnavailable, FailureCache, engine_or_raise
 from version import version_label
 
@@ -1537,11 +1538,11 @@ class MainWindow(ctk.CTk):
                 )
                 report = orch.run()
                 if report.ok:
-                    self.log_gui(
-                        f"✅ PROCESS COMPLETED. ملفات: {len(report.files)}، "
-                        f"صفوف جديدة: {report.total_new}",
-                        "SUCCESS",
-                    )
+                    done = (f"✅ PROCESS COMPLETED. ملفات: {len(report.files)}، "
+                            f"صفوف جديدة: {report.total_new}")
+                    if report.total_duplicates:
+                        done += f"، مكرر اتشال: {report.total_duplicates}"
+                    self.log_gui(done, "SUCCESS")
                 else:
                     self.log_gui(
                         f"⚠️ PROCESS FINISHED WITH ERRORS. ملفات فشلت: {len(report.failed_files)}، "
@@ -1583,7 +1584,7 @@ class MainWindow(ctk.CTk):
                     return
                 with engine.connect() as c:
                     rows = c.execute(text(
-                        "SELECT TOP 50 ID, FILE_NAME, ROW_COUNT, STATUS, PROCESSED_AT "
+                        "SELECT TOP 50 ID, FILE_NAME, ROW_COUNT, STATUS, PROCESSED_AT, MESSAGE "
                         "FROM SYS_FILES_LOG ORDER BY ID DESC")).fetchall()
                 self.after(0, lambda r=rows: self._fill_tree(r))
             except Exception as exc:
@@ -1598,9 +1599,11 @@ class MainWindow(ctk.CTk):
             return  # الداشبورد غير مفتوحة — لا يوجد جدول للعرض
         tree.delete(*tree.get_children())
         for r in rows:
-            # r = (ID, FILE_NAME, ROW_COUNT, STATUS, PROCESSED_AT)
+            # r = (ID, FILE_NAME, ROW_COUNT, STATUS, PROCESSED_AT, MESSAGE)
             processed_at = str(r[4])[:19] if len(r) > 4 and r[4] is not None else ""
-            tree.insert("", "end", values=(r[0], r[1], r[2], r[3], processed_at))
+            # عدد الصفوف اللي اتشالت لأنها متطابقة — من عمود MESSAGE الموجود
+            duplicates = duplicate_cell_text(r[5] if len(r) > 5 else "")
+            tree.insert("", "end", values=(r[0], r[1], r[2], duplicates, r[3], processed_at))
 
     def export_report_excel(self):
         path = filedialog.asksaveasfilename(
