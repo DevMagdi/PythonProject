@@ -101,3 +101,27 @@ def test_every_screen_offers_the_retry_after_giving_up():
         if "branch_loader.offer_retry(" not in source:
             missing.append(name)
     assert not missing, "شاشات من غير زرار محاولة تانية: " + ", ".join(missing)
+
+
+def test_the_same_failure_dialog_is_not_shown_twice_in_a_row():
+    """شاشة الحسابات بتنادي التحميل مرتين، فالرسالة كانت بتظهر مرتين."""
+    last = None
+    assert branch_loader.dialog_is_duplicate(last, "مش قادر أوصل", now=100.0) is False
+
+    last = ("مش قادر أوصل", 100.0)
+    assert branch_loader.dialog_is_duplicate(last, "مش قادر أوصل", now=100.4) is True
+    assert branch_loader.dialog_is_duplicate(last, "مش قادر أوصل", now=109.0) is True
+    assert branch_loader.dialog_is_duplicate(last, "مش قادر أوصل", now=111.0) is False
+    assert branch_loader.dialog_is_duplicate(last, "رسالة تانية", now=100.4) is False
+
+
+def test_the_branch_loader_reports_each_failure_through_one_dialog():
+    import io
+    import os
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    source = io.open(os.path.join(root, "gui", "main_window.py"), encoding="utf-8").read()
+    method = source[source.index("def nuwairy_load_branches"):]
+    method = method[:method.index("def start_security_monitor")]
+    assert "_show_db_error_once" in method, "مودالات فشل الفروع لازم تمر بالمكرر"
+    assert "messagebox.showerror" not in method, "لسه فيه مودال مباشر جوه تحميل الفروع"

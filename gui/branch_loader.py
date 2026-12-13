@@ -90,3 +90,22 @@ def offer_retry(owner, combo, callback, key="branches", text="🔄 حاول تا
     except Exception:
         return None
     return button
+
+
+DB_DIALOG_WINDOW_SECONDS = 10
+
+
+def dialog_is_duplicate(last, message, now, window_seconds=DB_DIALOG_WINDOW_SECONDS):
+    """
+    هل نفس رسالة الفشل اتعرضت قريب؟
+
+    شاشة الحسابات بتنادي تحميل الفروع مرتين عند الفتح (بناء الشاشة + on_show)،
+    وكل نداء بيوصل لنفس الفشل، فالنتيجة كانت مودالين متطابقين فوق بعض في أقل
+    من ثانية. `last` هو (الرسالة، الوقت) آخر مرة اتعرض فيها.
+    """
+    if not last:
+        return False
+    last_message, last_time = last
+    if last_message != message:
+        return False
+    return (now - last_time) < window_seconds
