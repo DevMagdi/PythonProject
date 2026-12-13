@@ -167,8 +167,8 @@ if __name__ == "__main__":
             try:
                 from audit_log import configure as _configure_audit
                 _configure_audit(audit_settings=_effective.get("audit"))
-            except Exception:
-                pass
+            except Exception as _audit_exc:
+                print(f"[CONFIG] تعذر تشغيل سجل الخطوات: {_audit_exc}", file=sys.stderr)
         except Exception as e:
             saved_key = ""
             print(f"Config Load Error: {e}")
