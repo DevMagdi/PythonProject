@@ -261,7 +261,8 @@ class ETLOrchestrator:
                         self.global_schema_map[clean_en] = ar_val
 
                 files_scanned += 1
-            except Exception:
+            except Exception as exc:
+                self._log(f"⚠️ تعذر مسح {os.path.basename(f_path)}: {exc}", "WARNING")
                 continue
 
         if not self.global_schema_map:
@@ -658,6 +659,9 @@ class ETLOrchestrator:
                 self.target.stage(df_final, staging)
                 new_count = self.target.count_new(staging, self.table_name, insert_cols)
                 inserted = self.target.publish(self.table_name, staging, self.table_name, insert_cols)
+                if inserted is None:
+                    # السيرفر مابلّغش بعدد الصفوف — بنعتمد على العدد اللي اتحسب قبل الكتابة
+                    inserted = new_count
 
                 outcome.new_rows += inserted
                 outcome.duplicate_rows += max(0, len(df_final) - new_count)
