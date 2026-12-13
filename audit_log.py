@@ -42,14 +42,17 @@ LEVEL_SQL = "SQL"
 LEVEL_WARN = "WARNING"
 LEVEL_ERROR = "ERROR"
 
-# 🔑 مفتاح التقنيع — سر خاص بكل تثبيت، بيتولد أول تشغيل وبيفضل في مساحة المستخدم.
-# مفيش أي سر ثابت في الكود: البصمة HMAC بمفتاح مش موجود في الريبو، فمفيش طريقة
-# ترجع القيمة الأصلية من البصمة حتى لو القيمة قصيرة (رقم حساب ٥ أرقام مثلاً).
+# 🔑 مفتاح التقنيع — مفتاح واحد للتثبيت كله، على الشير جنب الكونفج المشترك.
+# بصمة القيمة = HMAC-SHA256 بالمفتاح ده، فمفيش سر ثابت في الكود، ونفس رقم الحساب
+# بيدي نفس البصمة عند كل المستخدمين (وده اللي الدعم محتاجه للمطابقة).
 MASK_KEY_FILENAME = "mask_key.bin"
 _MASK_KEY_BYTES = 32
+_MASK_KEY_MIN_BYTES = 16
 _mask_key_cache = None
+_mask_key_unavailable = False   # مفتاح مش موجود/مش مقروء: مانحاولش كل قيمة
 _mask_key_path_override = None
 _mask_key_warning = ""
+_mask_key_warning_logged = False
 
 _SQL_STRING_LITERAL = re.compile(r"(N?'(?:[^']|'')*')")
 # كل الأرقام (مش ٥ خانات وأكثر بس) — كود فرع من ٣ أرقام أو سنة أو مبلغ ٤ أرقام
@@ -62,81 +65,217 @@ _SQL_PASSWORD = re.compile(r"(?i)(PWD|PASSWORD|UID)\s*=\s*[^;\s\"']*")
 # ========================================================
 # 🔒 تقنيع القيم
 # ========================================================
+def shared_config_dir():
+    """
+    مجلد الكونفج المشترك على الشير — نفس المكان اللي فيه config.json.
+
+    بنسأل config_store عن مصدر الإعدادات الفعلي (مش مسار ثابت في الكود)،
+    ومبنغيّرش حاجة في تصميم الكونفج: قراءة المسار بس.
+
+    مهم: **مش** بنستخدم النسخة المحلية البديلة (جنب البرنامج) كمكان للمفتاح —
+    الكتابة جنب الـ exe ممنوعة على سيتركس، والمفتاح لازم يكون واحد على الشير.
+    لو مفيش شير معروف، بيرجع None والتحذير بيقول للأدمن يعمل المفتاح.
+    """
+    try:
+        import config_store
+        source = config_store.resolve_config_source()
+    except Exception:
+        return None
+
+    if getattr(source, "kind", None) == "shared" and getattr(source, "path", None):
+        return os.path.dirname(os.path.abspath(source.path))
+
+    share_path = getattr(source, "requested_share", None)
+    if share_path:
+        return os.path.dirname(os.path.abspath(share_path))
+    return None
+
+
 def mask_key_path():
-    """مسار مفتاح التقنيع (سر التثبيت) — خارج الكود وخارج الكونفج المشترك."""
+    """مسار مفتاح التقنيع على الشير (أو None لو الكونفج المشترك مش معروف)."""
     if _mask_key_path_override:
         return _mask_key_path_override
-    return os.path.join(app_paths.user_data_dir(), MASK_KEY_FILENAME)
+    directory = shared_config_dir()
+    if not directory:
+        return None
+    return os.path.join(directory, MASK_KEY_FILENAME)
+
+
+def _admin_action(path):
+    """رسالة واحدة تقول للمستخدم بالظبط الأدمن لازم يعمل إيه."""
+    where = path or "مجلد الكونفج المشترك (مش معروف من الجهاز ده)"
+    return (
+        "مفتاح تقنيع السجل مش متاح، فالبصمات في FGS_APP_LOG بتتكتب nokey. "
+        "الأدمن يعمل المفتاح مرة واحدة على الشير (خطوة «مفتاح التقنيع» في INSTALL.md): "
+        "ملف ٣٢ بايت عشوائي اسمه " + MASK_KEY_FILENAME + "، مقروء للمستخدمين اللي "
+        "بيشغلوا البرنامج. المسار المتوقع: " + where
+    )
+
+
+def _read_mask_key(path):
+    """قراءة المفتاح من مساره — None لو مش موجود أو مش صالح."""
+    with open(path, "rb") as handle:
+        return handle.read()
 
 
 def _mask_key():
-    """يرجّع مفتاح التقنيع، ويولّده أول مرة (كتابة ذرّية، صلاحية للمالك فقط)."""
-    global _mask_key_cache, _mask_key_warning
+    """
+    مفتاح التقنيع المشترك — **قراءة فقط**.
+
+    بيرجع None لو المفتاح مش موجود أو مش مقروء، وبيسجّل السبب في
+    ``mask_key_warning()`` مع الخطوة اللي الأدمن لازم يعملها. مش بنولّد مفتاح
+    بديل في مساحة المستخدم: البصمة لازم تبقى واحدة لكل التثبيت.
+    """
+    global _mask_key_cache, _mask_key_warning, _mask_key_unavailable
     if _mask_key_cache is not None:
         return _mask_key_cache
+    if _mask_key_unavailable:
+        return None
 
     path = mask_key_path()
+    if not path:
+        _mask_key_warning = _admin_action(None)
+        _mask_key_unavailable = True
+        return None
     try:
-        with open(path, "rb") as fh:
-            key = fh.read()
-        if len(key) >= 16:
-            _mask_key_cache = key
-            return key
+        key = _read_mask_key(path)
     except FileNotFoundError:
-        pass
+        _mask_key_warning = _admin_action(path)
+        _mask_key_unavailable = True
+        return None
     except OSError as exc:
-        _mask_key_warning = f"تعذر قراءة مفتاح التقنيع: {exc}"
-    else:
-        _mask_key_warning = "مفتاح التقنيع الموجود غير صالح — تم توليد مفتاح جديد."
+        _mask_key_warning = _admin_action(path) + f" (خطأ في القراءة: {exc})"
+        _mask_key_unavailable = True
+        return None
 
-    key = secrets.token_bytes(_MASK_KEY_BYTES)
-    try:
-        directory = os.path.dirname(path)
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        temp_path = f"{path}.{os.getpid()}.tmp"
-        with open(temp_path, "wb") as fh:
-            fh.write(key)
-            fh.flush()
-            os.fsync(fh.fileno())
-        try:
-            os.chmod(temp_path, 0o600)
-        except OSError:
-            pass
-        os.replace(temp_path, path)
-        # ممكن مستخدم تاني كتب المفتاح في نفس اللحظة — نقرأ اللي استقر على القرص
-        with open(path, "rb") as fh:
-            stored = fh.read()
-        if len(stored) >= 16:
-            key = stored
-    except OSError as exc:
-        # مفيش مساحة كتابة: مفتاح عشوائي للجلسة. التقنيع شغال، بس البصمات مش
-        # هتتطابق بين الجلسات — أحسن من الرجوع لسر ثابت في الكود.
-        _mask_key_warning = f"تعذر حفظ مفتاح التقنيع ({exc}) — بصمات هذه الجلسة مؤقتة."
+    if len(key) < _MASK_KEY_MIN_BYTES:
+        _mask_key_warning = _admin_action(path) + " (الملف الموجود أصغر من المسموح.)"
+        _mask_key_unavailable = True
+        return None
 
     _mask_key_cache = key
     return key
 
 
+def ensure_mask_key(create=False):
+    """
+    يتأكد من مفتاح التقنيع المشترك. بيرجع (المسار، الحالة).
+
+    الحالة واحدة من: ``ok`` / ``created`` / ``missing`` / ``no_shared_config`` /
+    ``unreadable``.
+
+    ``create=True`` بيحاول يعمل المفتاح — وده بيشتغل بس لو الحساب عنده صلاحية
+    كتابة على الشير (يعني الأدمن). المستخدم العادي مش هيقدر، وبيرجع ``missing``
+    مع تحذير واضح بدل ما يتعمل مفتاح تاني في مساحته.
+    """
+    global _mask_key_cache, _mask_key_unavailable
+    path = mask_key_path()
+    if not path:
+        _mask_key()  # بيجهّز التحذير
+        return None, "no_shared_config"
+
+    try:
+        key = _read_mask_key(path)
+        if len(key) >= _MASK_KEY_MIN_BYTES:
+            _mask_key_cache = key
+            _mask_key_unavailable = False
+            return path, "ok"
+        status = "unreadable"
+    except FileNotFoundError:
+        status = "missing"
+    except OSError:
+        status = "unreadable"
+
+    if not create or status == "unreadable":
+        _mask_key()
+        return path, status
+
+    # الأدمن: المفتاح بيتعمل مرة واحدة، مقروء لكل اللي بيشغلوا البرنامج ومش للعالم كله
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temp_path = f"{path}.{os.getpid()}.tmp"
+        with open(temp_path, "wb") as handle:
+            handle.write(secrets.token_bytes(_MASK_KEY_BYTES))
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(temp_path, 0o640)  # المالك يكتب، والمجموعة تقرا
+        except OSError:
+            pass
+        os.replace(temp_path, path)
+        stored = _read_mask_key(path)
+        if len(stored) >= _MASK_KEY_MIN_BYTES:
+            _mask_key_cache = stored
+            _mask_key_unavailable = False
+            return path, "created"
+    except OSError as exc:
+        _mask_key_warning = _admin_action(path) + f" (تعذر إنشاء الملف: {exc})"
+        return path, "missing"
+
+    _mask_key()
+    return path, "missing"
+
+
 def reset_mask_key_cache(path_override=None):
     """
-    يفضّي المفتاح المحفوظ في الذاكرة — للاختبارات، أو لو المفتاح اتغير على القرص.
+    يفضّي المفتاح المحفوظ في الذاكرة — للاختبارات، أو لو المفتاح اتغير على الشير.
 
     ``path_override`` بيخلي التقنيع يستخدم مسار تاني (مجلد مؤقت في الاختبار).
     """
-    global _mask_key_cache, _mask_key_path_override, _mask_key_warning
+    global _mask_key_cache, _mask_key_path_override, _mask_key_warning, _mask_key_warning_logged
+    global _mask_key_unavailable
     _mask_key_cache = None
+    _mask_key_unavailable = False
     _mask_key_path_override = path_override
     _mask_key_warning = ""
+    _mask_key_warning_logged = False
 
 
 def mask_key_warning():
-    """آخر تحذير عن مفتاح التقنيع (فاضي لو كله تمام)."""
+    """آخر تحذير عن مفتاح التقنيع (فاضي لو المفتاح موجود ومقروء)."""
     return _mask_key_warning
+
+
+def report_mask_key_warning(logger=None):
+    """
+    يبلّغ عن مشكلة مفتاح التقنيع في سجل الخطوات مرة واحدة عند بدء التشغيل.
+
+    التحذير من غير ما يتبعت = تحذير مش موجود: البصمات بتتكتب nokey وحد مش عارف
+    ليه. بيرجّع التحذير اللي اتكتب (فاضي لو مفيش مشكلة أو لو اتبلّغ قبل كده).
+    """
+    global _mask_key_warning_logged
+    if _mask_key_warning_logged:
+        return ""
+    path, status = ensure_mask_key(create=True)
+    if status == "created":
+        target = logger if logger is not None else get_step_logger()
+        try:
+            target.step(screen="startup", step="mask_key",
+                        description=f"تم إنشاء مفتاح تقنيع السجل المشترك: {path}",
+                        status="OK", level=LEVEL_STEP)
+        except Exception:
+            pass
+        return ""
+    warning = mask_key_warning()
+    if not warning:
+        return ""
+    _mask_key_warning_logged = True
+    target = logger if logger is not None else get_step_logger()
+    try:
+        target.step(screen="startup", step="mask_key", description=warning,
+                    status="WARNING", level=LEVEL_WARN)
+    except Exception:
+        pass
+    return warning
 
 
 def _token(text):
     key = _mask_key()
+    if not key:
+        # مفيش مفتاح: البصمة بتبقى nokey (مفيش قيمة صريحة، ومفيش مفتاح بديل مخترع)
+        return "nokey"
     return hmac.new(key, text.encode("utf-8"), hashlib.sha256).hexdigest()[:8]
 
 
@@ -353,12 +492,12 @@ class SqlSink:
         if self.engine is None:
             return 0
         days = max(1, int(retention_days))
-        sql = f"DELETE FROM {self.table} WHERE TS < DATEADD(day, -{days}, GETDATE())"
+        sql = f"DELETE FROM {self.table} WHERE TS < DATEADD(day, -:days, GETDATE())"
         with _audit_write_guard():
             try:
                 from sqlalchemy import text
                 with self.engine.begin() as conn:
-                    result = conn.execute(text(sql))
+                    result = conn.execute(text(sql), {"days": days})
                     return int(getattr(result, "rowcount", 0) or 0)
             except Exception as exc:
                 self.last_error = str(exc)
@@ -822,6 +961,7 @@ def configure(engine=None, audit_settings=None, user=None, background=True):
                 threading.Thread(target=_prepare_sink, name="fgs-audit-sink", daemon=True).start()
             else:
                 _prepare_sink()
+        report_mask_key_warning(_LOGGER)
         return _LOGGER
 
 
