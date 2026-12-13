@@ -15,3 +15,7 @@ mask_key.bin*
 fgs_config_location.json
 # كاش الرخصة (grace cache)
 sys_grace.dat
+
+# مخرجات بناء Nuitka (build/build.py)
+main.dist/
+main.build/
