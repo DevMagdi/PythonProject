@@ -158,6 +158,12 @@ class MainWindow(ctk.CTk):
         - ينشئ الشاشة المطلوبة من PAGE_REGISTRY عند أول استدعاء.
         - يُبرز زرها ويستدعي on_show() (تحميل الفروع مثلاً).
         """
+        if name not in PAGE_REGISTRY:
+            logging.error("شاشة غير معروفة في PAGE_REGISTRY: %s", name)
+            if hasattr(self, 'sys_logger'):
+                self.sys_logger.log(f"❌ شاشة غير معروفة: {name}", "ERROR")
+            return
+
         if hasattr(self, 'sys_logger'):
             self.sys_logger.log(f"🔄 المستخدم انتقل إلى شاشة: {name}")
 
@@ -212,9 +218,8 @@ class MainWindow(ctk.CTk):
     def _ui(self, page_key, name, default=None):
         """Resolve a UI element that may live on MainWindow or on a lazily-created page.
 
-        شاشات dashboard و config_page كانت جزءًا من FGSApp الأصلي، وزرار/خانات
-        التحكم بتاعتها انتقلت معها للـ page instance بعد التقسيم. هذا الـ helper
-        يجمع بين المصدرين: يحاول أولًا على النافذة الرئيسية ثم على الصفحة.
+        يحاول أولًا على النافذة الرئيسية ثم على الصفحة المطلوبة، مع دعم الشاشات
+        القديمة التي تفوض خصائصها إلى النافذة الرئيسية.
         """
         if hasattr(self, name):
             value = getattr(self, name)
