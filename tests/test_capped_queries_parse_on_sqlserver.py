@@ -48,6 +48,19 @@ def _sql_strings():
             if isinstance(node, ast.Constant) and isinstance(node.value, str):
                 if SQL_START.match(node.value or ""):
                     found.append((os.path.basename(path), node.lineno, node.value))
+            elif isinstance(node, ast.JoinedStr):
+                # f-string: بنركّب الأجزاء الثابتة ونحط بدل القيم المتغيّرة علامة
+                # صالحة في SQL. من غير كده بناخد جزء ناقص (زي "SELECT ") ونحاكم
+                # صيغة مش موجودة أصلاً.
+                parts = []
+                for piece in node.values:
+                    if isinstance(piece, ast.Constant) and isinstance(piece.value, str):
+                        parts.append(piece.value)
+                    else:
+                        parts.append("X")
+                rebuilt = "".join(parts)
+                if SQL_START.match(rebuilt):
+                    found.append((os.path.basename(path), node.lineno, rebuilt))
     return found
 
 
