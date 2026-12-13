@@ -242,7 +242,8 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
             ctk.CTkLabel(results_count_frame, text=f"تم العثور على ({len(df)}) نتيجة مطابقة",
                          font=("Segoe UI", 13, "bold"), text_color=FIB_GREEN).pack(side="right")
 
-            for index, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, error))
+            for (index, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 raw_name = row.get('HNAME', 'غير متوفر')
                 client_name = format_arabic_name(raw_name)
                 client_code = row.get('HCODL', '—')
