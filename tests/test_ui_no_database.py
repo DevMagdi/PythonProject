@@ -265,12 +265,11 @@ def test_page_survives_missing_database(app, recorder, page_key):
         )
 
     # 3. فتح الشاشة مش معلّق على اتصال الداتابيز.
-    # الدين المعلوم: nuwairy_load_branches لسه بيتنفذ على خيط الواجهة.
-    if open_seconds >= MAX_UI_BLOCK_SECONDS:
-        pytest.xfail(
-            f"nuwairy_load_branches still runs on the UI thread: فتح شاشة [{page_key}] "
-            f"وقّف خيط الواجهة {open_seconds:.2f} ثانية"
-        )
+    # تحميل الفروع بقى في خيط منفصل، فالمفروض مافيش تجميد لخيط الواجهة.
+    assert open_seconds < MAX_UI_BLOCK_SECONDS, (
+        f"فتح شاشة [{page_key}] وقّف خيط الواجهة {open_seconds:.2f} ثانية — "
+        "قراءة قاعدة البيانات لازم تبقى بره خيط الواجهة"
+    )
 
 
 def test_no_dialog_flood_over_time(app, recorder):
@@ -286,9 +285,6 @@ def test_no_dialog_flood_over_time(app, recorder):
     )
 
 
-@pytest.mark.xfail(
-    reason="nuwairy_load_branches still runs on the UI thread", strict=False
-)
 def test_open_page_does_not_block_on_a_slow_connect(recorder):
     """
     اتصال بطيء (سيرفر معلّق) مش لازم يجمّد الواجهة.
