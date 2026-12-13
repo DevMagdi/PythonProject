@@ -29,7 +29,7 @@ from PIL import Image
 from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS, resource_path, ...
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
 from utils import EnterpriseLogger, safe_table
-from database import DatabaseEngine, DatabaseUnavailable, engine_or_raise
+from database import DatabaseEngine, DatabaseUnavailable, FailureCache, engine_or_raise
 from version import version_label
 
 import app_paths
@@ -914,6 +914,16 @@ class MainWindow(ctk.CTk):
         if cached and cached[0] == key and cached[1] is not None:
             return cached[1]
 
+        # فشل حديث لنفس الإعدادات: مانعملش محرك جديد ونستنى مهلة الاتصال تاني
+        failure_cache = getattr(self, "_db_failure_cache", None)
+        if failure_cache is None:
+            failure_cache = FailureCache()
+            self._db_failure_cache = failure_cache
+        recent_failure = failure_cache.failure(key)
+        if recent_failure is not None:
+            self._db_last_error = recent_failure
+            return None
+
         # لو بيانات الاتصال اتغيرت، بنقفل المحرك القديم قبل ما نعمل واحد جديد
         if cached and cached[1] is not None:
             try:
@@ -930,6 +940,10 @@ class MainWindow(ctk.CTk):
         )
         self._db_last_error = db_instance.last_error
         self._engine_cache = (key, db_instance.engine)
+        if db_instance.engine is None:
+            failure_cache.remember(key, self._db_last_error)
+        else:
+            failure_cache.clear()
 
         # 🗄️ ربط السجل المركزي بالمحرك: كل جملة SQL على الشاشات بتتسجل تلقائياً
         if db_instance.engine is not None:
