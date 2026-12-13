@@ -13,6 +13,8 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+
+import page_errors
 from sqlalchemy import text
 
 from gui.constants import *
@@ -206,8 +208,8 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                     self.after(0, lambda: update_results_ui(df, cust_no, cclntm_no, branch_name))
                 except Exception as e:
                     logging.error(f"Error fetching creditworthiness data: {e}")
-                    self.after(0,
-                               lambda: update_results_ui(pd.DataFrame(), cust_no, cclntm_no, branch_name, error=str(e)))
+                    page_errors.show_failure(self.after, update_results_ui, e, pd.DataFrame(), cust_no,
+                                             cclntm_no, branch_name)
 
             threading.Thread(target=fetch_data, daemon=True).start()
 
