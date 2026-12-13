@@ -1,0 +1,418 @@
+# -*- coding: utf-8 -*-
+"""
+statement_balance — كل حساب كشف الحساب في مكان واحد، بدون سقف صامت.
+
+كان الحساب ده مكتوب جوه شاشة استعلام الحسابات، والاستعلام بياخد أول 5000 حركة
+بس، فالرصيد الجاري والرصيد الختامي بيتحسبوا على حركات ناقصة لأي عميل عنده
+أكتر من 5000 حركة، من غير أي تنبيه على الشاشة.
+
+القواعد هنا هي قواعد الشاشة القديمة بالحرف:
+
+1. الأكواد 1 و 2 إضافة (دائن)، والأكواد 3 و 4 خصم (مدين)، وأي كود تاني
+   إشارة المبلغ هي اللي بتحدد.
+2. أي رصيد ينزل تحت الصفر قبل أو في 2016-06-30 بيتصفّر.
+3. عند عبور 2016-06-30 بيتحط سطر «رصيد منقول» بالـ PBAL، والرصيد الجاري
+   يبدأ منه.
+
+الفرق الوحيد إن الحساب بيتم على كل الحركات المطابقة للفلتر، مش على أول 5000.
+والملفات دي بتستورد من غير tkinter عشان تتختبر على أي جهاز. أي اسم جدول
+بيعدي على ``utils.safe_table`` زي باقي استعلامات الشاشات.
+"""
+from utils import safe_table
+
+# أكواد نوع الحركة زي ما هي في قاعدة البيانات
+CREDIT_CODES = ("1", "2")   # إضافة
+DEBIT_CODES = ("3", "4")    # خصم
+
+# تاريخ نقل الرصيد: الرصيد السالب قبله بيتصفّر
+CUTOFF = "20160630"
+
+SETTLEMENT_DESC = "رصيد منقول (PBAL)"
+SETTLEMENT_TRX = "تسوية"
+
+
+def to_float(value, default=0.0):
+    """تحويل آمن لرقم — نفس سلوك float(namt or 0.0) القديم."""
+    if value is None:
+        return default
+    if isinstance(value, str) and not value.strip():
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def credit_debit(ncod1, namt):
+    """
+    يرجع (دائن، مدين) للمبلغ حسب كود الحركة.
+
+    الحالة الشائعة (كود نصي ومبلغ float) بتعدي من غير أي تحويل، عشان الشاشة
+    بتنده الدالة دي لكل صف في الكشف.
+    """
+    amount = namt if namt.__class__ is float else to_float(namt)
+    negative = amount < 0
+    if negative:
+        amount = -amount
+
+    code = ncod1.strip() if ncod1.__class__ is str else str(ncod1 if ncod1 is not None else "").strip()
+
+    if code == "3" or code == "4":
+        return 0.0, amount
+    if code == "1" or code == "2":
+        return amount, 0.0
+    return (0.0, amount) if negative else (amount, 0.0)
+
+
+def signed_delta(ncod1, namt):
+    """أثر الحركة على الرصيد (موجب إضافة، سالب خصم)."""
+    credit, debit = credit_debit(ncod1, namt)
+    return credit - debit
+
+
+def apply_floor(balance, ndatm_raw):
+    """تصفير المكشوف: الرصيد السالب قبل أو في 2016-06-30 بيرجع صفر."""
+    if balance < 0 and str(ndatm_raw if ndatm_raw is not None else "").strip() <= CUTOFF:
+        return 0.0
+    return balance
+
+
+def _date_of(row):
+    """تاريخ الصف سواء جا من dict الشاشة أو من صف قاعدة البيانات."""
+    for key in ("ndatm_raw", "ndatm"):
+        if key in row:
+            value = row.get(key)
+            return str(value if value is not None else "").strip()
+    return ""
+
+
+def opening_balance(history_rows, start=0.0):
+    """
+    الرصيد الافتتاحي = مجموع الحركات اللي قبل تاريخ البداية، مع تصفير المكشوف.
+
+    ``history_rows`` لازم تكون مرتبة بالتاريخ. الحركات اللي بعد 2016-06-30
+    مابتتصفّرش أبداً، فممكن تتجمع في قاعدة البيانات بدل ما تتقري صف صف
+    (شوف ``opening_balance_from_totals``).
+    """
+    balance = float(start or 0.0)
+    cutoff = CUTOFF
+    for row in history_rows:
+        credit, debit = credit_debit(row.get("ncod1"), row.get("namt"))
+        balance += credit - debit
+        if balance < 0 and _date_of(row) <= cutoff:
+            balance = 0.0
+    return balance
+
+
+def opening_balance_records(records, start=0.0):
+    """
+    نفس ``opening_balance`` لكن على صفوف قاعدة البيانات (itertuples).
+
+    من غير تحويل كل صف لقاموس: التحويل كان بيكلف أكتر من الحساب نفسه على
+    الحركات القليلة.
+    """
+    balance = float(start or 0.0)
+    cutoff = CUTOFF
+    for record in records:
+        credit, debit = credit_debit(record.ncod1, record.namt)
+        balance += credit - debit
+        if balance < 0 and str(record.ndatm).strip() <= cutoff:
+            balance = 0.0
+    return balance
+
+
+def opening_balance_from_totals(historical_balance, post_cutoff_total):
+    """
+    الرصيد الافتتاحي لما الجزء اللي بعد 2016-06-30 بيتجمع في SQL.
+
+    التصفير مش ممكن يشتغل على حركة بعد 2016-06-30، فالجزء ده جمع عادي
+    وبيتضاف على رصيد الجزء التاريخي بدون أي فرق في النتيجة.
+    """
+    return float(historical_balance or 0.0) + float(post_cutoff_total or 0.0)
+
+
+def rows_from_records(records, trx_map=None, acc_map=None, add_map=None):
+    """
+    يبني صفوف الكشف من صفوف قاعدة البيانات (itertuples) مرة واحدة.
+
+    القاعدة بتتكتب هنا مرة واحدة، والقيم بتتحول مرة واحدة لكل صف. الشاشة
+    بتنده الدالة دي بدل ما تكرر الاشتقاق في حلقة عندها.
+
+    الأسماء (اسم الحركة، الحساب الرئيسي، اسم المستند) جاية من قواميس محمّلة
+    قبل كده؛ اللي مش موجود بيرجع بالكود زي القديم.
+    """
+    trx_map = trx_map or {}
+    acc_map = acc_map or {}
+    add_map = add_map or {}
+    out = []
+    append = out.append
+
+    # المسار السريع: صفوف قاعدة البيانات دايمًا فيها الأعمدة دي.
+    try:
+        for record in records:
+            ndatm = str(record.ndatm).strip()
+            if len(ndatm) == 8 and ndatm.isdigit():
+                ndatm_fmt = f"{ndatm[:4]}-{ndatm[4:6]}-{ndatm[6:]}"
+            else:
+                ndatm_fmt = ndatm
+
+            trx_code = str(record.ncod1).strip()
+            amount = record.namt
+            if amount.__class__ is not float:
+                amount = to_float(amount)
+            negative = amount < 0
+            if negative:
+                amount = -amount
+
+            if trx_code == "3" or trx_code == "4":
+                credit, debit = 0.0, amount
+            elif trx_code == "1" or trx_code == "2":
+                credit, debit = amount, 0.0
+            elif negative:
+                credit, debit = 0.0, amount
+            else:
+                credit, debit = amount, 0.0
+
+            ncod2_val = str(record.ncod2).strip()
+            gl_code = str(record.ngl).strip()
+
+            append({
+                "ndatm_raw": ndatm,
+                "ndatm_fmt": ndatm_fmt,
+                "desc": record.nbian,
+                "credit": credit,
+                "debit": debit,
+                "trx_name": str(trx_map.get(trx_code, trx_code) or "").strip(),
+                "doc_code": ncod2_val,
+                "gl_main_name": acc_map.get(gl_code, gl_code),
+                "gl_sub": str(record.nsb).strip(),
+                "nseq": str(record.nseq).strip(),
+                "doc_name": str(add_map.get(ncod2_val, "")).strip(),
+            })
+    except AttributeError:
+        return _rows_from_records_slow(records, trx_map, acc_map, add_map)
+
+    return out
+
+
+def _rows_from_records_slow(records, trx_map, acc_map, add_map):
+    """نفس البناء لكن بأسماء أعمدة اختيارية — للحالات غير المتوقعة بس."""
+    out = []
+    for record in records:
+        ndatm = str(getattr(record, "ndatm", "")).strip()
+        if len(ndatm) == 8 and ndatm.isdigit():
+            ndatm_fmt = f"{ndatm[:4]}-{ndatm[4:6]}-{ndatm[6:]}"
+        else:
+            ndatm_fmt = ndatm
+
+        trx_code = str(getattr(record, "ncod1", "")).strip()
+        credit, debit = credit_debit(trx_code, getattr(record, "namt", 0.0))
+        ncod2_val = str(getattr(record, "ncod2", "")).strip()
+        gl_code = str(getattr(record, "ngl", "")).strip()
+
+        out.append({
+            "ndatm_raw": ndatm,
+            "ndatm_fmt": ndatm_fmt,
+            "desc": getattr(record, "nbian", ""),
+            "credit": credit,
+            "debit": debit,
+            "trx_name": str(trx_map.get(trx_code, trx_code) or "").strip(),
+            "doc_code": ncod2_val,
+            "gl_main_name": acc_map.get(gl_code, gl_code),
+            "gl_sub": str(getattr(record, "nsb", "")).strip(),
+            "nseq": str(getattr(record, "nseq", "")).strip(),
+            "doc_name": str(add_map.get(ncod2_val, "")).strip(),
+        })
+    return out
+
+
+def sort_rows(rows):
+    """ترتيب العرض: التاريخ، وبعدين الإضافة قبل الخصم، وبعدين المبلغ."""
+    rows.sort(key=lambda item: (
+        item["ndatm_raw"],
+        item["debit"] > 0,
+        max(item["credit"], item["debit"]),
+    ))
+    return rows
+
+
+def settlement_row(pbal_val):
+    """سطر «رصيد منقول» اللي بيتحط عند عبور 2016-06-30."""
+    return {
+        "ndatm_raw": CUTOFF,
+        "ndatm_fmt": "2016-06-30",
+        "desc": SETTLEMENT_DESC,
+        "credit": 0.0,
+        "debit": 0.0,
+        "trx_name": SETTLEMENT_TRX,
+        "gl_main_name": "",
+        "gl_sub": "",
+        "nseq": "",
+        "doc_code": "",
+        "doc_name": "",
+        "balance": float(pbal_val or 0.0),
+        "is_settlement": True,
+    }
+
+
+def build_statement_rows(rows, opening, pbal_val, date_from):
+    """
+    يحسب الرصيد الجاري لكل حركة على كل الصفوف اللي جاتله.
+
+    ``rows`` لازم تكون مرتبة بـ ``sort_rows``. بيرجع قائمة جديدة فيها سطر
+    «رصيد منقول» لو الكشف بيبدأ قبل 2016-06-30.
+    """
+    running = float(opening or 0.0)
+    pbal = float(pbal_val or 0.0)
+    cutoff = CUTOFF
+    passed_cutoff = bool(date_from) and str(date_from).strip() > cutoff
+    result = []
+    append = result.append
+
+    # المسار السريع: صفوف الشاشة دايمًا فيها ndatm_raw نصي و credit/debit أرقام.
+    # أي صف على غير المتوقع بيرجع للمسار البطيء اللي بيحوّل ويستحمل الغياب.
+    try:
+        for item in rows:
+            date_raw = item["ndatm_raw"]
+
+            if not passed_cutoff and date_raw > cutoff:
+                append(settlement_row(pbal))
+                running = pbal
+                passed_cutoff = True
+
+            running += item["credit"] - item["debit"]
+
+            if running < 0 and date_raw <= cutoff:
+                running = 0.0
+
+            item["balance"] = running
+            append(item)
+    except (KeyError, TypeError):
+        return _build_statement_rows_slow(rows, opening, pbal, date_from)
+
+    return result
+
+
+def _build_statement_rows_slow(rows, opening, pbal_val, date_from):
+    """نفس الحساب لكن بتحويل قيم لكل صف — للحالات غير المتوقعة بس."""
+    running = float(opening or 0.0)
+    pbal = float(pbal_val or 0.0)
+    cutoff = CUTOFF
+    passed_cutoff = bool(date_from) and str(date_from).strip() > cutoff
+    result = []
+    append = result.append
+
+    for item in rows:
+        date_raw = str(item.get("ndatm_raw", "") or "").strip()
+
+        if not passed_cutoff and date_raw > cutoff:
+            append(settlement_row(pbal))
+            running = pbal
+            passed_cutoff = True
+
+        running += to_float(item.get("credit")) - to_float(item.get("debit"))
+
+        if running < 0 and date_raw <= cutoff:
+            running = 0.0
+
+        item["balance"] = running
+        append(item)
+
+    return result
+
+
+def totals(rows):
+    """
+    إجماليات الكشف على كل الصفوف (بدون سطر «رصيد منقول»).
+
+    بترجع عدد الحركات، مجموع الدائن، مجموع المدين، والرصيد الختامي.
+    """
+    count = 0
+    credit_total = 0.0
+    debit_total = 0.0
+    closing = None
+
+    for item in rows:
+        closing = item.get("balance", closing)
+        if item.get("is_settlement"):
+            continue
+        count += 1
+        credit_total += to_float(item.get("credit"))
+        debit_total += to_float(item.get("debit"))
+
+    return {
+        "count": count,
+        "credit_total": credit_total,
+        "debit_total": debit_total,
+        "closing_balance": float(closing or 0.0),
+    }
+
+
+def summary_text(total_count, shown_count, money_fmt=None):
+    """
+    سطر الحقيقة تحت الجدول: كام حركة اتقريت وكام اللي معروض.
+
+    مفيش سقف صامت: لو المعروض أقل من الإجمالي، السطر بيقولها بالأرقام.
+    """
+    fmt = money_fmt or (lambda value: f"{float(value or 0.0):,.2f}")
+    if total_count and shown_count and shown_count < total_count:
+        return f"معروض {shown_count:,} من {total_count:,} حركة مطابقة"
+    return f"{int(total_count or 0):,} حركة مطابقة"
+
+
+def movements_query(table, has_from, has_to):
+    """
+    استعلام حركات الكشف — كل الحركات المطابقة، بدون TOP.
+
+    الشاشة القديمة كانت بتاخد أول 5000 حركة بالتاريخ، فالرصيد كان بيتحسب
+    على جزء من الحركات. مفيش سقف هنا خالص.
+    """
+    sql = (
+        "SELECT ngl, ncur, ndatm, nbian, namt, ncod1, nsb, nseq, ncod2 "
+        f"FROM {safe_table(table)} "
+        "WHERE NCLNT = :client_no AND ngl = :acc_code AND ncur = :curr_code"
+    )
+    if has_from:
+        sql += " AND ndatm >= :date_from"
+    if has_to:
+        sql += " AND ndatm <= :date_to"
+    return sql + " ORDER BY ndatm ASC"
+
+
+def history_floor_query(table):
+    """
+    الحركات اللي قبل أو في 2016-06-30 (وقبل تاريخ البداية) — دي الوحيدة اللي
+    محتاجة تتقري صف صف عشان تصفير المكشوف بيعتمد على الترتيب.
+    """
+    return (
+        "SELECT ncod1, namt, ndatm "
+        f"FROM {safe_table(table)} "
+        "WHERE NCLNT = :client_no AND ngl = :acc_code AND ncur = :curr_code "
+        f"AND ndatm <= '{CUTOFF}' AND ndatm < :date_from "
+        "ORDER BY ndatm ASC"
+    )
+
+
+def history_totals_query(table):
+    """
+    مجموع الحركات بين 2016-06-30 وتاريخ البداية في صف واحد.
+
+    الجزء ده مابيتصفّرش أبداً، فجمعه في SQL بيدي نفس النتيجة بالحرف وبيوفر
+    قراءة كل تاريخ العميل في بايثون.
+    """
+    signed = (
+        "CASE WHEN ncod1 IN ('1','2') THEN ABS(ISNULL(namt, 0)) "
+        "WHEN ncod1 IN ('3','4') THEN -ABS(ISNULL(namt, 0)) "
+        "ELSE ISNULL(namt, 0) END"
+    )
+    return (
+        f"SELECT ISNULL(SUM({signed}), 0) AS signed_total, "
+        "ISNULL(SUM(CASE WHEN "
+        f"{signed} > 0 THEN {signed} ELSE 0 END), 0) AS credit_total, "
+        "ISNULL(SUM(CASE WHEN "
+        f"{signed} < 0 THEN -({signed}) ELSE 0 END), 0) AS debit_total, "
+        "COUNT(*) AS row_count "
+        f"FROM {safe_table(table)} "
+        "WHERE NCLNT = :client_no AND ngl = :acc_code AND ncur = :curr_code "
+        f"AND ndatm > '{CUTOFF}' AND ndatm < :date_from"
+    )
