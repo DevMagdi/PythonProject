@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-كل شاشة بتسقّف لازم تقول للمستخدم إن فيه صفوف اتقصّت.
+مفيش سقف صامت في أي شاشة.
 
 السقف الصامت هو نفس عيب `TOP 5000` اللي بدأنا بيه: العميل بياخد أرقام ناقصة
-وهو فاكرها كلها. القاعدة: يا إما الشاشة تقول، يا إما ماتسقّفش خالص.
+وهو فاكرها كلها. كل شاشة بتسقّف لازم تقول للمستخدم، بطريقة من الاتنين:
+- شاشة على الجدول المشترك: بتبعت علامة «فيه أكتر» لسطر العدد في الجدول
+- شاشة من غير جدول: بتبعت `notice=` للغلاف، وهو بيحط سطر «معروض أول N»
 """
-import ast
 import glob
 import io
 import os
-import re
 
 import gui.query_cap as cap
 
@@ -20,50 +20,54 @@ TABLE_SCREENS = {
 }
 
 
-def _pages():
-    return sorted(glob.glob(os.path.join(ROOT, "gui", "pages", "*.py")))
-
-
-def _source(name):
-    with io.open(os.path.join(ROOT, "gui", "pages", name + ".py"), encoding="utf-8") as handle:
-        return handle.read()
-
-
-def test_every_screen_that_uses_the_cap_announces_it():
-    silent = []
-    for path in _pages():
-        name = os.path.basename(path)[:-3]
+def _sources():
+    for path in sorted(glob.glob(os.path.join(ROOT, "gui", "pages", "*.py"))):
         with io.open(path, encoding="utf-8") as handle:
-            source = handle.read()
+            yield os.path.basename(path)[:-3], handle.read()
+
+
+def test_no_screen_caps_without_telling_the_user():
+    silent = []
+    for name, source in _sources():
         if "query_cap.read_sql(" not in source:
             continue
-        if "query_cap.LAST_RESULT_MORE" in source:
+        if name in TABLE_SCREENS:
+            if "LAST_RESULT_MORE" in source or "_rows_more" in source:
+                continue
+            silent.append(name)
+            continue
+        if "notice=" in source:
             continue
         silent.append(name)
     assert not silent, "شاشات بتسقّف من غير ما تقول: " + ", ".join(silent)
 
 
-def test_screens_without_the_shared_table_are_not_capped_at_all():
-    """الشاشة اللي ماعندهاش سطر تقول فيه، مابتتسقّفش — أحسن من سقف صامت."""
-    capped_without_table = []
-    for path in _pages():
-        name = os.path.basename(path)[:-3]
-        with io.open(path, encoding="utf-8") as handle:
-            source = handle.read()
-        if "query_cap.read_sql(" in source and name not in TABLE_SCREENS:
-            capped_without_table.append(name)
-    assert not capped_without_table, "شاشات من غير جدول وبتسقّف: " + ", ".join(capped_without_table)
+def test_every_read_outside_the_table_screens_announces():
+    missing = []
+    for name, source in _sources():
+        if name in TABLE_SCREENS:
+            continue
+        reads = source.count("query_cap.read_sql(")
+        notices = source.count("notice=")
+        if reads and notices < reads:
+            missing.append(f"{name} ({reads} reads, {notices} notices)")
+    assert not missing, "قراءات من غير إعلان: " + ", ".join(missing)
 
 
-def test_the_six_table_screens_pass_the_more_flag():
+def test_the_table_screens_still_pass_the_more_flag():
     missing = []
     for name in sorted(TABLE_SCREENS):
-        source = _source(name)
+        source = dict(_sources())[name]
         if 'query_cap.LAST_RESULT_MORE["more"]' not in source and "_rows_more" not in source:
             missing.append(name)
     assert not missing, "شاشات جدول مابتبعتش علامة «فيه أكتر»: " + ", ".join(missing)
 
 
-def test_the_count_line_says_it_out_loud():
+def test_no_screen_still_reads_from_pandas_directly():
+    offenders = [name for name, source in _sources() if "pd.read_sql(" in source]
+    assert offenders == ["returned_cheques"], f"قراءات مباشرة من pandas: {offenders}"
+
+
+def test_the_notice_line_says_it_out_loud():
     assert "أكتر" in cap.count_line(5000, more=True)
     assert cap.count_line(5000, more=True) != cap.count_line(5000)
