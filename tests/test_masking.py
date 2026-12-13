@@ -77,21 +77,29 @@ def test_the_admin_creates_the_key_and_it_is_readable_by_the_group(key_path):
         assert os.stat(key_path).st_mode & 0o777 == 0o640
 
 
-def test_a_normal_user_never_creates_a_second_key(tmp_path):
+def test_a_normal_user_never_creates_a_second_key(tmp_path, monkeypatch):
     """
     الشير مش قابل للكتابة: مفيش مفتاح بديل، وفيه تحذير واضح.
 
-    بنحاكي "مش قابل للكتابة" بمسار أبوه ملف (مستحيل على ويندوز ولينكس)، مش
-    بـ os.chmod: على ويندوز chmod على مجلد مابيعملش حاجة والاختبار كان هيفشل.
+    الفشل متعمّد (المفتاح مش موجود + الكتابة مرفوضة) بدل الاعتماد على صلاحيات
+    ملفات النظام، عشان السلوك يبقى واحد على ويندوز ولينكس.
     """
-    blocker = tmp_path / "not_a_directory"
-    blocker.write_text("x", encoding="utf-8")
-    audit_log.reset_mask_key_cache(str(blocker / audit_log.MASK_KEY_FILENAME))
+    path = str(tmp_path / "share" / audit_log.MASK_KEY_FILENAME)
+    audit_log.reset_mask_key_cache(path)
 
-    path, status = audit_log.ensure_mask_key(create=True)
+    def missing(_path):
+        raise FileNotFoundError(2, "No such file")
 
-    assert status in {"missing", "unreadable"}
-    assert not os.path.exists(path)
+    def denied(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(audit_log, "_read_mask_key", missing)
+    monkeypatch.setattr(audit_log.os, "makedirs", denied)
+
+    resolved, status = audit_log.ensure_mask_key(create=True)
+
+    assert status == "missing"
+    assert not os.path.exists(resolved)
     assert audit_log.mask_value("Mohamed") == "text(7):nokey"
     assert "الأدمن" in audit_log.mask_key_warning()
     audit_log.reset_mask_key_cache(None)
@@ -147,10 +155,21 @@ def test_the_same_value_gives_the_same_fingerprint_on_another_machine(key_path, 
 # --------------------------------------------------------------------------
 # التبليغ في السجل (R4)
 # --------------------------------------------------------------------------
-def test_the_warning_is_written_to_the_step_log_once(tmp_path):
-    blocker = tmp_path / "share"
-    blocker.write_text("x", encoding="utf-8")
-    audit_log.reset_mask_key_cache(str(blocker / audit_log.MASK_KEY_FILENAME))
+def test_the_warning_is_written_to_the_step_log_once(tmp_path, monkeypatch):
+    """
+    التحذير بيتبعت مرة واحدة لما المفتاح مش مقروء.
+
+    الفشل هنا متعمّد بـ PermissionError من قراءة المفتاح، مش بحركة على نظام
+    الملفات: محاكاة "مجلد مش قابل للكتابة" بمسار أبوه ملف سلوكها بيختلف بين
+    ويندوز ولينكس، والاختبار القديم كان بيفشل على ويندوز بسبب كده مش بسبب الكود.
+    """
+    path = str(tmp_path / "share" / audit_log.MASK_KEY_FILENAME)
+    audit_log.reset_mask_key_cache(path)
+
+    def denied(_path):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(audit_log, "_read_mask_key", denied)
     logger = FakeLogger()
 
     first = audit_log.report_mask_key_warning(logger)
@@ -232,15 +251,22 @@ def test_the_local_fallback_config_is_never_used_for_the_key(monkeypatch):
     audit_log.reset_mask_key_cache(None)
 
 
+def share_style_path(*parts):
+    """مسار شير صالح على النظام الحالي: UNC على ويندوز، مسار مطلق على لينكس."""
+    if os.name == "nt":
+        return "\\\\" + "\\\\".join(parts)
+    return os.path.join(os.sep, *parts)
+
+
 def test_an_unreadable_share_still_points_the_key_at_the_share(monkeypatch):
     """الشير متعرف عليه بس مش مقروء: المفتاح بيتدور عليه في الشير مش جنب البرنامج."""
     import config_store
 
-    share_config = os.path.join(os.sep, "mnt", "share", "FGS", "config.json")
+    share_config = share_style_path("fileserver", "share", "FGS", "config.json")
     monkeypatch.setattr(
         config_store, "resolve_config_source",
         lambda *a, **k: config_store.ConfigSource(
-            "fallback", os.path.join(os.sep, "install", "config.json"), share_config))
+            "fallback", share_style_path("install", "config.json"), share_config))
     audit_log.reset_mask_key_cache(None)
 
     assert audit_log.mask_key_path() == os.path.join(
@@ -308,6 +334,22 @@ def test_a_relative_config_env_path_is_rejected_before_it_is_absolutised(monkeyp
 
 
 def test_an_absolute_config_env_path_is_accepted(monkeypatch, tmp_path):
+    """
+    متغير البيئة المطلق مقبول.
+
+    على ويندوز لازم يكون UNC، فبنستخدم مسار UNC ونتأكد إن المسار اتحسب صح من
+    غير ما نجرّب نعمل ملف على شير مش موجود في بيئة الاختبار.
+    """
+    if os.name == "nt":
+        share_config = share_style_path("fileserver", "share", "FGS", "config.json")
+        monkeypatch.setenv(audit_log.CONFIG_ENV_VAR, share_config)
+        audit_log.reset_mask_key_cache(None)
+
+        assert audit_log.mask_key_path() == os.path.join(
+            os.path.dirname(share_config), audit_log.MASK_KEY_FILENAME)
+        audit_log.reset_mask_key_cache(None)
+        return
+
     share = tmp_path / "share"
     share.mkdir()
     monkeypatch.setenv(audit_log.CONFIG_ENV_VAR, str(share / "config.json"))
