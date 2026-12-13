@@ -177,3 +177,15 @@ def test_row_tags_keeps_zebra_striping_alongside_the_style():
 
     assert row_tags({}, lambda row: "active", 1) == ("active", "odd")
     assert row_tags({}, lambda row: "active", 0) == ("active",)
+
+
+def test_negative_row_style_only_fires_below_zero():
+    from gui.table_model import negative_row_style
+
+    assert negative_row_style({"balance": -0.01}) == "negative"
+    assert negative_row_style({"balance": 0}) is None
+    assert negative_row_style({"balance": 1500.0}) is None
+    assert negative_row_style({}) is None
+    assert negative_row_style({"balance": None}) is None
+    assert negative_row_style({"balance": "مش رقم"}) is None
+    assert negative_row_style({"other": -5}, "balance") is None
