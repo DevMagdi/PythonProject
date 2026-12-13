@@ -360,3 +360,38 @@ def test_an_absolute_config_env_path_is_accepted(monkeypatch, tmp_path):
     assert path == str(share / audit_log.MASK_KEY_FILENAME)
     assert status == "created"
     audit_log.reset_mask_key_cache(None)
+
+
+def test_a_denied_create_warns_at_startup_before_any_masking(tmp_path, monkeypatch):
+    """
+    المفتاح مش موجود والإنشاء مرفوض: التحذير لازم يتسجل عند بدء التشغيل.
+
+    التحذير كان بيضيع لأن ``ensure_mask_key`` كانت بتكتب ``_mask_key_warning``
+    من غير ما تعلنها ``global``، فالرسالة كانت بتتخزن في متغير محلي ويترمي مع
+    الخروج من الدالة، و``report_mask_key_warning`` كانت تشوف تحذير فاضي ومتسجلش
+    حاجة. الاختبار بيقرأ التحذير قبل أي ``mask_value`` عشان يتأكد إن
+    ``mask_value`` مش هي اللي بتظهر النص.
+    """
+    path = str(tmp_path / "share" / audit_log.MASK_KEY_FILENAME)
+    audit_log.reset_mask_key_cache(path)
+
+    def missing(_path):
+        raise FileNotFoundError(2, "No such file")
+
+    def denied(*_args, **_kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(audit_log, "_read_mask_key", missing)
+    monkeypatch.setattr(audit_log.os, "makedirs", denied)
+
+    logger = FakeLogger()
+    first = audit_log.report_mask_key_warning(logger)
+
+    assert first, "التحذير لازم يتسجل من غير ما حد ينادي mask_value"
+    assert "الأدمن" in first
+    assert "تعذر إنشاء الملف" in first
+    assert audit_log.mask_key_warning() == first
+    assert len(logger.steps) == 1
+    assert logger.steps[0]["status"] == "WARNING"
+    assert logger.steps[0]["description"] == first
+    audit_log.reset_mask_key_cache(None)

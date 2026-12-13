@@ -246,7 +246,7 @@ def ensure_mask_key(create=False):
     كتابة على الشير (يعني الأدمن). المستخدم العادي مش هيقدر، وبيرجع ``missing``
     مع تحذير واضح بدل ما يتعمل مفتاح تاني في مساحته.
     """
-    global _mask_key_cache, _mask_key_unavailable
+    global _mask_key_cache, _mask_key_unavailable, _mask_key_warning
     path = mask_key_path()
     if not path:
         _mask_key()  # بيجهّز التحذير
