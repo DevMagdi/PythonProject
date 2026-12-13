@@ -132,3 +132,66 @@ def test_a_successful_batch_resets_the_failure_counter():
 
     assert sink.consecutive_failures == 0
     assert not sink.circuit_is_open()
+
+
+class _ScalarResult:
+    def __init__(self, value):
+        self._value = value
+
+    def scalar(self):
+        return self._value
+
+
+class ProbeConn:
+    """اتصال بيرد على فحص الوجود وبيسجل أي جملة تانية."""
+
+    def __init__(self, owner):
+        self.owner = owner
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        self.owner.statements.append(sql)
+        if "OBJECT_ID" in sql:
+            return _ScalarResult(self.owner.object_id)
+        return _ScalarResult(0)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class ProbeEngine:
+    def __init__(self, object_id=1):
+        self.object_id = object_id
+        self.statements = []
+        self.begins = 0
+
+    def connect(self):
+        return ProbeConn(self)
+
+    def begin(self):
+        self.begins += 1
+        return ProbeConn(self)
+
+
+def test_no_ddl_is_sent_when_the_log_table_already_exists():
+    """حساب بلا CREATE TABLE لازم يشتغل لو الأدمن عمل الجدول من deploy/sql."""
+    engine = ProbeEngine(object_id=42)
+    sink = audit_log.SqlSink(engine)
+
+    assert sink.ensure_table() is True
+    assert sink.ready is True
+    assert not any("CREATE TABLE" in sql for sql in engine.statements)
+    assert engine.begins == 0  # مفيش ترانزاكشن DDL اتفتح أصلاً
+
+
+def test_ddl_is_still_sent_when_the_table_is_missing():
+    engine = ProbeEngine(object_id=None)
+    sink = audit_log.SqlSink(engine)
+
+    sink.ensure_table()
+
+    assert engine.begins == 1
+    assert any("CREATE TABLE" in sql for sql in engine.statements)
