@@ -16,6 +16,8 @@ import datetime
 import time
 
 from sqlalchemy import text
+
+from utils import safe_table
 from sqlalchemy.types import NVARCHAR
 
 from utils import quote_identifier
@@ -56,6 +58,26 @@ def acquire_app_lock(conn, resource, timeout_ms=0):
     """), {"res": str(resource)[:255], "timeout": int(timeout_ms)})
     code = result.scalar()
     return int(code if code is not None else -1) >= 0
+
+
+def column_label_upsert_sql(labels_table):
+    """
+    جملة واحدة تحدّث تسمية العمود أو تضيفها، من غير ما تتصادم مع تشغيل تاني.
+
+    `UPDLOCK, HOLDLOCK` بتمسك نطاق المفتاح (الوجهة + اسم العمود) لحد ما الجملة
+    تخلص، فالـINSERT اللي بعدها لو مافيش صف مابيتصادمش مع مستخدم تاني بيعمل نفس
+    الحاجة في نفس اللحظة.
+    """
+    # اسم الجدول بيتحقق منه زي أي اسم جدول تاني بيدخل نص SQL
+    labels_table = safe_table(labels_table)
+    return f"""
+        UPDATE {labels_table} WITH (UPDLOCK, HOLDLOCK)
+           SET LABEL_AR = :label, UPDATED_AT = :ts
+         WHERE DESTINATION = :destination AND COLUMN_NAME = :column;
+        IF @@ROWCOUNT = 0
+            INSERT INTO {labels_table} (DESTINATION, COLUMN_NAME, LABEL_AR, UPDATED_AT)
+            VALUES (:destination, :column, :label, :ts);
+    """
 
 
 class SqlTarget:
@@ -479,25 +501,19 @@ class SqlTarget:
             return 0
         self._ensure_extra_table(self._labels_ddl)
         now = datetime.datetime.now()
+        statement = text(column_label_upsert_sql(self.LABELS_TABLE))
         with self.engine.begin() as conn:
             for column, label in items:
-                params = {
+                # جملة واحدة لكل تسمية: UPDATE ماسك نطاق المفتاح، وبعده INSERT
+                # لو مافيش صف. قبل كده كان UPDATE وبعده INSERT منفصلين، فمستخدمين
+                # اتنين بيستوردوا نفس الوجهة في نفس اللحظة كانوا بيتصادموا على
+                # المفتاح الأساسي.
+                conn.execute(statement, {
                     "destination": str(table)[:255],
                     "column": column[:255],
                     "label": label[:400],
                     "ts": now,
-                }
-                updated = conn.execute(text(f"""
-                    UPDATE {self.LABELS_TABLE}
-                       SET LABEL_AR = :label, UPDATED_AT = :ts
-                     WHERE DESTINATION = :destination AND COLUMN_NAME = :column
-                """), params).rowcount
-                if not updated:
-                    conn.execute(text(f"""
-                        INSERT INTO {self.LABELS_TABLE}
-                            (DESTINATION, COLUMN_NAME, LABEL_AR, UPDATED_AT)
-                        VALUES (:destination, :column, :label, :ts)
-                    """), params)
+                })
         return len(items)
 
     def completed_file_exists(self, file_name):
