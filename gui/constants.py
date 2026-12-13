@@ -66,16 +66,17 @@ my_font_path = resource_path("Amiri-Regular.ttf")
 
 def get_config_path(filename="config.json"):
     """
-    دالة ذكية لتحديد مسار حفظ الإعدادات متوافقة مع Nuitka و PyInstaller.
-    """
-    # الطريقة الأكثر أمانًا: استخدم مكان الـ exe دائمًا لو شغال مجمع
-    if getattr(sys, 'frozen', False) or hasattr(sys, '__compiled__') or '__compiled__' in globals():
-        application_path = os.path.dirname(os.path.abspath(sys.argv[0]))
-    else:
-        # وضع التطوير العادي
-        application_path = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    مسار ملف الإعدادات للقراءة (كونفج مشترك على الـ share أو نسخة بديلة).
 
-    return os.path.join(application_path, filename)
+    الكتابة وقت التشغيل بتروح لملف المستخدم — شوف config_store.UserSettings.
+    """
+    import config_store
+
+    if filename == config_store.CONFIG_FILENAME:
+        source = config_store.resolve_config_source()
+        if source.path:
+            return source.path
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), filename)
 
 
 def get_resource_path(filename):
