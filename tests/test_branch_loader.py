@@ -125,3 +125,61 @@ def test_the_branch_loader_reports_each_failure_through_one_dialog():
     method = method[:method.index("def start_security_monitor")]
     assert "_show_db_error_once" in method, "مودالات فشل الفروع لازم تمر بالمكرر"
     assert "messagebox.showerror" not in method, "لسه فيه مودال مباشر جوه تحميل الفروع"
+
+
+class FakeApp:
+    def __init__(self):
+        self._branches_loading = False
+
+
+class FakePage:
+    def __init__(self):
+        self.app = FakeApp()
+
+
+def test_a_slow_but_healthy_load_does_not_show_the_gave_up_state():
+    """
+    تحميل سليم بياخد وقت أطول من نافذة المحاولات (2-3 ثواني على شبكة بنك)
+    ماخدش يخلي الشاشة تقول «استسلمنا» — المحاولة مابتتحسبش وهو شغال.
+    """
+    widget = FakeWidget()
+    page = FakePage()
+    page.after = widget.after
+    page.app._branches_loading = True          # التحميل شغال
+
+    loop = lambda: None
+    for _ in range(20):                        # 10 ثواني من اللف كل 500ms
+        timer = branch_loader.retry_later(page, 500, loop)
+        assert timer is not None, "اللف وقف والتحميل لسه شغال"
+        delay, callback = widget.scheduled[-1]
+        callback()
+
+    assert branch_loader.attempts_used(page) == 0, "المحاولات اتحسبت والتحميل لسه شغال"
+
+
+def test_failures_are_counted_only_after_the_load_finishes():
+    widget = FakeWidget()
+    page = FakePage()
+    page.after = widget.after
+    page.app._branches_loading = False         # التحميل خلص بفشل
+
+    loop = lambda: None
+    for _ in range(10):
+        timer = branch_loader.retry_later(page, 500, loop)
+        if timer is None:
+            break
+        delay, callback = widget.scheduled[-1]
+        callback()
+
+    assert branch_loader.attempts_used(page) == branch_loader.MAX_ATTEMPTS
+
+
+def test_the_ceiling_still_applies_after_the_load_finishes():
+    widget = FakeWidget()
+    page = FakePage()
+    page.after = widget.after
+    page.app._branches_loading = False
+
+    loop = lambda: None
+    results = [branch_loader.retry_later(page, 500, loop) for _ in range(6)]
+    assert results.count(None) == 6 - branch_loader.MAX_ATTEMPTS
