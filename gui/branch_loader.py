@@ -42,12 +42,31 @@ def may_retry(owner, key="branches", max_attempts=MAX_ATTEMPTS):
     return True
 
 
-def retry_later(owner, delay_ms, callback, key="branches", max_attempts=MAX_ATTEMPTS):
+def loader_in_flight(page):
+    """هل فيه تحميل فروع شغال دلوقتي؟ (القراءة بقت في خيط، فبنجيبها من التطبيق)."""
+    app = getattr(page, "app", None)
+    if app is None:
+        return False
+    return bool(getattr(app, "_branches_loading", False))
+
+
+def retry_later(owner, delay_ms, callback, key="branches", max_attempts=MAX_ATTEMPTS,
+                in_flight=None):
     """
     يبعت المحاولة الجاية بعد `delay_ms`، أو يقف لو المحاولات خلصت.
 
+    المحاولة مابتتحسبش غير لما تكون فاشلة فعلاً: طول ما التحميل شغال في الخيط
+    بنعيد الجدولة من غير ما نعدّ. من غير كده، تحميل سليم بس بطيء (2-3 ثواني
+    على شبكة بنك) كان بيخلّص العدّاد ويظهر «استسلمنا» وزرار محاولة تانية
+    لمستخدم النظام شغال عنده تمام.
+
     بيرجع نتيجة `after` (معرّف المؤقت) أو None لو وقفنا.
     """
+    if in_flight is None:
+        in_flight = lambda: loader_in_flight(owner)      # noqa: E731 - بسيطة ومقروءة
+    if in_flight():
+        # لسه بيحمّل: بنلف تاني من غير ما نعدّ محاولة
+        return owner.after(delay_ms, callback)
     if not may_retry(owner, key, max_attempts):
         return None
     return owner.after(delay_ms, callback)
