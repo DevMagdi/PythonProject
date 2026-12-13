@@ -1,5 +1,7 @@
 import datetime
 import getpass
+
+import identity
 import os
 import re
 import sys
@@ -43,11 +45,13 @@ class EnterpriseLogger:
         self.callback = callback
         self.log_file = get_log_path()
 
-        # 🔥 جلب اسم المستخدم الفعلي اللي فاتح الـ Session على Citrix
+        # 🔥 اسم المستخدم من النظام نفسه مش من متغيرات البيئة (اللي بتتغيّر)
         try:
-            self.current_user = getpass.getuser()
+            self.identity = identity.current_identity()
         except Exception:
-            self.current_user = os.environ.get('USERNAME', 'Unknown_User')
+            self.identity = {"user": os.environ.get("USERNAME", "Unknown_User"),
+                             "source": "env", "session": "", "client": ""}
+        self.current_user = self.identity["user"]
 
     def log(self, message, type="INFO", indent=0):
         timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
