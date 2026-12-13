@@ -31,6 +31,10 @@ if ROOT not in sys.path:
 
 PAGES_DIR = os.path.join(ROOT, "gui", "pages")
 
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ui_display  # noqa: E402  (المساعد في نفس مجلد الاختبارات)
+
 
 class AnyWidget:
     """
@@ -205,7 +209,13 @@ class FakeMainWindow(ctk.CTk):
 def _build(cls):
     """يبني الصفحة بأي شكل من الأشكال اللي الكلاس بيقبله."""
     app = StubApp()
-    root = FakeMainWindow()
+    try:
+        root = FakeMainWindow()
+    except Exception as exc:
+        # أول نافذة: لو Tcl نفسه مش صالح، دي مشكلة الـ runner مش الصفحة
+        if ui_display.is_display_error(exc):
+            raise ui_display.DisplayUnavailable(str(exc))
+        raise
     try:
         try:
             page = cls(root, app=app)
@@ -226,19 +236,9 @@ def _exercise(page):
             method(*args)
 
 
-def _display_is_available():
-    """لو مفيش شاشة (Windows من غير desktop، أو لينكس من غير Xvfb) الاختبار بيتخطّى."""
-    try:
-        probe = ctk.CTk()
-    except tk.TclError:
-        return False
-    probe.destroy()
-    return True
-
-
 def test_every_page_imports_and_builds(monkeypatch):
-    if not _display_is_available():
-        pytest.skip("مفيش شاشة متاحة، شغّل الاختبار تحت xvfb-run على لينكس")
+    # مفيش شاشة، أو Tcl ناقص على الـ runner: skip برسالة واضحة مش فشل أحمر
+    ui_display.require_display()
 
     _silence_dialogs(monkeypatch)
 
@@ -252,6 +252,9 @@ def test_every_page_imports_and_builds(monkeypatch):
             root, page = _build(cls)
             _exercise(page)
             root.update_idletasks()
+        except ui_display.DisplayUnavailable as exc:
+            # الشاشة وقعت في نص الطريق: الـ runner مش صالح، مش الصفحة
+            pytest.skip(f"الشاشة/Tcl مش صالحة على الـ runner ده: {exc}")
         except BaseException as exc:  # noqa: BLE001 - عايزين نحصي كل فشل
             failures.append(f"{module_name}.{class_name}: {type(exc).__name__}: {exc}")
         finally:
