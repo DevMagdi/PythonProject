@@ -1,6 +1,7 @@
 import logging
 import os
 import re
+import time
 import urllib
 
 from sqlalchemy import create_engine, text
@@ -9,6 +10,39 @@ from sqlalchemy import create_engine, text
 DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
 # مهلة الاتصال/تسجيل الدخول بالثواني — سيرفر ميّت أو معلّق ما يعلّقش الخيط للأبد
 CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
+
+
+class FailureCache:
+    """
+    بيحتفظ بفشل الاتصال لفترة قصيرة.
+
+    من غير كاش، كل شاشة وكل محاولة كانت بتعمل `DatabaseEngine` جديد وتدفع مهلة
+    الاتصال كاملة تاني (5 ثواني على الأقل) رغم إن الفشل معروف من ثانية. الكاش
+    بيرجّع نفس السبب على طول، وبيتصفّر أول ما الاتصال ينجح أو بعد `ttl_seconds`.
+    """
+
+    def __init__(self, ttl_seconds=20, clock=None):
+        self.ttl_seconds = ttl_seconds
+        self._clock = clock or time.monotonic
+        self._failure = None      # (key, message, recorded_at)
+
+    def failure(self, key):
+        """سبب الفشل لو لسه ساري لنفس الإعدادات، وإلا None."""
+        if self._failure is None:
+            return None
+        cached_key, message, recorded_at = self._failure
+        if cached_key != key:
+            return None
+        if self._clock() - recorded_at >= self.ttl_seconds:
+            self._failure = None
+            return None
+        return message
+
+    def remember(self, key, message):
+        self._failure = (key, message or "", self._clock())
+
+    def clear(self):
+        self._failure = None
 
 
 class DatabaseUnavailable(RuntimeError):
