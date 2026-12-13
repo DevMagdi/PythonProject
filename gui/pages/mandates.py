@@ -8,6 +8,7 @@ import pandas as pd
 from utils import safe_table
 from tkinter import messagebox
 
+from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
 from gui.table_model import DATE, TEXT, column
@@ -84,7 +85,7 @@ class MandatesPage(BaseInquiryPage):
 
                 if not target_table:
                     branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?"
-                    branch_df = pd.read_sql(branch_query, engine, params=(clean_branch,))
+                    branch_df = query_cap.read_sql(branch_query, engine, params=(clean_branch,))
                     if not branch_df.empty:
                         target_table = branch_df.iloc[0].get('TableName')
 
@@ -99,7 +100,7 @@ class MandatesPage(BaseInquiryPage):
                           AND BNAME IS NOT NULL 
                           AND BNAME <> ''
                     """
-                    client_df = pd.read_sql(client_query, engine, params=tuple(cust_variants))
+                    client_df = query_cap.read_sql(client_query, engine, params=tuple(cust_variants))
                     if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                         fetched_client_name = str(client_df.iloc[0].get('BNAME')).strip()
             except Exception:
@@ -115,7 +116,7 @@ class MandatesPage(BaseInquiryPage):
                 WHERE sclnt IN ({c_placeholders})
                   AND SBR IN ({b_placeholders})
             """
-            df = pd.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
+            df = query_cap.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
             return df, fetched_client_name
 
         def on_success(result):
@@ -177,5 +178,5 @@ class MandatesPage(BaseInquiryPage):
             row_styles=STATUS_ROW_STYLES,
         )
         self.mandates_table.pack(fill="x", padx=10, pady=(0, 10))
-        self.mandates_table.set_rows(rows)
+        self.mandates_table.set_rows(rows, more=query_cap.LAST_RESULT_MORE["more"])
         self._timing_rows = len(rows)
