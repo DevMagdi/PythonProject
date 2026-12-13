@@ -136,7 +136,6 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
                                           PTBNO, \
                                           PTENO
                                    FROM [dbo].[TBL_annual_leaves] \
-                                   WITH (NOLOCK)
                                    WHERE PDOC = ? \
                                    """
                     df_leaves = pd.read_sql(query_leaves, engine, params=(file_no,))
@@ -162,7 +161,7 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
                     # 2️⃣ مطابقة الفرع
                     branch_name = pbr
                     if pbr and pbr != 'nan':
-                        query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WITH (NOLOCK) WHERE branchcode = ?"
+                        query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
                         df_branch = pd.read_sql(query_branch, engine, params=(pbr,))
                         if not df_branch.empty:
                             branch_name = str(df_branch.iloc[0]['branchname']).strip()

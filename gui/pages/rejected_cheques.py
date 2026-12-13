@@ -61,7 +61,7 @@ class RejectedChequesPage(BaseInquiryPage):
             # 1️⃣ جلب اسم العميل مرة واحدة فقط
             sql_client = f"""
                 SELECT TOP 1 BNAME
-                FROM {table_name} WITH (NOLOCK)
+                FROM {table_name}
                 WHERE BCLNT = ? AND BNAME IS NOT NULL AND BNAME <> ''
             """
             df_client = pd.read_sql(sql_client, engine, params=(acc_num,))
@@ -71,7 +71,6 @@ class RejectedChequesPage(BaseInquiryPage):
             sql_cheques = """
                           SELECT MCHNO, MAMT1, MDAT1, MDAT2, MCOD, MBAL
                           FROM [dbo].[TBL_cheques] \
-                          WITH (NOLOCK)
                           WHERE MCLNT_Idx = ? AND MBR_Idx = ? \
                           """
             df_cheques = pd.read_sql(sql_cheques, engine, params=(str(acc_num), str(branch_code)))

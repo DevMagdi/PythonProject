@@ -149,7 +149,7 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
                         raise Exception("لا يوجد اتصال بقاعدة البيانات.")
 
                     # 1. جلب كود الفرع واسم جدول العملاء المرتبط به
-                    branch_query = "SELECT branchcode, tablename FROM [dbo].[tbl_branches] WITH (NOLOCK) WHERE branchname = ?"
+                    branch_query = "SELECT branchcode, tablename FROM [dbo].[tbl_branches] WHERE branchname = ?"
                     df_branch = pd.read_sql(branch_query, engine, params=(branch_name,))
 
                     if df_branch.empty:
@@ -169,13 +169,13 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
 
                     # 3. جدول العمليات (tbl_localrecruitmentprocesses) - رصيد المدين
                     df_local = pd.read_sql(
-                        "SELECT IAMT19 FROM [dbo].[tbl_localrecruitmentprocesses] WITH (NOLOCK) WHERE IBR = ? AND ICLNT = ?",
+                        "SELECT IAMT19 FROM [dbo].[tbl_localrecruitmentprocesses] WHERE IBR = ? AND ICLNT = ?",
                         engine, params=(branch_code, account_no))
                     total_iamt19 = sum(safe_float(x) for x in df_local['IAMT19']) if not df_local.empty else 0.0
 
                     # 4. جدول الرعاة/الضامنين (tbl_sponser) - العملة الأغلب
                     df_sponsor = pd.read_sql(
-                        "SELECT FAMT19, fcur FROM [dbo].[tbl_sponsers] WITH (NOLOCK) WHERE fbr = ? AND fclnt = ?",
+                        "SELECT FAMT19, fcur FROM [dbo].[tbl_sponsers] WHERE fbr = ? AND fclnt = ?",
                         engine, params=(branch_code, account_no))
                     total_sponsor = 0.0
                     if not df_sponsor.empty:
@@ -187,7 +187,7 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
 
                     # 5. جدول الضمانات (tbl_gurantees) - (lgval - lgcval)
                     df_guar = pd.read_sql(
-                        "SELECT lgval, lgcval FROM [dbo].[tbl_gurantees] WITH (NOLOCK) WHERE lgbr = ? AND lgcno = ?",
+                        "SELECT lgval, lgcval FROM [dbo].[tbl_gurantees] WHERE lgbr = ? AND lgcno = ?",
                         engine, params=(branch_code, account_no))
                     total_guar = 0.0
                     if not df_guar.empty:
@@ -196,7 +196,7 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
 
                     # 6. جدول الاعتمادات (tbl_credits) - العملة الأغلب
                     df_credits = pd.read_sql(
-                        "SELECT damt3, dcur3 FROM [dbo].[tbl_credits] WITH (NOLOCK) WHERE dbr = ? AND dclnt = ?", engine,
+                        "SELECT damt3, dcur3 FROM [dbo].[tbl_credits] WHERE dbr = ? AND dclnt = ?", engine,
                         params=(branch_code, account_no))
                     total_credits = 0.0
                     if not df_credits.empty:

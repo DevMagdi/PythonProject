@@ -74,7 +74,7 @@ class MandatesPage(BaseInquiryPage):
                     target_table = getattr(self.app, "branch_table_mapping", {}).get(clean_branch)
 
                 if not target_table:
-                    branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = ?"
+                    branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?"
                     branch_df = pd.read_sql(branch_query, engine, params=(clean_branch,))
                     if not branch_df.empty:
                         target_table = branch_df.iloc[0].get('TableName')
@@ -85,7 +85,7 @@ class MandatesPage(BaseInquiryPage):
                     c_placeholders_tbl = ",".join(["?"] * len(cust_variants))
                     client_query = f"""
                         SELECT TOP 1 BNAME 
-                        FROM {clean_table} WITH (NOLOCK) 
+                        FROM {clean_table}
                         WHERE BCLNT IN ({c_placeholders_tbl})
                           AND BNAME IS NOT NULL 
                           AND BNAME <> ''
@@ -102,7 +102,7 @@ class MandatesPage(BaseInquiryPage):
 
             sql = f"""
                 SELECT sname, sdatt, stknum, SEE
-                FROM [dbo].[tbl_BAMandates] WITH (NOLOCK)
+                FROM [dbo].[tbl_BAMandates]
                 WHERE sclnt IN ({c_placeholders})
                   AND SBR IN ({b_placeholders})
             """

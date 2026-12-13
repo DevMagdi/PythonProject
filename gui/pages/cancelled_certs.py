@@ -230,7 +230,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                         target_table = getattr(self.app, "branch_table_mapping", {}).get(clean_branch)
 
                     if not target_table:
-                        branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = ?"
+                        branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?"
                         branch_df = pd.read_sql(branch_query, engine, params=(clean_branch,))
                         if branch_df.empty:
                             raise Exception("لم يتم العثور على جدول هذا الفرع في قاعدة البيانات.")
@@ -254,7 +254,7 @@ class CancelledCertsPage(LegacyInquiryPage):
 
                     sql = f"""
                         SELECT CCER, CNO, CAMT, CDAT1, CNAME, CDAT10
-                        FROM {clean_tbl} WITH (NOLOCK)
+                        FROM {clean_tbl}
                         WHERE CCLNT IN ({c_placeholders})
                           AND CBR IN ({b_placeholders})
                           AND CDAT10 IS NOT NULL

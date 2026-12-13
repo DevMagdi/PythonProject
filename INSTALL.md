@@ -187,6 +187,27 @@ sqlcmd -S SQL-SERVER\INSTANCE -d FIB -i deploy\sql\least_privilege.sql -E ^
 
 ---
 
+## 3.2 قراءة متسقة: `READ_COMMITTED_SNAPSHOT` (مطلوب)
+
+شاشات الاستعلام كانت بتقرا بـ `WITH (NOLOCK)` عشان متستناش الـ ETL. الـ hint ده
+اتشال من الكود كله (شوف `CHANGELOG.md` و`SECURITY.md`) لأنه بيرجّع صفوف غير
+مكمّلة على شاشات أرصدة. بديله الصح هو تشغيل `READ_COMMITTED_SNAPSHOT` على قاعدة
+البيانات مرة واحدة:
+
+```bat
+sqlcmd -S SQL-SERVER\INSTANCE -d master -i deploy\sql\read_committed_snapshot.sql -E -v DbName="FIB"
+```
+
+- **من غيرها:** القراءة بتستنى كتابة الـ ETL (blocking) — يعني بدّلنا dirty read
+  بانتظار. الاتنين مش مقبولين، فالسكربت ده جزء من التثبيت مش تحسين اختياري.
+- بتتحسب على مستوى قاعدة البيانات، ومرة واحدة. الصلاحية: `db_owner` أو `sysadmin`.
+- بتزوّد استخدام `tempdb` (version store)، فالأدمن يراجع مساحة `tempdb` والقرص.
+- التحقق بعد التشغيل: `SELECT name, is_read_committed_snapshot_on FROM sys.databases
+  WHERE name = N'FIB';` لازم ترجع `1` (الاستعلام جوه السكربت).
+- الرجوع موجود في آخر السكربت، وبيرجّع الـ blocking — يعني قرار مكتوب مش إصلاح.
+
+---
+
 ## 4. الترقية من النسخة القديمة
 
 النسخة القديمة **مش هتتغير ولا هتتشال**. الأداة بتقرأ منها بس.
@@ -330,3 +351,32 @@ python build\build.py --dry-run    ← يطبع أمر Nuitka ويتأكد من 
 
 ترقية إصدار Nuitka مش تغيير عادي: بتغيّر شكل البناء وممكن تكسر الـ standalone من
 غير خطأ واضح، فبتتعمل بقرار وبعد بناء كامل ومقارنة بالنسخة اللي قبلها.
+
+---
+
+## 9. التشغيل الآمن عند العميل (قبل ما تنسخ الـ exe)
+
+خمس خطوات قصيرة، وبعدها الملف اللي على السيرفر معروف إنه هو اللي إنت بنيته:
+
+1. **متحطّش `config.json` جنب الـ exe.** البناء مش بيحمله (شوف القسم 8)،
+   والإعدادات بتيجي من الشير عن طريق `fgs_config_location.json`.
+2. **قبل النسخ، اتأكد إن التلاتة موجودين:** `config.json` و`mask_key.bin` في نفس
+   المجلد على الشير، و`fgs_config_location.json` جنب الـ exe. لو واحدة ناقصة،
+   البرنامج بيفتح بـ `CONFIG: MISSING` أو بصمات `nokey` (شوف القسم 6).
+3. **حساب التشغيل في SQL يبقى دور `FGS_RUNTIME` من `deploy/sql/least_privilege.sql`،
+   مش `sysadmin` ولا `db_owner`.** حساب أدمن معناه إن أي مستخدم على سيتركس عنده
+   صلاحية مسح جداول إنتاج.
+4. **انشر بصمة الملف (sha256) مع الـ exe**، واللي بيستلم الملف يتأكد منها قبل النسخ:
+
+   ```bat
+   certutil -hashfile main.exe SHA256
+   ```
+
+   أو في PowerShell:
+
+   ```powershell
+   Get-FileHash .\main.exe -Algorithm SHA256
+   ```
+
+5. **احتفظ بالـ exe القديم قبل الاستبدال:** غيّر اسمه (مثلاً `main.exe.<version>`)
+   بدل ما تمسحه، فالرجوع يبقى نسخة واحدة بعيد.
