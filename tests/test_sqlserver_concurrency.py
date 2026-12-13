@@ -123,6 +123,16 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
     _create_staging(engine, CREATE_STAGING_A, INSERT_STAGING_A)
     _create_staging(engine, CREATE_STAGING_B, INSERT_STAGING_B)
 
+    # تشخيص واضح لو الـ staging مش موجود وقت النشر: نفشل هنا بالسبب بدل
+    # ما نفشل جوه publish برسالة "Invalid object name" مش مفهومة
+    with engine.connect() as conn:
+        for table in ("dbo.STG_CONC_A", "dbo.STG_CONC_B"):
+            exists = conn.execute(
+                text("SELECT COUNT(*) FROM sys.tables WHERE name = :name"),
+                {"name": table.split(".")[-1]},
+            ).scalar()
+            assert int(exists) == 1, f"جدول الـ staging مش موجود بعد الإنشاء: {table}"
+
     try:
         target.ensure_table(DESTINATION, list(BUSINESS_COLUMNS))
         results, errors = _run_together([
