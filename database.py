@@ -10,6 +10,9 @@ from sqlalchemy import create_engine, text
 DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
 # مهلة الاتصال/تسجيل الدخول بالثواني — سيرفر ميّت أو معلّق ما يعلّقش الخيط للأبد
 CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
+# حجم البركة: جلسة سيتركس واحدة مش محتاجة 15 اتصال بالسيرفر
+POOL_SIZE = max(1, int(os.getenv("DB_POOL_SIZE", "2")))
+POOL_MAX_OVERFLOW = max(0, int(os.getenv("DB_POOL_MAX_OVERFLOW", "3")))
 # مهلة الجملة نفسها: من غيرها استعلام واحد على جدول كبير بيمسك خيط السيتركس للأبد
 QUERY_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_QUERY_TIMEOUT", "30")))
 # مهلة القفل: بدل ما الاستعلام يستنى قفل حد تاني بلا نهاية
@@ -154,6 +157,9 @@ class DatabaseEngine:
                 pool_pre_ping=True,
                 # مهلة الاتصال: من غيرها login معلّق بيعلّق الخيط (وفي الواجهة: سبينر بلا نهاية)
                 connect_args={"timeout": CONNECT_TIMEOUT_SECONDS},
+                # بركة صغيرة: الافتراضي 5+10 يعني كل جلسة سيتركس تقدر تحجز 15 اتصال
+                pool_size=POOL_SIZE,
+                max_overflow=POOL_MAX_OVERFLOW,
             )
 
             # مهل الجملة والقفل على كل اتصال جديد في البركة
