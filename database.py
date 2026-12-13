@@ -10,6 +10,10 @@ from sqlalchemy import create_engine, text
 DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
 # مهلة الاتصال/تسجيل الدخول بالثواني — سيرفر ميّت أو معلّق ما يعلّقش الخيط للأبد
 CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
+# مهلة الجملة نفسها: من غيرها استعلام واحد على جدول كبير بيمسك خيط السيتركس للأبد
+QUERY_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_QUERY_TIMEOUT", "30")))
+# مهلة القفل: بدل ما الاستعلام يستنى قفل حد تاني بلا نهاية
+LOCK_TIMEOUT_MS = max(0, int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000")))
 
 
 class FailureCache:
@@ -43,6 +47,42 @@ class FailureCache:
 
     def clear(self):
         self._failure = None
+
+
+def lock_timeout_statement(lock_timeout_ms=LOCK_TIMEOUT_MS):
+    """جملة SQL بتحدد مهلة القفل على الاتصال (بالمللي ثانية)."""
+    return f"SET LOCK_TIMEOUT {int(lock_timeout_ms)}"
+
+
+def apply_statement_timeouts(dbapi_connection, lock_timeout_ms=LOCK_TIMEOUT_MS,
+                             query_timeout_seconds=QUERY_TIMEOUT_SECONDS):
+    """
+    يحط مهلتين على الاتصال الفعلي: مهلة القفل، ومهلة الجملة.
+
+    بيتنادى مع كل اتصال جديد (event "connect" على المحرك). أي جزء مش مدعوم
+    في الدرايفر بيتخطى من غير ما يوقف الاتصال.
+    """
+    applied = {}
+    try:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute(lock_timeout_statement(lock_timeout_ms))
+            applied["lock_timeout_ms"] = int(lock_timeout_ms)
+        finally:
+            try:
+                cursor.close()
+            except Exception:
+                pass
+    except Exception as exc:
+        applied["lock_timeout_error"] = str(exc)
+
+    try:
+        dbapi_connection.timeout = int(query_timeout_seconds)
+        applied["query_timeout_seconds"] = int(query_timeout_seconds)
+    except Exception as exc:
+        applied["query_timeout_error"] = str(exc)
+
+    return applied
 
 
 class DatabaseUnavailable(RuntimeError):
@@ -115,6 +155,13 @@ class DatabaseEngine:
                 # مهلة الاتصال: من غيرها login معلّق بيعلّق الخيط (وفي الواجهة: سبينر بلا نهاية)
                 connect_args={"timeout": CONNECT_TIMEOUT_SECONDS},
             )
+
+            # مهل الجملة والقفل على كل اتصال جديد في البركة
+            try:
+                from sqlalchemy import event
+                event.listen(engine, "connect", lambda dbapi_conn, _rec: apply_statement_timeouts(dbapi_conn))
+            except Exception as exc:
+                logging.getLogger(__name__).warning("تعذر ضبط مهل الاستعلام: %s", exc)
 
             # 🗄️ تسجيل كل جملة SQL بتتبعت من المحرك ده في السجل المركزي
             # (شاشة/خطوة/وقت/مدة/قيم مقنّعة) — من غير أي تعديل في الشاشات.
