@@ -1,0 +1,213 @@
+# -*- coding: utf-8 -*-
+"""
+build/build.py — يبني exe البرنامج بـ Nuitka بنفس أمر البناء اللي بيستخدمه دلوقتي.
+
+الأمر الأصلي (سطر واحد طويل في cmd) هو ده بالظبط، وكل راية هنا في نفس ترتيبه:
+
+    python -m nuitka
+        --standalone
+        --windows-console-mode=disable
+        --windows-icon-from-ico=logo.ico
+        --enable-plugin=tk-inter
+        --include-package=customtkinter
+        --include-package-data=customtkinter
+        --include-package=gui
+        --include-data-files=Amiri-Regular.ttf=Amiri-Regular.ttf
+        --include-data-files=logo.png=logo.png
+        --include-data-files=logo.ico=logo.ico
+        main.py
+
+الفرق الوحيد: راية ``--include-data-files=config.json=config.json`` اتشالت.
+السبب إن البرنامج بقى بياخد الإعدادات من الكونفج المشترك على الشير عن طريق
+``fgs_config_location.json`` جنب الـ exe، ومفيش نسخة محلية بديلة مقصودة. بناء
+بيحمل ``config.json`` جواه بيرجّع الاعتماد على ملف محلي في كل سيرفر من غير ما
+حد ياخد باله، والملف المحلي ده بيبقى قديم وبيتشعب مع الوقت.
+
+التشغيل:
+    build\\build.cmd                      (دبل كليك على ويندوز)
+    python build\\build.py                (من جذر المستودع)
+    python build\\build.py --dry-run      (يطبع الأمر ويتأكد من المتطلبات من غير بناء)
+"""
+import argparse
+import ast
+import importlib.metadata
+import importlib.util
+import os
+import pathlib
+import subprocess
+import sys
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+VERSION_FILE = "version.py"
+ENTRY_SCRIPT = "main.py"
+# Nuitka --standalone بيعمل مجلد <اسم السكربت>.dist جنب مكان التشغيل
+OUTPUT_DIR_NAME = pathlib.Path(ENTRY_SCRIPT).stem + ".dist"
+REQUIREMENTS_FILE = "requirements-build.txt"
+REQUIRED_INPUTS = ("Amiri-Regular.ttf", "logo.png", "logo.ico")
+
+
+class BuildError(Exception):
+    """فشل قبل البناء أو فيه — الرسالة بتوصل للمستخدم زي ما هي."""
+
+
+def read_version(root=REPO_ROOT):
+    """
+    يقرا ``__version__`` من ``version.py`` من غير ما يستورده.
+
+    الاستيراد بيشغّل الملف، وملف الإصدار مالوش لازمة يتشغّل عشان ناخد منه نص.
+    """
+    path = pathlib.Path(root) / VERSION_FILE
+    if not path.is_file():
+        raise BuildError(f"مش لاقي {VERSION_FILE} في {root} — الإصدار لازم ييجي منه.")
+    try:
+        source = path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise BuildError(f"تعذر قراءة {VERSION_FILE} [{path}]: {exc}")
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as exc:
+        raise BuildError(f"{VERSION_FILE} فيه خطأ صياغة (سطر {exc.lineno}): {exc.msg}")
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name) and target.id == "__version__":
+                value = node.value
+                if isinstance(value, ast.Constant) and isinstance(value.value, str) and value.value.strip():
+                    return value.value.strip()
+                raise BuildError(f"__version__ في {VERSION_FILE} مش نص ثابت.")
+    raise BuildError(f"مش لاقي __version__ في {VERSION_FILE}.")
+
+
+def missing_inputs(root=REPO_ROOT):
+    """الملفات اللي البناء بيحطها جنب الـ exe والناقصة من جذر المستودع."""
+    root = pathlib.Path(root)
+    return [name for name in REQUIRED_INPUTS if not (root / name).is_file()]
+
+
+def nuitka_argv():
+    """
+    رايات Nuitka بنفس ترتيب الأمر اللي بيتبني بيه البرنامج، من غير config.json.
+
+    الترتيب متسيب زي ما هو مقصوداً: أي تغيير هنا تغيير في شكل البناء.
+    """
+    return [
+        # نسخة مستقلة فيها بايثون والمكتبات — السيرفر مش محتاج بايثون متثبت
+        "--standalone",
+        # برنامج واجهة: مفيش كونسول أسود بيظهر ورا الشاشة
+        "--windows-console-mode=disable",
+        # أيقونة الـ exe نفسها
+        "--windows-icon-from-ico=logo.ico",
+        # بلجن tkinter — من غيره Nuitka مش بتلقط Tk
+        "--enable-plugin=tk-inter",
+        # customtkinter بتحمّل الثيمات والخطوط من ملفات جوه الحزمة وقت التشغيل
+        "--include-package=customtkinter",
+        "--include-package-data=customtkinter",
+        # الشاشات بتتحمّل بالاسم من PAGE_REGISTRY بـ importlib، فمش مستوردين
+        # استيراد ثابت وNuitka مش شايفاهم — الحزمة كلها لازم تتضمن
+        "--include-package=gui",
+        # خط عربي بيستخدمه تصدير PDF وشاشات التقارير وقت التشغيل
+        "--include-data-files=Amiri-Regular.ttf=Amiri-Regular.ttf",
+        # الشعار اللي بيتحط في التقارير
+        "--include-data-files=logo.png=logo.png",
+        # أيقونة النافذة وقت التشغيل (غير أيقونة الـ exe)
+        "--include-data-files=logo.ico=logo.ico",
+        # ملف التشغيل — آخر راية دايماً
+        ENTRY_SCRIPT,
+    ]
+
+
+def require_nuitka():
+    """Nuitka لازم تكون متثبتة في نفس نسخة بايثون اللي بتشغّل السكربت."""
+    if importlib.util.find_spec("nuitka") is None:
+        raise BuildError(
+            "Nuitka مش متثبتة في نسخة بايثون دي.\n"
+            "ثبّتها بنفس الإصدار اللي البناء بيستخدمه:\n"
+            f"  {sys.executable} -m pip install -r {REQUIREMENTS_FILE}"
+        )
+
+
+def pinned_nuitka_version(root=REPO_ROOT):
+    """الإصدار المثبت في requirements-build.txt (أو None لو مش موجود)."""
+    path = pathlib.Path(root) / REQUIREMENTS_FILE
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line.lower().startswith("nuitka=="):
+                return line.split("==", 1)[1].strip()
+    except OSError:
+        return None
+    return None
+
+
+def installed_nuitka_version():
+    try:
+        return importlib.metadata.version("nuitka")
+    except Exception:
+        return None
+
+
+def warn_if_version_differs():
+    """تنبيه مش خطأ: إصدار مختلف معناه بناء مختلف، والمفروض يبقى بقرار."""
+    pinned, installed = pinned_nuitka_version(), installed_nuitka_version()
+    if pinned and installed and pinned != installed:
+        print(
+            f"⚠️ إصدار Nuitka المثبت ({installed}) مختلف عن المثبت في "
+            f"{REQUIREMENTS_FILE} ({pinned}) — البناء ده مش زي البناء المعتاد.",
+            file=sys.stderr,
+        )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="بناء exe البرنامج بـ Nuitka")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="اطبع أمر Nuitka واتأكد من المتطلبات من غير ما تبني",
+    )
+    args = parser.parse_args(argv)
+
+    # السكربت بيشتغل من جذر المستودع مهما كان مكان التشغيل (دبل كليك مثلاً)
+    os.chdir(REPO_ROOT)
+
+    try:
+        print(f"الإصدار: {read_version()} (من {VERSION_FILE})")
+
+        missing = missing_inputs()
+        if missing:
+            raise BuildError(
+                "ملفات مطلوبة مش موجودة في جذر المستودع:\n"
+                + "\n".join(f"  - {name}  ({REPO_ROOT / name})" for name in missing)
+            )
+
+        require_nuitka()
+        warn_if_version_differs()
+
+        command = [sys.executable, "-m", "nuitka", *nuitka_argv()]
+        print("هنشغّل الأمر ده:\n  " + " ".join(command))
+
+        if args.dry_run:
+            print("--dry-run: مفيش بناء اتعمل.")
+            return 0
+
+        completed = subprocess.run(command, cwd=str(REPO_ROOT))
+        if completed.returncode != 0:
+            raise BuildError(f"البناء فشل (كود الخروج {completed.returncode}).")
+
+        output = REPO_ROOT / OUTPUT_DIR_NAME
+        if output.is_dir():
+            print(f"المخرجات: {output}")
+        else:
+            print(f"⚠️ مجلد المخرجات مش موجود ({output}) — راجع لوج Nuitka.", file=sys.stderr)
+        print(
+            "متنساش: جنب الـ exe لازم fgs_config_location.json بيشاور على "
+            "config.json على الشير. البناء ده مش بيحمل config.json جواه بالتصميم."
+        )
+        return 0
+    except BuildError as exc:
+        print(f"❌ {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
