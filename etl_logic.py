@@ -186,18 +186,29 @@ def staging_table_name(destination, run_id):
 
 
 class RejectLog:
-    """عدّاد الصفوف المرفوضة وأسبابها — بديل التخطي الصامت."""
+    """
+    عدّاد الصفوف المرفوضة وأسبابها — بديل التخطي الصامت.
+
+    العدّاد لوحده بيقول "٣٤ صف اترفضوا" ومش بيقول أنهي صفوف. عشان كده بنحتفظ
+    كمان بأول ``SAMPLE_LIMIT`` صف مرفوض كنص (الصف نفسه + السبب)، واللي بيتكتب في
+    جدول ``SYS_REJECTED_ROWS``. العدد الكامل بيفضل في العدّاد زي ما هو.
+    """
+
+    SAMPLE_LIMIT = 50
 
     def __init__(self):
         self.count = 0
         self.reasons = {}
+        self.samples = []
 
-    def add(self, count, reason):
+    def add(self, count, reason, sample=None):
         count = int(count or 0)
         if count <= 0:
             return
         self.count += count
         self.reasons[reason] = self.reasons.get(reason, 0) + count
+        if sample is not None and len(self.samples) < self.SAMPLE_LIMIT:
+            self.samples.append({"reason": str(reason), "row": str(sample)[:2000]})
 
     def merge(self, other):
         if other is None:
@@ -205,6 +216,10 @@ class RejectLog:
         self.count += other.count
         for reason, value in other.reasons.items():
             self.reasons[reason] = self.reasons.get(reason, 0) + value
+        for sample in getattr(other, "samples", []):
+            if len(self.samples) >= self.SAMPLE_LIMIT:
+                break
+            self.samples.append(dict(sample))
 
     def describe(self):
         if not self.reasons:

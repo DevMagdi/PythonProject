@@ -29,6 +29,17 @@ from etl_logic import (
 
 
 
+def _first_row_text(frame, limit=2000):
+    """أول صف من الـ DataFrame كنص — بيتحفظ مع الرفض عشان الصف نفسه يتشاف."""
+    try:
+        if frame is None or len(frame) == 0:
+            return None
+        values = frame.iloc[0].tolist()
+        return (" | ".join(str(value) for value in values))[:limit]
+    except Exception:
+        return None
+
+
 class ETLConnectionError(RuntimeError):
     """اتصال قاعدة البيانات فشل — الرسالة بتظهر للمستخدم بدل ما البرنامج يكمل ويقع."""
 
@@ -203,7 +214,7 @@ class ETLOrchestrator:
     def _bad_line_handler(rejects):
         def _handle(bad_line):
             if rejects is not None:
-                rejects.add(1, "سطر تالف في الملف (عدد أعمدة غير متسق)")
+                rejects.add(1, "سطر تالف في الملف (عدد أعمدة غير متسق)", sample=bad_line)
             return None
         return _handle
 
@@ -301,13 +312,15 @@ class ETLOrchestrator:
         # إنشاء الجدول وتزويد أي عمود جديد اتظهر في الملفات (بدون مسح أي بيانات)
         self.target.ensure_table(self.table_name, sorted_en_cols)
 
-        if self.target.count_rows(self.table_name) == 0:
-            self.logger.log("   🎨 Inserting Arabic Header Row (Decor)...", indent=2)
-            decor = {en_col: self.global_schema_map.get(en_col, "") for en_col in sorted_en_cols}
-            decor['SYS_HASH'] = "HEADER_DECOR_ARABIC_ONLY"
-            decor['SYS_FOLDER'] = "SYSTEM"
-            decor['SYS_FILE'] = "HEADER"
-            self.target.insert_decor_row(self.table_name, decor)
+        # تسميات الأعمدة العربية بقت في جدول التسميات، مش صف مزروع في جدول
+        # البيانات. صف الترويسة القديم في الجداول الموجودة محتاج ترحيل (شوف
+        # INSTALL.md) — الكود مش بيمسح بيانات.
+        labels = {en_col: self.global_schema_map.get(en_col, "") for en_col in sorted_en_cols}
+        try:
+            written = self.target.record_column_labels(self.table_name, labels)
+            self.logger.log(f"   🏷️ Column labels: {written}", indent=2)
+        except Exception as exc:
+            self._log(f"⚠️ تعذر تسجيل تسميات الأعمدة: {exc}", "WARNING")
 
         return True
 
@@ -792,7 +805,8 @@ class ETLOrchestrator:
 
                 aligned, reason = align_columns(df_chunk, file_columns)
                 if aligned is None:
-                    outcome.rejects.add(len(df_chunk), reason)
+                    outcome.rejects.add(len(df_chunk), reason,
+                                        sample=_first_row_text(df_chunk))
                     self._log(f"    ⚠️ {reason} — {len(df_chunk)} صف اترفض", "WARNING")
                     continue
 
@@ -803,7 +817,8 @@ class ETLOrchestrator:
 
                 valid_cols = [c for c in df_work.columns if c in self.global_schema_map]
                 if not valid_cols:
-                    outcome.rejects.add(len(df_work), "مفيش أي عمود مطابق للأعمدة المعروفة")
+                    outcome.rejects.add(len(df_work), "مفيش أي عمود مطابق للأعمدة المعروفة",
+                                        sample=_first_row_text(df_work))
                     continue
 
                 df_final = df_work[valid_cols].copy()
@@ -874,6 +889,15 @@ class ETLOrchestrator:
             )
         except Exception as exc:
             self._log(f"⚠️ تعذر تسجيل نتيجة الملف في السجل: {exc}", "WARNING")
+
+        # الصفوف المرفوضة نفسها (مش العدد بس). best-effort: جدول جديد وحساب
+        # بلا صلاحية عليه ما يوقفش التشغيل.
+        samples = getattr(outcome.rejects, "samples", None)
+        if samples:
+            try:
+                self.target.record_rejects(self.run_id, self.table_name, outcome.name, samples)
+            except Exception as exc:
+                self._log(f"⚠️ تعذر تسجيل الصفوف المرفوضة: {exc}", "WARNING")
 
     def _cleanup_staging(self):
         """مسح جداول الـ staging اللي اتفتحت في التشغيل ده."""
