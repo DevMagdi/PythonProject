@@ -4,6 +4,7 @@ import pandas as pd
 from utils import safe_table
 from tkinter import messagebox
 
+from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
 from gui.table_model import DATE, MONEY, TEXT, column, negative_row_style
@@ -69,7 +70,7 @@ class RejectedChequesPage(BaseInquiryPage):
                 FROM {table_name}
                 WHERE BCLNT = ? AND BNAME IS NOT NULL AND BNAME <> ''
             """
-            df_client = pd.read_sql(sql_client, engine, params=(acc_num,))
+            df_client = query_cap.read_sql(sql_client, engine, params=(acc_num,))
             cust_name = self.fix_arabic_name(df_client.iloc[0]['BNAME']) if not df_client.empty else "غير مدرج"
 
             # 2️⃣ استخدام الـ Index الجديد MCLNT_Idx للسرعة القصوى
@@ -78,7 +79,7 @@ class RejectedChequesPage(BaseInquiryPage):
                           FROM [dbo].[TBL_cheques] \
                           WHERE MCLNT_Idx = ? AND MBR_Idx = ? \
                           """
-            df_cheques = pd.read_sql(sql_cheques, engine, params=(str(acc_num), str(branch_code)))
+            df_cheques = query_cap.read_sql(sql_cheques, engine, params=(str(acc_num), str(branch_code)))
             return cust_name, df_cheques
 
         self.run_async(work, self._on_data_loaded)
@@ -145,5 +146,5 @@ class RejectedChequesPage(BaseInquiryPage):
             row_styles=BALANCE_ROW_STYLES,
         )
         self.rejected_table.pack(fill="x", padx=10, pady=(0, 10))
-        self.rejected_table.set_rows(rows)
+        self.rejected_table.set_rows(rows, more=query_cap.LAST_RESULT_MORE["more"])
         self._timing_rows = len(rows)

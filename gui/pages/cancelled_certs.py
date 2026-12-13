@@ -14,6 +14,7 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -228,7 +229,7 @@ class CancelledCertsPage(LegacyInquiryPage):
 
                     if not target_table:
                         branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?"
-                        branch_df = pd.read_sql(branch_query, engine, params=(clean_branch,))
+                        branch_df = query_cap.read_sql(branch_query, engine, params=(clean_branch,))
                         if branch_df.empty:
                             raise Exception("لم يتم العثور على جدول هذا الفرع في قاعدة البيانات.")
 
@@ -256,7 +257,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                           AND CBR IN ({b_placeholders})
                           AND CDAT10 IS NOT NULL
                     """
-                    df = pd.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
+                    df = query_cap.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
 
                     if current_token != self._search_token:
                         return  # طلب أحدث بدأ — النتيجة دي مش هتتعرض ولا هتتكاش
@@ -348,7 +349,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                 empty_text="لا توجد شهادات ملغاة لهذا العميل في هذا الفرع",
             )
             self.cancelled_table.pack(fill="x", padx=10, pady=(0, 10))
-            self.cancelled_table.set_rows(rows)
+            self.cancelled_table.set_rows(rows, more=query_cap.LAST_RESULT_MORE["more"])
             self._timing_rows = len(rows)
 
         # الرسم متاح كـmethod عشان الاختبارات والقياس يستدعوه زي باقي الشاشات
