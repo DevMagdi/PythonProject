@@ -256,7 +256,7 @@ class SqlTarget:
                 FROM {quote_identifier(staging_table)} AS S
                 WHERE {self._new_rows_filter(staging_table)}
             ) AS T
-        """
+        """  # noqa: sql-safe: _new_rows_filter بترجّع ثوابت وparameters مربوطة بس
         with self.engine.connect() as conn:
             return int(conn.execute(text(sql), {"dest": destination}).scalar() or 0)
 
@@ -276,13 +276,13 @@ class SqlTarget:
             SELECT DISTINCT {cols}
             FROM {quote_identifier(staging_table)} AS S
             WHERE {self._new_rows_filter(staging_table, lock=True)}
-        """
+        """  # noqa: sql-safe: _new_rows_filter بترجّع ثوابت وparameters مربوطة بس
         insert_index = f"""
             INSERT INTO {self.INDEX_TABLE} (DESTINATION, SYS_HASH)
             SELECT DISTINCT :dest, S.SYS_HASH
             FROM {quote_identifier(staging_table)} AS S
             WHERE {self._new_rows_filter(staging_table, lock=True)}
-        """
+        """  # noqa: sql-safe: _new_rows_filter بترجّع ثوابت وparameters مربوطة بس
 
         def _publish_once():
             with self.engine.begin() as conn:

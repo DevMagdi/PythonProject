@@ -122,3 +122,64 @@ def collaterals_client_name(table, account_no):
     """اسم العميل من جدول الفرع بالضمانات (قيمة مربوطة + اسم جدول متحقق منه)."""
     sql = f"SELECT Bname FROM {safe_table(table)} WITH (NOLOCK) WHERE bclnt = :account"
     return sql, {"account": _text(account_no)}
+
+
+def _cell_text(row, key):
+    """قيمة نصية من صف نتيجة، أو None لو فاضية أو NaN."""
+    getter = getattr(row, "get", None)
+    if not callable(getter):
+        return None
+    value = getter(key)
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text or text.lower() == "nan":
+        return None
+    return text
+
+
+def load_returned_cheques(read_sql, branch_code, cust_no, clean_name=None):
+    """
+    كل خطوات شاشة الشيكات المرتدة في دالة واحدة — قابلة للاختبار من غير tkinter.
+
+    ``read_sql(sql_text, params) -> DataFrame`` هي اللي بتنفّذ الاستعلام.
+
+    القاعدة المهمة: **استعلام الشيكات بيتم دايمًا**، سواء عرفنا اسم العميل ولا لأ،
+    وسواء استعلام اسم الجدول/العميل نجح أو وقع. (قبل كده كان متزحزح جوه بلوك
+    الـ except، يعني ماكانش بيتنفذ غير لما البحث عن الاسم يفشل.)
+
+    يرجّع (اسم العميل، DataFrame الشيكات).
+    """
+    cust_str = str(cust_no if cust_no is not None else "").strip()
+    try:
+        cust_int_str = str(int(cust_str))
+    except (TypeError, ValueError):
+        cust_int_str = cust_str
+
+    # 1. اسم جدول العملاء للفرع — لو الاستعلام وقع، الشيكات بتتسحب برضه
+    target_table = None
+    try:
+        branch_sql, branch_params = branch_table(branch_code)
+        branch_rows = read_sql(branch_sql, branch_params)
+        if branch_rows is not None and not branch_rows.empty:
+            target_table = _cell_text(branch_rows.iloc[0], "TableName")
+    except Exception:
+        target_table = None
+
+    # 2. اسم العميل — لو الاستعلام وقع، الاسم يفضل "غير مسجل" والشيكات بتتسحب
+    fetched_name = "غير مسجل"
+    if target_table:
+        try:
+            name_sql, name_params = client_name(target_table, cust_str, cust_int_str)
+            name_rows = read_sql(name_sql, name_params)
+            if name_rows is not None and not name_rows.empty:
+                found = _cell_text(name_rows.iloc[0], "BNAME")
+                if found:
+                    fetched_name = clean_name(found) if clean_name else found
+        except Exception:
+            pass
+
+    # 3. الشيكات المرتدة
+    cheque_sql, cheque_params = returned_cheques_rows(branch_code, cust_str, cust_int_str)
+    cheques = read_sql(cheque_sql, cheque_params)
+    return fetched_name, cheques
