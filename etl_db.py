@@ -105,8 +105,8 @@ class SqlTarget:
                     DESTINATION NVARCHAR(255) NOT NULL,
                     SYS_HASH CHAR(64) NOT NULL,
                     CREATED_AT DATETIME NOT NULL DEFAULT GETDATE(),
+                    -- بدون IGNORE_DUP_KEY: التكرار يبان كخطأ بدل ما يتشال بصمت
                     CONSTRAINT PK_{self.INDEX_TABLE} PRIMARY KEY (DESTINATION, SYS_HASH)
-                        WITH (IGNORE_DUP_KEY = ON)
                 );
             END
         """

@@ -146,8 +146,8 @@ class AccessToSQL:
             import app_paths
             log_path = app_paths.user_log_file("FibLogSystem")
             timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(f"[{timestamp}] [INFO] {msg}\n")
+            from log_rotation import append_line
+            append_line(log_path, f"[{timestamp}] [INFO] {msg}")
         except Exception:
             pass
 
