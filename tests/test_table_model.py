@@ -162,3 +162,18 @@ class TestSortState:
         assert state.heading("العدد", "count").endswith("▲")
         assert state.heading("الاسم", "name") == "الاسم"
         assert tm.SortState("count", False).heading("العدد", "count").endswith("▼")
+
+
+def test_row_tags_puts_the_style_tag_on_the_row():
+    from gui.table_model import row_tags
+
+    assert row_tags({"status": "ملغي 🛑"}, lambda row: "cancelled", 0) == ("cancelled",)
+    assert row_tags({"status": "x"}, lambda row: None, 0) == ()
+    assert row_tags({"status": "x"}, None, 1) == ("odd",)
+
+
+def test_row_tags_keeps_zebra_striping_alongside_the_style():
+    from gui.table_model import row_tags
+
+    assert row_tags({}, lambda row: "active", 1) == ("active", "odd")
+    assert row_tags({}, lambda row: "active", 0) == ("active",)
