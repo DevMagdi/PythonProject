@@ -15,6 +15,7 @@ etl_db — كل تعامل مع SQL Server الخاص بالـ ETL في مكان
 import datetime
 import os
 import time
+from typing import NamedTuple, Optional
 
 from sqlalchemy import text
 
@@ -113,6 +114,31 @@ def stale_run_sweep_sql(runs_table="SYS_RUNS", files_table="SYS_FILES_LOG"):
                    AND f.PROCESSED_AT > DATEADD(minute, -:idle_minutes, GETDATE())
            )
     """
+
+
+class PublishResult(NamedTuple):
+    """
+    نتيجة نشر دفعة واحدة — كل الأرقام دي من **نفس الترانزاكشن**.
+
+    - ``expected``: الصفوف الجديدة المتوقعة (هاشات مختلفة مش مسجلة في الفهرس).
+    - ``inserted``: اللي اتكتب فعلاً، أو None لو السيرفر مابلّغش بالعدد.
+    - ``collapsed``: صفوف الـ DISTINCT شالها من جوه الدفعة نفسها، لأن ليها
+      نسخة مطابقة ليها في نفس الدفعة. دي الصفوف اللي كانت بتضيع من غير ما
+      حد يعرف (إيداعين متطابقين في كشف واحد مثلاً).
+    - ``already_stored``: صفوف ليها نسخة مطابقة في الجدول **بالفعل** — من تشغيل
+      سابق، أو من ملف تاني، أو من تشغيل تاني كتبها في نفس اللحظة. دي إعادة
+      الاستيراد الآمنة، مش تكرار جديد.
+    """
+
+    expected: int
+    inserted: Optional[int]
+    collapsed: int
+    already_stored: int
+
+    @property
+    def written(self):
+        """العدد اللي بنبلّغ بيه: المكتوب، أو المتوقع لو السيرفر مابلّغش بالعدد."""
+        return self.expected if self.inserted is None else int(self.inserted)
 
 
 class SqlTarget:
@@ -330,6 +356,24 @@ class SqlTarget:
             ) AS T
         """  # noqa: sql-safe: _new_rows_filter بترجّع ثوابت وparameters مربوطة بس
 
+    def _batch_shape_sql(self, staging_table, lock):
+        """
+        جملة واحدة بترجّع عددين عن نفس الدفعة:
+
+        - ``offered``: كل صفوف الدفعة زي ما هي، بالمكرر اللي جواها.
+        - ``candidates``: الصفوف اللي هتتعرض على الـ DISTINCT (مش في الفهرس).
+
+        الفرق بينهم هو الصفوف اللي ليها نسخة مطابقة في الجدول بالفعل، والفرق
+        بين ``candidates`` والمكتوب هو اللي الـ DISTINCT شاله من جوه الدفعة.
+        من غير الجملة دي، الصفوف اللي بتتشال كانت بتختفي من غير رقم يتسجل.
+        """
+        return f"""
+            SELECT
+                (SELECT COUNT(*) FROM {quote_identifier(staging_table)}) AS offered,
+                (SELECT COUNT(*) FROM {quote_identifier(staging_table)} AS S
+                  WHERE {self._new_rows_filter(staging_table, lock=lock)}) AS candidates
+        """  # noqa: sql-safe: _new_rows_filter بترجّع ثوابت وparameters مربوطة بس
+
     def count_new(self, staging_table, destination, columns):
         """عدد الصفوف الجديدة اللي هتتكتب فعلاً (بدون تكرار داخل نفس الشيت)."""
         sql = self._count_rows_sql(staging_table, columns, lock=False)
@@ -342,12 +386,15 @@ class SqlTarget:
 
         يرجّع عدد الصفوف المكتوبة فعلاً، أو None لو السيرفر مابلّغش بالعدد.
         """
-        _expected, inserted = self.publish_with_expected(table, staging_table, destination, columns)
-        return inserted
+        return self.publish_with_expected(table, staging_table, destination, columns).inserted
 
     def publish_with_expected(self, table, staging_table, destination, columns):
         """
-        ينشر الصفوف ويرجّع (المتوقع، المكتوب) — الاتنين من **نفس الترانزاكشن**.
+        ينشر الصفوف ويرجّع ``PublishResult`` — كل أرقامه من **نفس الترانزاكشن**.
+
+        فيه كمان عدد الصفوف اللي الـ DISTINCT شالها (``collapsed``) وعدد اللي
+        ليها نسخة مطابقة في الجدول من قبل (``already_stored``)، عشان التشغيل
+        يقدر يقول للمستخدم بالظبط كام صف اتشال وليه، بدل ما يتشالوا بصمت.
 
         ليه: لو العد اتحسب في اتصال تاني قبل القفل، المستخدم التاني بيشوف
         الصفوف "جديدة" (مش متسجلة في الفهرس لسه)، وبعد القفل بيكتب صفر، فيسجل
@@ -360,6 +407,7 @@ class SqlTarget:
         """
         cols = ", ".join(quote_identifier(c) for c in columns)
         count_rows = self._count_rows_sql(staging_table, columns, lock=True)
+        batch_shape = self._batch_shape_sql(staging_table, lock=True)
         insert_rows = f"""
             INSERT INTO {quote_identifier(table)} ({cols})
             SELECT DISTINCT {cols}
@@ -376,18 +424,29 @@ class SqlTarget:
         def _publish_once():
             with self.engine.begin() as conn:
                 # العد والقفل والكتابة في ترانزاكشن واحدة
+                shape = conn.execute(text(batch_shape), {"dest": destination}).fetchone()
+                offered = int(shape[0] or 0) if shape else 0
+                candidates = int(shape[1] or 0) if shape else 0
                 expected = int(conn.execute(text(count_rows), {"dest": destination}).scalar() or 0)
                 result = conn.execute(text(insert_rows), {"dest": destination})
                 conn.execute(text(insert_index), {"dest": destination})
-                return expected, result.rowcount
+                return offered, candidates, expected, result.rowcount
 
         result = self._retry(_publish_once, label="publish")
         if result is None:
-            return None, None
-        expected, inserted = result
-        if inserted is None or inserted < 0:
-            return expected, None  # السيرفر مابلّغش بعدد الصفوف
-        return expected, int(inserted)
+            return PublishResult(0, None, 0, 0)
+        offered, candidates, expected, rowcount = result
+        if rowcount is None or rowcount < 0:
+            # السيرفر مابلّغش بعدد الصفوف: بنحسب المتوقع، ومابنقولش إن فيه
+            # صفوف اتشالت من غير ما نعرف العدد الحقيقي
+            return PublishResult(expected, None, max(0, candidates - expected),
+                                 max(0, offered - candidates))
+        inserted = int(rowcount)
+        return PublishResult(
+            expected, inserted,
+            max(0, candidates - inserted),
+            max(0, offered - candidates),
+        )
 
     def drop_table_if_exists(self, table):
         with self.engine.begin() as conn:
