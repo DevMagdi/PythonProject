@@ -70,8 +70,9 @@ class ETLOrchestrator:
 
         # 2. 🔥 التعديل الجديد: يكتب في ملف اللوج عشان العميل يلاقيه
         try:
-            # نجيب مسار البرنامج الحالي عشان ملف اللوج ينزل جنب الـ exe
-            log_path = os.path.join(os.getcwd(), "FibLogSystem.log")
+            # 🧭 ملف اللوج في مساحة المستخدم (مجلد التثبيت على سيتركس للقراءة فقط)
+            import app_paths
+            log_path = app_paths.user_log_file("FibLogSystem")
 
             # نجيب الوقت الحالي
             timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
