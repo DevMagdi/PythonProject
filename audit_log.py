@@ -83,20 +83,66 @@ def shared_config_dir():
         return None
 
     if getattr(source, "kind", None) == "shared" and getattr(source, "path", None):
-        return os.path.dirname(os.path.abspath(source.path))
+        # من غير abspath: المسار النسبي يفضل نسبي ويتحسب مش صالح بدل ما يتحول
+        # لمجلد التشغيل الحالي (ودي كانت الثغرة).
+        return os.path.dirname(source.path) or None
 
     share_path = getattr(source, "requested_share", None)
     if share_path:
-        return os.path.dirname(os.path.abspath(share_path))
+        return os.path.dirname(share_path) or None
     return None
 
 
+def _is_share_directory(directory):
+    """
+    المسار ده مسار شبكة/شير حقيقي (مش مسار نسبي بيتحسب من مجلد التشغيل)؟
+
+    مسار نسبي معناه إن المفتاح هيتعمل في مجلد محلي قابل للكتابة — وده اللي حصل
+    فعلًا مرة: `FGS_CONFIG_PATH` بمسار نسبي، فالبرنامج عمل المفتاح جنب الكود.
+    """
+    if not directory:
+        return False
+    if not os.path.isabs(directory):
+        return False
+    if os.name == "nt":
+        # UNC \\server\share\... أو حرف قرص X:\ (شير معمول map)
+        return directory.startswith("\\\\") or re.match(r"^[A-Za-z]:[\\/]", directory) is not None
+    # على لينكس/ماك: لازم يبقى مسار مطلق
+    return True
+
+
+def _install_dir_conflict(directory):
+    """المجلد ده هو مجلد البرنامج نفسه؟ (الكتابة جنبه ممنوعة على سيتركس)"""
+    try:
+        return os.path.realpath(directory) == os.path.realpath(app_paths.install_dir())
+    except Exception:
+        return False
+
+
+def _invalid_share_warning(directory):
+    return (
+        "مسار الكونفج المشترك مش مسار شير صالح، فمش هنعمل مفتاح تقنيع في مجلد محلي "
+        f"({directory or 'مفيش مسار'}). الأدمن يظبط مسار الشير في fgs_config_location.json "
+        "أو FGS_CONFIG_PATH ويعمل المفتاح عليه (شوف INSTALL.md). لحد ساعتها البصمات بتتكتب nokey."
+    )
+
+
 def mask_key_path():
-    """مسار مفتاح التقنيع على الشير (أو None لو الكونفج المشترك مش معروف)."""
+    """
+    مسار مفتاح التقنيع على الشير (أو None لو مفيش شير صالح).
+
+    مفيش مسار نسبي ومفيش مجلد البرنامج: المفتاح لازم يكون على الشير، ولو المسار
+    مش صالح بنرجّع None وبنحذّر بدل ما نعمل مفتاح في مكان محلي.
+    """
+    global _mask_key_warning
     if _mask_key_path_override:
         return _mask_key_path_override
+
     directory = shared_config_dir()
     if not directory:
+        return None
+    if not _is_share_directory(directory) or _install_dir_conflict(directory):
+        _mask_key_warning = _invalid_share_warning(directory)
         return None
     return os.path.join(directory, MASK_KEY_FILENAME)
 
@@ -134,7 +180,8 @@ def _mask_key():
 
     path = mask_key_path()
     if not path:
-        _mask_key_warning = _admin_action(None)
+        if not _mask_key_warning:
+            _mask_key_warning = _admin_action(None)
         _mask_key_unavailable = True
         return None
     try:

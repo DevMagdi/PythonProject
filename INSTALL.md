@@ -51,7 +51,7 @@
    إلا للأدمن**. البرنامج بيحاول يعمل الملف بصلاحية `0640`، لكن على ويندوز
    الصلاحيات دي (ACL) **مش بتتحدد من كود بايثون** — لازم تتظبط من الـ IT:
    ```bat
-   icacls "\\fileserver\share\FGS\mask_key.bin" /inheritance:r /grant:r "Domain Users:(R)" "Domain Admins:(F)"
+   icacls "\\fileserver\share\FGS\mask_key.bin" /inheritance:r /grant:r "Domain Users:(R)" "Domain Admins:(F)" "SYSTEM:(R)" "Administrators:(F)"
    ```
 
 **لو المفتاح ضاع أو اتمسح:** كل البصمات القديمة في `FGS_APP_LOG` مش هتتطابق

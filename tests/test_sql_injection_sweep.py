@@ -28,7 +28,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP_DIRS = {".git", "__pycache__", "build", "dist", ".venv", "venv", "node_modules"}
 
 SAFE_CALLS = {"safe_table", "qualified_table", "quote_identifier", "_safe_table_name"}
-PLACEHOLDER_NAME = re.compile(r"placeholders?$", re.IGNORECASE)
 # شكل جملة SQL: بداية بفعل SQL، أو فعل SQL جوه النص، أو [dbo] (يعني اسم جدول)
 SQL_STATEMENT = re.compile(
     r"(?i)(^\s*(select|insert|update|delete|merge|with)\b)"
@@ -52,57 +51,225 @@ def _call_name(node):
     return getattr(func, "id", "")
 
 
+def _target_names(target):
+    return {node.id for node in ast.walk(target) if isinstance(node, ast.Name)}
+
+
+def _comprehension_safe(node, safe_names):
+    """
+    قايمة متولدة: آمنة لو العنصر نفسه متحقق منه (quote_identifier(c))،
+    أو لو المدخلات آمنة والعنصر آمن معاها (f":{c}" for c in self.COLUMNS).
+    """
+    if _is_safe_expression(node.elt, safe_names):
+        return True
+    inner = set(safe_names)
+    for generator in node.generators:
+        iterable = generator.iter
+        safe_iterable = _is_safe_expression(iterable, safe_names) or _call_name(iterable) == "range"
+        if not safe_iterable:
+            return False
+        inner |= _target_names(generator.target)
+    return _is_safe_expression(node.elt, inner)
+
+
 def _is_safe_expression(expr, safe_names):
     """التعبير ده مضمون إنه ميدخلش قيمة مستخدم في نص الاستعلام؟"""
     if isinstance(expr, ast.Constant):
         return True
     if isinstance(expr, ast.Call):
         name = _call_name(expr)
-        # join = قايمة أعمدة/placeholders متجمعة من حاجات متحقق منها في مكانها
-        return name in SAFE_CALLS or name == "join"
-    if isinstance(expr, ast.Name):
-        return ast.unparse(expr) in safe_names or bool(PLACEHOLDER_NAME.search(expr.id))
-    if isinstance(expr, ast.Attribute):
-        if ast.unparse(expr) in safe_names:
+        if name in SAFE_CALLS:
             return True
-        # self.X بيشاور على ثابت/اسم متحقق منه في نفس الكلاس
-        return isinstance(expr.value, ast.Name) and expr.value.id == "self" and expr.attr in safe_names
+        # join مسموح بس لو كل اللي بيتجمع متحقق منه (مش قيم خام)
+        if name == "join":
+            return all(_is_safe_expression(arg, safe_names) for arg in expr.args)
+        return False
+    if isinstance(expr, (ast.Name, ast.Attribute)):
+        return ast.unparse(expr) in safe_names
+    if isinstance(expr, ast.JoinedStr):
+        return all(
+            _is_safe_expression(part.value, safe_names)
+            for part in expr.values if isinstance(part, ast.FormattedValue)
+        )
     if isinstance(expr, ast.IfExp):
-        return _is_safe_expression(expr.body, safe_names) and _is_safe_expression(expr.orelse, safe_names)
+        return (_is_safe_expression(expr.body, safe_names)
+                and _is_safe_expression(expr.orelse, safe_names))
     if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
-        return _is_safe_expression(expr.left, safe_names) and _is_safe_expression(expr.right, safe_names)
+        return (_is_safe_expression(expr.left, safe_names)
+                and _is_safe_expression(expr.right, safe_names))
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Mult):
+        # ["?"] * len(values): العنصر ثابت والضرب عدد مرات
+        return _is_safe_expression(expr.left, safe_names)
+    if isinstance(expr, (ast.List, ast.Tuple, ast.Set)):
+        return all(_is_safe_expression(item, safe_names) for item in expr.elts)
+    if isinstance(expr, (ast.ListComp, ast.SetComp, ast.GeneratorExp)):
+        return _comprehension_safe(expr, safe_names)
     return False
 
 
-def _is_placeholder_name(expr):
-    return isinstance(expr, ast.Name) and bool(PLACEHOLDER_NAME.search(expr.id))
-
-
-def _collect_safe_names(tree):
+def _collect_assignments(nodes):
     """
-    أسماء (ومتغيرات على self) متأكد إنها اسم جدول متحقق منه أو ثابت أو عدد placeholders.
+    كل تعيينات نطاق واحد: (هدف، قيمة). قيمة None معناها تعيين غير موثوق
+    (زي `x += ...`)، وأي اسم ليه تعيين واحد كده مبقاش آمن.
+
+    مش بننزل جوه دوال/كلاسات متداخلة — كل نطاق ليه حساباته.
     """
-    safe_names = set()
-    assignments = []
-    for node in ast.walk(tree):
+    found = []
+
+    def walk(node):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+                continue
+            if isinstance(child, ast.Assign):
+                found.extend((target, child.value) for target in child.targets)
+            elif isinstance(child, ast.AnnAssign) and child.value is not None:
+                found.append((child.target, child.value))
+            elif isinstance(child, ast.AugAssign):
+                found.append((child.target, None))
+            walk(child)
+
+    for node in nodes:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+            continue
         if isinstance(node, ast.Assign):
-            assignments.extend((target, node.value) for target in node.targets)
+            found.extend((target, node.value) for target in node.targets)
         elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            assignments.append((node.target, node.value))
+            found.append((node.target, node.value))
+        elif isinstance(node, ast.AugAssign):
+            found.append((node.target, None))
+        walk(node)
+    return found
 
-    changed = True
-    while changed:  # سلسلة تعيينات: a = safe_table(x); b = a
-        changed = False
-        for target, value in assignments:
-            if not isinstance(target, (ast.Name, ast.Attribute)):
-                continue
-            key = ast.unparse(target)
-            if key in safe_names:
-                continue
-            if _is_safe_expression(value, safe_names) or _call_name(value) == "join":
-                safe_names.add(key)
-                changed = True
-    return safe_names
+
+def _class_assignments(class_node):
+    """
+    تعيينات الكلاس: ثوابته + أي `self.X` بيتحط في أي دالة جواه.
+
+    `self.X` بيتجمع من كل الدوال عشان التحليل يبقى مستقل عن ترتيب الدوال.
+    """
+    assignments = _collect_assignments(class_node.body)
+    for node in class_node.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            assignments.extend(
+                (target, value) for target, value in _collect_assignments(node.body)
+                if isinstance(target, ast.Attribute)
+            )
+    return assignments
+
+
+def _last_assignments(assignments):
+    """لكل اسم: آخر تعيين له بترتيب الكود (المتغير المحلي بيحسب بآخر قيمة)."""
+    ordered = sorted(
+        ((target, value) for target, value in assignments),
+        key=lambda item: getattr(item[0], "lineno", 0),
+    )
+    latest = {}
+    for target, value in ordered:
+        key = _scope_key(target)
+        if key is not None:
+            latest[key] = value
+    return latest
+
+
+def _scope_key(target):
+    """مفتاح الاسم: اسم عادي، أو self.X لعنصر على الكائن."""
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return ast.unparse(target)
+    return None
+
+
+def _resolve(assignments, context, last_wins=False):
+    """
+    الأسماء الآمنة في نطاق.
+
+    ``last_wins=True`` (المتغيرات المحلية): القيمة اللي بتوصل للاستعلام هي آخر
+    تعيين. غير كده (ثوابت الكلاس وأسماء الموديول): **كل** تعيين لازم يكون آمن،
+    لأن أي دالة تانية ممكن تعيد تعيينه بقيمة مستخدم.
+    """
+    if last_wins:
+        latest = _last_assignments(assignments)
+        return {
+            key for key, value in latest.items()
+            if value is not None and _is_safe_expression(value, context)
+        }
+
+    values = {}
+    for target, value in assignments:
+        key = _scope_key(target)
+        if key is None:
+            continue
+        values.setdefault(key, []).append(value)
+
+    return {
+        key for key, items in values.items()
+        if items and all(item is not None and _is_safe_expression(item, context) for item in items)
+    }
+
+
+def _analyze_scopes(tree):
+    """
+    تحليل بنطاقات: موديول / كلاس / دالة.
+
+    الاسم آمن لو **كل** تعييناته في نطاقه آمنة (مش واحد منهم)، فإعادة تعيينه
+    بقيمة مستخدم بترجّعه غير آمن.
+    """
+    module_assignments = _collect_assignments(tree.body)
+    class_assignments = {}
+    function_assignments = {}
+    function_parent = {}  # id(function) -> id(function) اللي جواه
+    enclosing = {}  # id(node) -> (class_id, function_id)
+
+    def visit(node, class_id=None, function_id=None):
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.ClassDef):
+                class_assignments[id(child)] = _class_assignments(child)
+                visit(child, id(child), None)
+            elif isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function_assignments[id(child)] = _collect_assignments(child.body)
+                function_parent[id(child)] = function_id
+                enclosing[id(child)] = (class_id, id(child))
+                visit(child, class_id, id(child))
+            else:
+                enclosing[id(child)] = (class_id, function_id)
+                visit(child, class_id, function_id)
+
+    visit(tree)
+
+    module_safe = set()
+    class_safe = {class_id: set() for class_id in class_assignments}
+    function_safe = {function_id: set() for function_id in function_assignments}
+
+    for _ in range(4):  # نقاط تثبيت (سلاسل التعيينات)
+        module_safe = _resolve(module_assignments, module_safe)
+        for class_id, assignments in class_assignments.items():
+            context = module_safe | class_safe[class_id]
+            names = _resolve(assignments, context)
+            # ثوابت الكلاس بتتقرأ من الدوال باسم self.X
+            class_safe[class_id] = names | {f"self.{name}" for name in names if "." not in name}
+        for function_id, assignments in function_assignments.items():
+            class_id = enclosing.get(function_id, (None, None))[0]
+            context = module_safe | (class_safe.get(class_id, set()) if class_id else set())
+            # دالة جوه دالة: بتشوف متغيرات اللي جواها (closure) لو مش معرّفة عندها
+            parent = function_parent.get(function_id)
+            while parent is not None:
+                context |= function_safe.get(parent, set())
+                parent = function_parent.get(parent)
+            context |= function_safe[function_id]
+            function_safe[function_id] = _resolve(assignments, context, last_wins=True)
+
+    # كل دالة بتورّث أسماء الدوال اللي جواها (closure) — الحساب النهائي لكل نطاق
+    effective = {}
+    for function_id in function_assignments:
+        names = set(function_safe[function_id])
+        parent = function_parent.get(function_id)
+        while parent is not None:
+            names |= function_safe.get(parent, set())
+            parent = function_parent.get(parent)
+        effective[function_id] = names
+
+    return module_safe, class_safe, effective, enclosing
 
 
 def _literal_of(node):
@@ -132,17 +299,23 @@ def find_problems(source, filename="<source>"):
     """كل تعبير مش متحقق منه جوه f-string شكله SQL + أي SQL متبني بـ +."""
     tree = ast.parse(source, filename=filename)
     lines = source.splitlines()
-    safe_names = _collect_safe_names(tree)
+    module_safe, class_safe, function_safe, enclosing = _analyze_scopes(tree)
     problems = []
 
     for node in ast.walk(tree):
         if isinstance(node, ast.JoinedStr) and _looks_like_sql(node):
             if _has_reasoned_escape(lines, node):
                 continue
+            class_id, function_id = enclosing.get(id(node), (None, None))
+            context = set(module_safe)
+            if class_id:
+                context |= class_safe.get(class_id, set())
+            if function_id:
+                context |= function_safe.get(function_id, set())
             for part in node.values:
                 if not isinstance(part, ast.FormattedValue):
                     continue
-                if _is_safe_expression(part.value, safe_names) or _is_placeholder_name(part.value):
+                if _is_safe_expression(part.value, context):
                     continue
                 problems.append(
                     f"{filename}:{part.lineno}: تعبير مش متحقق منه في نص SQL -> {ast.unparse(part.value)}"
@@ -189,6 +362,17 @@ def test_no_unsafe_interpolation_inside_sql_f_strings():
     'clean_tbl = "[dbo].[" + name\nquery = f"SELECT * FROM {clean_tbl}"',
     # ٦) رقم مش متحقق منه (TOP) — لازم يبقى parameter زي أي قيمة
     'query = f"SELECT TOP {limit} * FROM T"',
+    # S1: اسم متأكد في دالة، وبعدين اتعاد تعيينه بقيمة مستخدم في دالة تانية
+    'def a():\n    t = safe_table(x)\ndef b():\n    t = user_input\n    return f"SELECT * FROM {t}"',
+    # S2: join على قيم خام
+    'sep = ","\nvalues = get_values()\nquery = f"SELECT * FROM T WHERE A IN ({sep.join(values)})"',
+    # S3: جزء اتبني بـ += وبعدها دخل الاستعلام
+    'frag = "SELECT"\nfrag += user_input\nquery = f"SELECT * FROM {frag}"',
+    # S5: اسم شكله placeholders بس محتواه قيمة مستخدم
+    'placeholders = user_input\nquery = f"SELECT * FROM T WHERE A IN ({placeholders})"',
+    # S6: self.X آمن في دالة واتعاد تعيينه في دالة تانية
+    'class C:\n    def __init__(self):\n        self.t = safe_table(x)\n    def bad(self):\n'
+    '        self.t = user_input\n    def q(self):\n        return f"SELECT * FROM {self.t}"',
 ])
 def test_the_guard_catches_the_known_bad_shapes(bad_source):
     assert find_problems(bad_source), f"الحارس مامسكش الحالة: {bad_source}"
@@ -293,3 +477,22 @@ def test_every_sql_safe_escape_hatch_has_a_reason():
                 if not match or not (match.group("reason") or "").strip():
                     problems.append(f"{os.path.relpath(path, ROOT)}:{number}")
     assert not problems, "استثناءات من غير سبب:\n" + "\n".join(problems)
+
+
+def test_escape_markers_are_exactly_three_and_all_in_etl_db():
+    """
+    كل استثناء من الحارس محسوب: تلاتة بس، كلهم في etl_db.
+
+    (الاستثناء الرابع لازم يتناقش مع المراجع، مش يتضاف بصمت.)
+    """
+    markers = []
+    for path in _python_files():
+        if path.endswith("test_sql_injection_sweep.py"):
+            continue
+        with open(path, encoding="utf-8") as handle:
+            for number, line in enumerate(handle.read().splitlines(), 1):
+                if NOQA.search(line):
+                    markers.append((os.path.relpath(path, ROOT), number))
+
+    assert len(markers) == 3, markers
+    assert {name for name, _ in markers} == {"etl_db.py"}, markers

@@ -214,13 +214,16 @@ class SqlTarget:
     def insert_decor_row(self, table, values_by_column):
         """سطر ترويسة عربي للعرض فقط — بيتكتب مرة واحدة عند إنشاء الجدول."""
         columns = list(values_by_column.keys())
-        placeholders = ", ".join(f":{c}" for c in columns)
+        # أسماء الـ placeholders بأرقام: أسماء الأعمدة (جاية من ملف المستخدم)
+        # مش بتدخل نص الاستعلام غير متقوسة ومتحقق منها
+        placeholders = ", ".join(f":v{index}" for index in range(len(columns)))
         sql = (
             f"INSERT INTO {quote_identifier(table)} "
             f"({', '.join(quote_identifier(c) for c in columns)}) VALUES ({placeholders})"
         )
+        bind_values = {f"v{index}": values_by_column[column] for index, column in enumerate(columns)}
         with self.engine.begin() as conn:
-            conn.execute(text(sql), values_by_column)
+            conn.execute(text(sql), bind_values)
 
     # --------------------------------------------------------
     # الترحيل (staging) والنشر
