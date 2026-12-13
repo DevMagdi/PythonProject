@@ -6,8 +6,16 @@ from tkinter import messagebox
 
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
-from gui.table_model import DATE, MONEY, TEXT, column
+from gui.table_model import DATE, MONEY, TEXT, column, negative_row_style
 from gui.constants import CARD_BG, FIB_GREEN, DB_UNAVAILABLE_MESSAGE
+
+
+# الرصيد السالب هو الإشارة الوحيدة في الشاشة اللي بتقول إن الحساب تحت الصفر
+BALANCE_ROW_STYLES = {"negative": {"foreground": "#DC2626"}}
+
+
+def balance_row_style(row):
+    return negative_row_style(row, "balance")
 
 
 class RejectedChequesPage(BaseInquiryPage):
@@ -133,6 +141,8 @@ class RejectedChequesPage(BaseInquiryPage):
             ],
             height=14,
             empty_text="لا توجد شيكات مرفوضة لهذا الحساب",
+            row_style=balance_row_style,
+            row_styles=BALANCE_ROW_STYLES,
         )
         self.rejected_table.pack(fill="x", padx=10, pady=(0, 10))
         self.rejected_table.set_rows(rows)
