@@ -43,6 +43,30 @@ def to_float(value, default=0.0):
         return default
 
 
+def direction_of(code, amount):
+    """
+    قلب القاعدة: (دائن، مدين) من كود منزوع المسافات ومن مبلغ float.
+
+    **القاعدة مكتوبة هنا مرة واحدة بس.** قبل كده كانت مكتوبة تاني جوه
+    rows_from_records، والشاشة بتستخدم النسخة التانية، فأي تعديل هنا مكانش
+    بيوصل للكشف. دلوقتي الاتنين بينادوا الدالة دي.
+
+    الأكواد بتتقرا من CREDIT_CODES/DEBIT_CODES. قبل كده الثوابت كانت مكتوبة
+    ومفيش حاجة بتقراها، والقيم كانت literals جوه الدالة — فتعديل الثوابت
+    مكانش بيعمل أي فرق.
+    """
+    negative = amount < 0
+    if negative:
+        amount = -amount
+
+    if code in DEBIT_CODES:
+        return 0.0, amount
+    if code in CREDIT_CODES:
+        return amount, 0.0
+    # كود مش معروف: إشارة المبلغ هي اللي بتحدد (سالب = مدين)
+    return (0.0, amount) if negative else (amount, 0.0)
+
+
 def credit_debit(ncod1, namt):
     """
     يرجع (دائن، مدين) للمبلغ حسب كود الحركة.
@@ -51,17 +75,8 @@ def credit_debit(ncod1, namt):
     بتنده الدالة دي لكل صف في الكشف.
     """
     amount = namt if namt.__class__ is float else to_float(namt)
-    negative = amount < 0
-    if negative:
-        amount = -amount
-
     code = ncod1.strip() if ncod1.__class__ is str else str(ncod1 if ncod1 is not None else "").strip()
-
-    if code == "3" or code == "4":
-        return 0.0, amount
-    if code == "1" or code == "2":
-        return amount, 0.0
-    return (0.0, amount) if negative else (amount, 0.0)
+    return direction_of(code, amount)
 
 
 def signed_delta(ncod1, namt):
@@ -146,6 +161,8 @@ def rows_from_records(records, trx_map=None, acc_map=None, add_map=None):
     add_map = add_map or {}
     out = []
     append = out.append
+    # ربط محلي للدالة: نفس التنفيذ الواحد، من غير بحث في الـ globals لكل صف
+    direction = direction_of
 
     # المسار السريع: صفوف قاعدة البيانات دايمًا فيها الأعمدة دي.
     try:
@@ -160,18 +177,8 @@ def rows_from_records(records, trx_map=None, acc_map=None, add_map=None):
             amount = record.namt
             if amount.__class__ is not float:
                 amount = to_float(amount)
-            negative = amount < 0
-            if negative:
-                amount = -amount
-
-            if trx_code == "3" or trx_code == "4":
-                credit, debit = 0.0, amount
-            elif trx_code == "1" or trx_code == "2":
-                credit, debit = amount, 0.0
-            elif negative:
-                credit, debit = 0.0, amount
-            else:
-                credit, debit = amount, 0.0
+            # نفس دالة القاعدة اللي credit_debit بيناديها — تنفيذ واحد بس
+            credit, debit = direction(trx_code, amount)
 
             ncod2_val = str(record.ncod2).strip()
             gl_code = str(record.ngl).strip()
