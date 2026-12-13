@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-شاشة System Overview (غير مربوطة بالسايد بار — كانت موجودة بدون ربط).
+شاشة نظرة عامة على النظام (غير مربوطة بالسايد بار — كانت موجودة بدون ربط).
 
 مُرحّلة حرفياً من gui.py الأصلي — منطق البحث والعرض كما هو دون تغيير.
 """
@@ -20,7 +20,7 @@ from gui.legacy_page import LegacyInquiryPage
 
 
 class DashboardPage(LegacyInquiryPage):
-    """شاشة System Overview (غير مربوطة بالسايد بار — كانت موجودة بدون ربط)."""
+    """شاشة نظرة عامة على النظام (غير مربوطة بالسايد بار — كانت موجودة بدون ربط)."""
     LOAD_BRANCHES_ON_SHOW = False
 
     def build(self):
@@ -32,10 +32,10 @@ class DashboardPage(LegacyInquiryPage):
 
         t_frame = ctk.CTkFrame(head, fg_color="transparent")
         t_frame.pack(side="left")
-        ctk.CTkLabel(t_frame, text="System Overview", font=("Segoe UI", 26, "bold"), text_color=FIB_GREEN).pack(
-            anchor="w")
+        ctk.CTkLabel(t_frame, text="نظرة عامة على النظام", font=("Segoe UI", 26, "bold"), text_color=FIB_GREEN).pack(
+            anchor="e")
 
-        ctk.CTkButton(head, text="🔄 Refresh", width=100, height=35,
+        ctk.CTkButton(head, text="تحديث", width=100, height=35,
                       fg_color=COLOR_WHITE, text_color=COLOR_TEXT_MAIN, hover_color="#EEE",
                       border_width=1, border_color="#CCC",
                       command=self.refresh_dashboard_data).pack(side="right", anchor="ne")
@@ -50,14 +50,14 @@ class DashboardPage(LegacyInquiryPage):
         # 🔒 قفل الزرار لو مفيش رخصة
         if self.lic_data["active"]:
             btn_state = "normal"
-            btn_text = "🚀 START PROCESS"
+            btn_text = "بدء الاستيراد"
             btn_fg = FIB_GREEN
-            lbl_status = "Status: IDLE"
+            lbl_status = "الحالة: مستني"
         else:
             btn_state = "disabled"
-            btn_text = "🔒 LICENSE REQUIRED"
+            btn_text = "الترخيص مطلوب"
             btn_fg = "gray"
-            lbl_status = "Status: RESTRICTED MODE"
+            lbl_status = "الحالة: وضع مقيد"
 
         ctk.CTkLabel(inner, text=lbl_status, font=("Segoe UI", 14, "bold"), text_color="gray").pack(side="right")
 
@@ -83,25 +83,25 @@ class DashboardPage(LegacyInquiryPage):
                               segmented_button_unselected_hover_color="#444")
 
         tabs.pack(fill="both", expand=True)
-        tabs.add("Live Monitor")
-        tabs.add("History Log")
+        tabs.add("المراقبة المباشرة")
+        tabs.add("سجل الملفات")
         # ✅ MONITOR: Dark Background & White Text
-        self.log_box = ctk.CTkTextbox(tabs.tab("Live Monitor"), font=("Consolas", 11),
+        self.log_box = ctk.CTkTextbox(tabs.tab("المراقبة المباشرة"), font=("Segoe UI", 11),
                                       fg_color=COLOR_DARK_BG, text_color=COLOR_TEXT_LITE)
         self.log_box.pack(fill="both", expand=True, padx=10, pady=10)
 
         # ✅ HISTORY: Dark Background & White Text
-        cols = ("ID", "File Name", "ِAdded Rows", "Status", "Date")
-        self.tree = ttk.Treeview(tabs.tab("History Log"), columns=cols, show="headings", height=10)
+        cols = ("#", "اسم الملف", "الصفوف المضافة", "الحالة", "التاريخ")
+        self.tree = ttk.Treeview(tabs.tab("سجل الملفات"), columns=cols, show="headings", height=10)
         self.style_treeview()  # Apply dark style
 
         for c in cols: self.tree.heading(c, text=c)
-        self.tree.column("ID", width=60, anchor="center")
-        self.tree.column("File Name", width=400)
-        self.tree.column("ِAdded Rows", width=80)
-        self.tree.column("Status", width=120, anchor="center")
+        self.tree.column("#", width=60, anchor="center")
+        self.tree.column("اسم الملف", width=400)
+        self.tree.column("الصفوف المضافة", width=80)
+        self.tree.column("الحالة", width=120, anchor="center")
 
-        scrolly = ttk.Scrollbar(tabs.tab("History Log"), orient="vertical", command=self.tree.yview)
+        scrolly = ttk.Scrollbar(tabs.tab("سجل الملفات"), orient="vertical", command=self.tree.yview)
         self.tree.configure(yscrollcommand=scrolly.set)
         scrolly.pack(side="right", fill="y")
         self.tree.pack(fill="both", expand=True, padx=5, pady=5)

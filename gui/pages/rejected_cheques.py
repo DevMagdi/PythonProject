@@ -56,7 +56,7 @@ class RejectedChequesPage(BaseInquiryPage):
         def work():
             engine = self.get_engine()
             if not engine:
-                raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                raise Exception(DB_UNAVAILABLE_MESSAGE)
 
             # 1️⃣ جلب اسم العميل مرة واحدة فقط
             sql_client = f"""
@@ -151,7 +151,7 @@ class RejectedChequesPage(BaseInquiryPage):
             ctk.CTkLabel(header_row, text=f"شيك رقم : {chq_no} 🧾", font=("Arial", 17, "bold"),
                          text_color=FIB_GREEN).pack(side="right")
             ctk.CTkLabel(header_row, text=f"كود الرفض: {reject_code} ⛔", font=("Arial", 13, "bold"),
-                         text_color="#EF4444", fg_color="#FEE2E2", corner_radius=6).pack(side="left", ipadx=10, ipady=2)
+                         text_color=ERROR_RED, fg_color="#FEE2E2", corner_radius=6).pack(side="left", ipadx=10, ipady=2)
 
             name_row = ctk.CTkFrame(card_content, fg_color="transparent")
             name_row.pack(fill="x", pady=(0, 8))
@@ -166,7 +166,7 @@ class RejectedChequesPage(BaseInquiryPage):
 
             self.create_info_box(data_grid, 0, 3, "مبلغ الشيك", f"{amount} EGP", val_color=FIB_GREEN)
             self.create_info_box(data_grid, 0, 2, "تاريخ الاستحقاق", due_date)
-            self.create_info_box(data_grid, 0, 1, "تاريخ الرفض", rej_date, val_color="#EF4444")
+            self.create_info_box(data_grid, 0, 1, "تاريخ الرفض", rej_date, val_color=ERROR_RED)
             self.create_info_box(data_grid, 0, 0, "رصيد الحساب", f"{balance} EGP", val_color=TEXT_DARK)
 
     def _change_page(self, delta):

@@ -15,6 +15,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -29,13 +31,6 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات المعتمدة
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -134,13 +129,13 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
             scroll_details.pack(fill="both", expand=True, padx=20, pady=20)
 
             ctk.CTkLabel(scroll_details, text="⚡ جاري جلب التفاصيل...", font=("Segoe UI", 16, "bold"),
-                         text_color=FIB_GOLD).pack(pady=50)
+                         text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_details():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # الاستعلام مبني على الرقم الكودي لضمان جلب كل حركات العميل
                     query = """
@@ -167,7 +162,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
 
                 if error:
                     ctk.CTkLabel(scroll_details, text=f"❌ خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
-                                 text_color="#EF4444").pack(pady=20)
+                                 text_color=ERROR_RED).pack(pady=20)
                     return
                 if df.empty:
                     ctk.CTkLabel(scroll_details, text="✔️ لا توجد حركات مسجلة لهذا العميل.",
@@ -228,7 +223,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.contrib_results_scroll, text=f"❌ حدث خطأ أثناء الاستعلام:\n{error}",
-                             font=("Segoe UI", 14, "bold"), text_color="#EF4444").pack(pady=40)
+                             font=("Segoe UI", 14, "bold"), text_color=ERROR_RED).pack(pady=40)
                 return
 
             if df.empty:
@@ -263,7 +258,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                 ctk.CTkLabel(code_frame, text="الرقم الكودي:", font=("Segoe UI", 12, "bold"),
                              text_color=TEXT_MUTED).pack(side="right", padx=(10, 5), pady=5)
                 ctk.CTkLabel(code_frame, text=f"{client_code}", font=("Segoe UI", 16, "bold"),
-                             text_color=FIB_GOLD).pack(side="right", padx=(5, 10), pady=5)
+                             text_color=FIB_GOLD_TEXT).pack(side="right", padx=(5, 10), pady=5)
 
                 def on_card_click(event, n=client_name, c=client_code):
                     show_client_details(n, c)
@@ -290,13 +285,13 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.contrib_results_scroll, text="⚡ جاري البحث عن المساهمين...",
-                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(pady=50)
+                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # الاستعلام الرئيسي لجلب العميل برقم كودي موحد فقط
                     query = """
