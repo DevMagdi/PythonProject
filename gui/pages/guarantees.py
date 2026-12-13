@@ -18,6 +18,8 @@ from sqlalchemy import text
 import screen_queries
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -32,13 +34,6 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -171,13 +166,13 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.lg_results_scroll, text="⚡ جاري البحث عن خطابات الضمان...", font=("Segoe UI", 16, "bold"),
-                         text_color=FIB_GOLD).pack(pady=50)
+                         text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     cust_str = cust_no.strip()
                     try:
@@ -221,7 +216,7 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.lg_results_scroll, text=f"❌ حدث خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
-                             text_color="#EF4444").pack(pady=40)
+                             text_color=ERROR_RED).pack(pady=40)
                 return
 
             if df.empty:
@@ -279,7 +274,7 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
             ctk.CTkLabel(tot_box2, text="إجمالي ضمان الاستثمار", font=("Segoe UI", 12, "bold"),
                          text_color=TEXT_MUTED).pack(padx=15, pady=(8, 0))
             ctk.CTkLabel(tot_box2, text=f"{format_money(total_lgcinv)}", font=("Segoe UI", 18, "bold"),
-                         text_color=FIB_GOLD).pack(padx=15, pady=(0, 8))
+                         text_color=FIB_GOLD_TEXT).pack(padx=15, pady=(0, 8))
 
             # =========================================
             # 📄 كروت خطابات الضمان (Records)
@@ -300,7 +295,7 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
                              text_color=TEXT_DARK, fg_color=BOX_BG, corner_radius=6).pack(side="right", padx=15,
                                                                                           ipadx=8, ipady=2)
                 ctk.CTkLabel(rec_header, text=f"الجهة المستفيدة: {row.get('LGBNAM', '—')}",
-                             font=("Segoe UI", 14, "bold"), text_color=FIB_GOLD).pack(side="left")
+                             font=("Segoe UI", 14, "bold"), text_color=FIB_GOLD_TEXT).pack(side="left")
 
                 ctk.CTkFrame(record_card, fg_color="#F1F5F9", height=2).pack(fill="x", padx=15, pady=5)
 

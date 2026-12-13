@@ -26,8 +26,8 @@ class ConfigPage(LegacyInquiryPage):
         """بناء الشاشة — الكود القديم كما هو (parent = الشاشة نفسها)."""
         parent = self
         # عنوان الصفحة
-        ctk.CTkLabel(parent, text="System Configuration", font=("Segoe UI", 24, "bold"), text_color=FIB_GREEN).pack(
-            anchor="w", pady=(0, 20))
+        ctk.CTkLabel(parent, text="إعدادات النظام", font=("Segoe UI", 24, "bold"), text_color=FIB_GREEN).pack(
+            anchor="e", pady=(0, 20))
 
         # 🗂️ منين الإعدادات؟ وهل المستخدم ده يقدر يعدّل بيانات الاتصال؟
         shared = getattr(self, "shared_config", None)
@@ -73,18 +73,18 @@ class ConfigPage(LegacyInquiryPage):
         # --- الحقول الأساسية ---
 
         # 1. Server
-        self.ent_server = add_field(0, "Server Host Address", self.server_val)
+        self.ent_server = add_field(0, "عنوان سيرفر قاعدة البيانات", self.server_val)
 
-        # 2. Database Name
-        self.ent_db = add_field(2, "Database Name", self.db_val)
+        # 2. اسم قاعدة البيانات
+        self.ent_db = add_field(2, "اسم قاعدة البيانات", self.db_val)
 
         # 3. SQL User (الجزء اللي كان ناقصك) 🔥
         user_v = getattr(self, 'user_val', '')  # حماية عشان لو المتغير مش موجود
-        self.ent_user = add_field(4, "SQL Username (Optional)", user_v)
+        self.ent_user = add_field(4, "اسم مستخدم SQL (اختياري)", user_v)
 
         # 4. SQL Password (الجزء اللي كان ناقصك) 🔥
         pass_v = getattr(self, 'pass_val', '')
-        self.ent_pass = add_field(6, "SQL Password", pass_v, is_pass=True)
+        self.ent_pass = add_field(6, "كلمة سر SQL", pass_v, is_pass=True)
 
         # غير الأدمن بيشوف القيم زي ما هي لكن ما يقدرش يعدّلها (المصدر مش بتاعه)
         shared_for_fields = getattr(self, "shared_config", None)
@@ -97,7 +97,7 @@ class ConfigPage(LegacyInquiryPage):
 
         # --- اختيار نوع المصدر ---
         # لاحظ غيرنا رقم الصف لـ 8 عشان وسعنا مكان لليوزر والباسورد
-        ctk.CTkLabel(inner, text="Data Source Type", font=("Segoe UI", 12, "bold"), text_color=FIB_GREEN).grid(row=8,
+        ctk.CTkLabel(inner, text="نوع مصدر البيانات", font=("Segoe UI", 12, "bold"), text_color=FIB_GREEN).grid(row=8,
                                                                                                                column=0,
                                                                                                                sticky="w",
                                                                                                                pady=(10,
@@ -108,13 +108,13 @@ class ConfigPage(LegacyInquiryPage):
         radio_frame = ctk.CTkFrame(inner, fg_color="transparent")
         radio_frame.grid(row=9, column=0, sticky="w", pady=(0, 5))
 
-        ctk.CTkRadioButton(radio_frame, text="Folder (CSV/Excel)", variable=self.radio_var, value="Folder",
+        ctk.CTkRadioButton(radio_frame, text="مجلد (CSV/Excel)", variable=self.radio_var, value="Folder",
                            text_color="#333", command=self.update_path_label).pack(side="left", padx=(0, 20))
-        ctk.CTkRadioButton(radio_frame, text="MS Access Database", variable=self.radio_var, value="Access",
+        ctk.CTkRadioButton(radio_frame, text="قاعدة بيانات MS Access", variable=self.radio_var, value="Access",
                            text_color="#333", command=self.update_path_label).pack(side="left")
 
         # --- مسار الملف ---
-        self.lbl_path_title = ctk.CTkLabel(inner, text="Source Folder Path", font=("Segoe UI", 12, "bold"),
+        self.lbl_path_title = ctk.CTkLabel(inner, text="مسار مجلد المصدر", font=("Segoe UI", 12, "bold"),
                                            text_color=FIB_GREEN)
         self.lbl_path_title.grid(row=10, column=0, sticky="w", pady=(10, 5))
 
@@ -124,7 +124,7 @@ class ConfigPage(LegacyInquiryPage):
         self.ent_folder = ctk.CTkEntry(f_frame, textvariable=self.folder_path_var, height=35, border_color="#CCC",
                                        width=300)
         self.ent_folder.pack(side="left", fill="x", expand=True)
-        ctk.CTkButton(f_frame, text="Browse", width=80, height=35, fg_color=FIB_GOLD, text_color="white",
+        ctk.CTkButton(f_frame, text="اختيار…", width=80, height=35, fg_color=FIB_GOLD_DARK, text_color="white",
                       command=self.browse_folder).pack(side="left", padx=10)
 
         # --- خيارات متقدمة (Merge & Append) ---
@@ -133,17 +133,17 @@ class ConfigPage(LegacyInquiryPage):
 
         # أ. خيار التزويد Append
         self.chk_append_var = tk.BooleanVar(value=True)
-        ctk.CTkCheckBox(opts_frame, text="Append Data (Don't drop existing tables)", variable=self.chk_append_var,
+        ctk.CTkCheckBox(opts_frame, text="إضافة البيانات (من غير مسح الجداول الموجودة)", variable=self.chk_append_var,
                         font=("Segoe UI", 11, "bold"), text_color="#333").pack(anchor="w", padx=10, pady=10)
 
         # ب. خيار الدمج Merge
         self.chk_merge_var = tk.BooleanVar(value=False)
-        ctk.CTkCheckBox(opts_frame, text="Merge all tables into one SQL Table", variable=self.chk_merge_var,
+        ctk.CTkCheckBox(opts_frame, text="دمج كل الجداول في جدول واحد", variable=self.chk_merge_var,
                         command=self.toggle_merge_entry, font=("Segoe UI", 11, "bold"), text_color="#333").pack(
             anchor="w", padx=10, pady=(0, 5))
 
         # ج. خانة اسم الجدول المجمع
-        self.ent_merge_name = ctk.CTkEntry(opts_frame, placeholder_text="Target Table Name (e.g. All_Branches)",
+        self.ent_merge_name = ctk.CTkEntry(opts_frame, placeholder_text="اسم الجدول الناتج (مثال: All_Branches)",
                                            width=300)
         self.ent_merge_name.pack(anchor="w", padx=35, pady=(0, 10))
         self.ent_merge_name.configure(state="disabled", fg_color="#EEE")
@@ -157,11 +157,11 @@ class ConfigPage(LegacyInquiryPage):
         btn_inner = ctk.CTkFrame(btn_box, fg_color="transparent")
         btn_inner.pack()
 
-        self.btn_save = ctk.CTkButton(btn_inner, text="💾 Save Settings", fg_color=FIB_GREEN, width=150, height=40,
+        self.btn_save = ctk.CTkButton(btn_inner, text="حفظ الإعدادات", fg_color=FIB_GREEN, width=150, height=40,
                                       state=cfg_state, command=self.save_config)
         self.btn_save.pack(side="left", padx=10)
 
-        self.btn_test = ctk.CTkButton(btn_inner, text="🔌 Test Connection", fg_color="#EEE", text_color="#333",
+        self.btn_test = ctk.CTkButton(btn_inner, text="اختبار الاتصال", fg_color="#EEE", text_color="#333",
                                       width=150, height=40, state=cfg_state, command=self.test_conn)
         self.btn_test.pack(side="left", padx=10)
 
@@ -174,6 +174,6 @@ class ConfigPage(LegacyInquiryPage):
     def update_path_label(self):
         """تغيير عنوان المسار بناءً على الاختيار"""
         if self.radio_var.get() == "Access":
-            self.lbl_path_title.configure(text="Access Database File (.accdb / .mdb)")
+            self.lbl_path_title.configure(text="ملف Access (.accdb / .mdb)")
         else:
-            self.lbl_path_title.configure(text="Source Folder Path")
+            self.lbl_path_title.configure(text="مسار مجلد المصدر")

@@ -11,6 +11,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -43,13 +45,6 @@ class CustomerInquiryPage(LegacyInquiryPage):
         # =========================================
         # 🎨 2. Premium & Stable Theme Colors
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -94,7 +89,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
             self.ent_cust_search.focus()
 
         self.btn_clear = ctk.CTkButton(self.search_container, text="✕", width=35, height=35, corner_radius=8,
-                                       fg_color="transparent", text_color="#EF4444", hover_color="#FEE2E2",
+                                       fg_color="transparent", text_color=ERROR_RED, hover_color="#FEE2E2",
                                        font=("Segoe UI", 16, "bold"), command=clear_search_bar)
         self.btn_clear.pack(side="left", padx=5)
 
@@ -119,7 +114,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
                                      border_width=2, border_color=FIB_GOLD)
         avatar_circle.place(relx=0.5, y=80, anchor="center")
         avatar_circle.pack_propagate(False)
-        ctk.CTkLabel(avatar_circle, text="👑", font=("Segoe UI", 40), text_color=FIB_GOLD).pack(expand=True, pady=(0, 5))
+        ctk.CTkLabel(avatar_circle, text="👑", font=("Segoe UI", 40), text_color=FIB_GOLD_TEXT).pack(expand=True, pady=(0, 5))
 
         self.lbl_cust_name = ctk.CTkLabel(
             profile_card,
@@ -246,7 +241,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
 
             lbl_loading = ctk.CTkLabel(
                 self.results_scroll, text="⚡ جاري البحث السريع...",
-                font=("Segoe UI", 13, "bold"), text_color=FIB_GOLD
+                font=("Segoe UI", 13, "bold"), text_color=FIB_GOLD_TEXT
             )
             lbl_loading.pack(pady=30)
 
@@ -323,9 +318,17 @@ class CustomerInquiryPage(LegacyInquiryPage):
             self.current_cust_df = df
 
             if df.empty:
-                ctk.CTkLabel(self.results_scroll, text="🔍 لا توجد نتائج مطابقة", font=("Segoe UI", 14, "bold"),
-                             text_color="#EF4444").pack(pady=40)
+                ctk.CTkLabel(self.results_scroll, text="لا توجد نتائج مطابقة", font=("Segoe UI", 14, "bold"),
+                             text_color=TEXT_MUTED).pack(pady=40)
                 return
+
+            # الاستعلام بياخد أول 50 نتيجة بس — الرقم ده لازم يبان للموظف
+            if len(df) >= 50:
+                ctk.CTkLabel(
+                    self.results_scroll,
+                    text="معروض أول 50 نتيجة. ضيّق البحث (اسم أكمل أو رقم عميل) لو اللي بتدور عليه مش ظاهر.",
+                    font=("Segoe UI", 12, "bold"), text_color=TEXT_MUTED, anchor="e", justify="right",
+                ).pack(fill="x", padx=8, pady=(0, 6))
 
             limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, token))
             for (_, row) in (df if limit is None else df.iloc[:limit]).iterrows():

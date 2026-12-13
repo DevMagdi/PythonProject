@@ -11,6 +11,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 from utils import RequestGate, qualified_table, strip_qualified_name
 
@@ -34,13 +36,6 @@ class CustomerBalancePage(LegacyInquiryPage):
         # =========================================
         # 🎨 2. الألوان والتنسيق
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
@@ -145,7 +140,7 @@ class CustomerBalancePage(LegacyInquiryPage):
             lbl_loading = ctk.CTkLabel(
                 self.bal_results_scroll,
                 text="⚡ جاري الاستعلام السريع عن أرصدة العميل...",
-                font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD
+                font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT
             )
             lbl_loading.pack(pady=50)
 
@@ -154,7 +149,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
                         raise Exception(
-                            "مفيش اتصال بقاعدة البيانات. راجع الإعدادات أو جرّب Test Connection."
+                            DB_UNAVAILABLE_MESSAGE
                         )
 
                     # 1. تحميل جداول العملات وأنواع الحسابات مرة واحدة في الذاكرة
@@ -255,7 +250,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                 ctk.CTkLabel(
                     self.bal_results_scroll,
                     text=f"❌ حدث خطأ أثناء البحث:\n{error}",
-                    font=("Segoe UI", 14, "bold"), text_color="#EF4444"
+                    font=("Segoe UI", 14, "bold"), text_color=ERROR_RED
                 ).pack(pady=40)
                 return
 
@@ -307,7 +302,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                 ctk.CTkLabel(
                     summary_bar,
                     text="⚠️ العميل موجود ولكن لا توجد حسابات أو عملات مسجلة له لعرضها.",
-                    font=("Segoe UI", 15, "bold"), text_color="#EF4444"
+                    font=("Segoe UI", 15, "bold"), text_color=ERROR_RED
                 ).pack(side="right", padx=15, pady=10)
                 return
             else:
@@ -378,7 +373,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                     ctk.CTkLabel(box, text=value, font=("Segoe UI", 14, "bold"), text_color=val_color).pack(
                         anchor="center", pady=(0, 5))
 
-                create_info_box(data_grid, 3, "الرصيد القائم (PBAL)", balance_val, val_color=FIB_GREEN)
-                create_info_box(data_grid, 2, "المبلغ (PAMTM)", amtm_val, val_color=TEXT_DARK)
-                create_info_box(data_grid, 1, "كود العملة (PCUR)", pcur_val, val_color=FIB_GOLD)
-                create_info_box(data_grid, 0, "كود الحساب (PGL)", pgl_code)
+                create_info_box(data_grid, 3, "الرصيد القائم", balance_val, val_color=FIB_GREEN)
+                create_info_box(data_grid, 2, "المبلغ", amtm_val, val_color=TEXT_DARK)
+                create_info_box(data_grid, 1, "كود العملة", pcur_val, val_color=FIB_GOLD_TEXT)
+                create_info_box(data_grid, 0, "كود الحساب", pgl_code)

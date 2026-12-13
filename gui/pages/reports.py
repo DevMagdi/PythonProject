@@ -25,28 +25,28 @@ class ReportsPage(LegacyInquiryPage):
     def build(self):
         """بناء الشاشة — الكود القديم كما هو (parent = الشاشة نفسها)."""
         parent = self
-        ctk.CTkLabel(parent, text="Analytics & Reports", font=("Segoe UI", 24, "bold"), text_color=FIB_GREEN).pack(
-            anchor="w", pady=(0, 20))
+        ctk.CTkLabel(parent, text="التقارير", font=("Segoe UI", 24, "bold"), text_color=FIB_GREEN).pack(
+            anchor="e", pady=(0, 20))
 
         # Stats
         stats_box = ctk.CTkFrame(parent, fg_color="transparent")
         stats_box.pack(fill="x", pady=10)
 
-        self.card_total = self.create_stat_card(stats_box, "Total Files Processed", "0")
+        self.card_total = self.create_stat_card(stats_box, "إجمالي الملفات المعالجة", "0")
         self.card_total.pack(side="left", fill="x", expand=True, padx=10)
 
-        self.card_today = self.create_stat_card(stats_box, "Processed Today", "0")
+        self.card_today = self.create_stat_card(stats_box, "الملفات النهاردة", "0")
         self.card_today.pack(side="left", fill="x", expand=True, padx=10)
 
         # 🔒 لو مفيش رخصة الزرار لونه رمادي ومقفول
         excel_state = "normal" if self.lic_data["active"] else "disabled"
         excel_color = FIB_GOLD if self.lic_data["active"] else "gray"
 
-        self.btn_export = ctk.CTkButton(parent, text="📥 Export to Excel", fg_color=excel_color, text_color="white",
+        self.btn_export = ctk.CTkButton(parent, text="تصدير Excel", fg_color=excel_color, text_color="white",
                                         state=excel_state,
                                         command=self.export_report_excel)
         self.btn_export.pack(anchor="e", pady=(20, 5))
 
         # Text Report (Read-only view)
-        self.txt_rep = ctk.CTkTextbox(parent, font=("Consolas", 11), fg_color=COLOR_WHITE)
+        self.txt_rep = ctk.CTkTextbox(parent, font=("Segoe UI", 11), fg_color=COLOR_WHITE)
         self.txt_rep.pack(fill="both", expand=True)

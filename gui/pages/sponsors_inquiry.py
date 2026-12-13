@@ -18,6 +18,8 @@ from sqlalchemy import text
 import screen_queries
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -32,13 +34,6 @@ class SponsorsInquiryPage(LegacyInquiryPage):
         # =========================================
         # 🎨 1. Theme Colors
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         # حاويات الشاشة
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
@@ -222,13 +217,13 @@ class SponsorsInquiryPage(LegacyInquiryPage):
 
             self.sponsor_summary_lbl.configure(text="")
             ctk.CTkLabel(self.sponsor_results_scroll, text="⚡ جاري الاستعلام عن الكفلاء...",
-                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(pady=50)
+                         font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=50)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # تجهيز الرقم لضمان تطابق الـ Index (نفس فكرة الشاشة السابقة)
                     cust_str = cust_no.strip()
@@ -285,7 +280,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
             if error:
                 self.sponsor_summary_lbl.configure(text="")
                 ctk.CTkLabel(self.sponsor_results_scroll, text=f"❌ حدث خطأ:\n{error}", font=("Segoe UI", 14, "bold"),
-                             text_color="#EF4444").pack(pady=40)
+                             text_color=ERROR_RED).pack(pady=40)
                 return
 
             if df.empty:
@@ -358,4 +353,4 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                 ctk.CTkLabel(box2, text="رقم الكفيل (المركزي)", font=("Segoe UI", 12, "bold"),
                              text_color=TEXT_MUTED).pack(anchor="center", pady=(6, 2))
                 ctk.CTkLabel(box2, text=row.get('fclntm', '—'), font=("Segoe UI", 16, "bold"),
-                             text_color=FIB_GOLD).pack(anchor="center", pady=(0, 6))
+                             text_color=FIB_GOLD_TEXT).pack(anchor="center", pady=(0, 6))

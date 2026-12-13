@@ -109,7 +109,7 @@ class GLInquiryPage(LegacyInquiryPage):
         self.btn_search_gl = ctk.CTkButton(
             actions,
             text="بحث الحركات 🔎",
-            fg_color=FIB_GOLD,
+            fg_color=FIB_GOLD_DARK,
             text_color="white",
             hover_color="#B78F38",
             font=("Segoe UI", 12, "bold"),
