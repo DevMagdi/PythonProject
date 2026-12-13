@@ -200,3 +200,14 @@ class TestSystemTablesWithoutDdl:
         SqlTarget(engine)._init_system_tables_once()
 
         assert "CREATE TABLE" in sql_text(engine)
+
+
+def test_a_racing_alter_table_is_treated_as_transient():
+    """2705 (عمود مكرر) بيحصل لما اتنين يضيفوا نفس العمود في نفس اللحظة."""
+    from etl_db import is_transient_conflict
+
+    error = Exception("[Microsoft][ODBC Driver 18 for SQL Server][SQL Server]"
+                      "Column names in each table must be unique (2705)")
+    assert is_transient_conflict(error) is True
+    assert is_transient_conflict("2705") is True
+    assert is_transient_conflict(Exception("Syntax error near 'FROM'")) is False
