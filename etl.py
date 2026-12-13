@@ -1,3 +1,4 @@
+import hashlib
 import os
 import shutil
 import threading
@@ -33,9 +34,24 @@ class ETLConnectionError(RuntimeError):
 
 
 class ETLOrchestrator:
-    def __init__(self, server, db, user, password, root_folder, gui_log_callback, target=None):
+    # اسم فولدر الأرشيف جوه مجلد المصدر — بيتستخدم بس لو الخيار مفتوح
+    ARCHIVE_FOLDER = "Processed"
+    # الافتراضي على مستوى الكلاس كمان: أي كائن اتعمل بـ __new__ (زي الاختبارات)
+    # بيتصرف كإن الخيار مقفول، مش يوقع بـ AttributeError.
+    archive_processed = False
+
+    def __init__(self, server, db, user, password, root_folder, gui_log_callback, target=None,
+                 archive_processed=False):
+        """
+        ``archive_processed``: أرشفة الملفات المعالجة ونقلها لفولدر ``Processed``.
+
+        مقفول افتراضياً: لما يكون مقفول مفيش أي قراءة أو نقل أو استثناء ملفات —
+        السلوك هو نفسه بالحرف. لما يكون مفتوح: الملف اللي بينجح بيتنقل، وفولدر
+        الأرشيف مبيتقراش، ونسخة مطابقة لملف معالج قبل كده بتتخطى.
+        """
         self.logger = EnterpriseLogger(gui_log_callback)
         self.root_folder = root_folder
+        self.archive_processed = bool(archive_processed)
 
         self.global_schema_map = {}
         self.table_name = ""
@@ -308,6 +324,82 @@ class ETLOrchestrator:
 
 
     # ---------------------------------------------------------
+    # الأرشفة (الخيار مقفول افتراضياً)
+    # ---------------------------------------------------------
+    def _file_sha256(self, path, chunk_size=1024 * 1024):
+        """بصمة محتوى الملف — للمقارنة من غير تحميل الملف كله في الذاكرة."""
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            for block in iter(lambda: handle.read(chunk_size), b""):
+                digest.update(block)
+        return digest.hexdigest()
+
+    def _archived_copies(self, file_path):
+        """نسخ الملف في فولدر الأرشيف: نفس الاسم، أو الاسم + طابع زمني."""
+        folder = os.path.join(str(self.root_folder), self.ARCHIVE_FOLDER)
+        name = os.path.basename(file_path)
+        stem, ext = os.path.splitext(name)
+        try:
+            entries = os.listdir(folder)
+        except OSError:
+            return []
+        return [
+            os.path.join(folder, entry) for entry in entries
+            if entry == name or (entry.startswith(stem + "_") and entry.endswith(ext))
+        ]
+
+    def _is_already_processed_copy(self, file_path):
+        """
+        الملف ده نسخة من ملف اتعالج قبل كده؟
+
+        السجل بيتعرّف على الملف بالاسم بس، والاسم لوحده مش دليل: ملف بينزل بنفس
+        الاسم كل شهر بمحتوى جديد. عشان كده بنطلب الاتنين: سجل COMPLETED للاسم،
+        **و**نسخة في الأرشيف بنفس المحتوى (sha256). غير كده الملف بيتقرا عادي.
+        """
+        if not self.check_if_file_processed(os.path.basename(file_path)):
+            return False
+        try:
+            size = os.path.getsize(file_path)
+            digest = self._file_sha256(file_path)
+        except OSError:
+            return False
+        for candidate in self._archived_copies(file_path):
+            try:
+                if os.path.getsize(candidate) != size:
+                    continue
+                if self._file_sha256(candidate) == digest:
+                    return True
+            except OSError:
+                continue
+        return False
+
+    def _without_archive_folder(self, entries):
+        """يشيل فولدر الأرشيف من نتيجة المشي — عشان الملفات المعالجة متتقراش تاني."""
+        archive = os.path.normcase(os.path.join(str(self.root_folder), self.ARCHIVE_FOLDER))
+        kept = []
+        for root, dirs, files in entries:
+            current = os.path.normcase(root)
+            if current == archive or current.startswith(archive + os.sep):
+                continue
+            kept.append((root, dirs, files))
+        return kept
+
+    def _archive_if_processed(self, outcome, file_path):
+        """
+        ينقل الملف لفولدر الأرشيف بعد ما ينجح — بس لو الخيار مفتوح.
+
+        FAILED و STOPPED و EMPTY مبتتحركش: لازم تفضل في الفولدر عشان حد يشوفها.
+        """
+        if not self.archive_processed:
+            return
+        if outcome.status not in (FileOutcome.COMPLETED, FileOutcome.COMPLETED_WITH_REJECTS):
+            return
+        source = outcome.path or file_path
+        destination = self.archive_file(source, self.ARCHIVE_FOLDER)
+        if destination:
+            self._log(f"📦 {outcome.name} → {self.ARCHIVE_FOLDER}/{os.path.basename(destination)}", "INFO")
+
+    # ---------------------------------------------------------
     # الدالة الناقصة (حطها قبل def run مباشرة)
     # ---------------------------------------------------------
     def _read_file_head(self, file_path, nrows=2):
@@ -323,6 +415,11 @@ class ETLOrchestrator:
     # دالة الأرشفة الناقصة (حطها قبل def run مباشرة)
     # ---------------------------------------------------------
     def archive_file(self, file_path, status_folder):
+        """
+        نقل ملف لفولدر حالة (مثلاً ``Processed``) جوه مجلد المصدر.
+
+        بيرجّع المسار الجديد لو النقل نجح، وNone لو فشل (والفشل بيتكتب في اللوج).
+        """
         try:
             # نحدد اسم الفولدر (مثلاً Processed)
             dest_dir = os.path.join(self.root_folder, status_folder)
@@ -343,9 +440,11 @@ class ETLOrchestrator:
 
             # نقل الملف
             shutil.move(file_path, dest_path)
+            return dest_path
 
         except Exception as e:
             self._log(f"⚠️ Archive Warning: {e}", "WARNING")
+            return None
 
     #
 
@@ -559,6 +658,7 @@ class ETLOrchestrator:
                                              standard_ordered_cols)
                 report.add(outcome)
                 self._record_outcome(outcome)
+                self._archive_if_processed(outcome, f_path)
         except Exception as exc:
             report.fatal_error = str(exc)
             self._log(f"❌ خطأ عام أثناء التشغيل: {exc}", "ERROR")
@@ -608,6 +708,8 @@ class ETLOrchestrator:
             except OSError as exc:  # نادر، لكن مش مستحيل
                 entries, errors = [], errors + [exc]
             if not errors:
+                if self.archive_processed:
+                    entries = self._without_archive_folder(entries)
                 return entries
             last_error = errors[0]
             if attempt < self.SOURCE_ATTEMPTS:
@@ -626,7 +728,18 @@ class ETLOrchestrator:
             for f in sorted(files):
                 if f.lower().endswith(('.xlsx', '.xls', '.csv')) and not f.startswith('~$'):
                     all_files.append(os.path.join(root, f))
-        return all_files
+        if not self.archive_processed:
+            return all_files
+        fresh = []
+        for path in all_files:
+            if self._is_already_processed_copy(path):
+                self._log(
+                    f"⏭️ {os.path.basename(path)}: نسخة مطابقة لملف اتعالج قبل كده — مش هتتقرا",
+                    "INFO",
+                )
+                continue
+            fresh.append(path)
+        return fresh
 
     def _fallback_columns(self, column_count):
         """لو الهيدر مش معروف: نستخدم ترتيب الأعمدة القياسي بنفس عدد الأعمدة."""
