@@ -14,6 +14,18 @@ from gui.table_model import DATE, TEXT, column
 from gui.constants import CARD_BG, BOX_BG, TEXT_MUTED, FIB_GREEN, DB_UNAVAILABLE_MESSAGE
 
 
+# ألوان حالة التوكيل على صف الجدول (ttk بيلوّن الصف كله، مش خلية واحدة)
+STATUS_STYLE_NAMES = {"ملغي 🛑": "cancelled", "ساري ✅": "active"}
+STATUS_ROW_STYLES = {
+    "cancelled": {"foreground": "#DC2626"},
+    "active": {"foreground": "#005C34"},
+}
+
+
+def status_row_style(row):
+    return STATUS_STYLE_NAMES.get(row.get("status"))
+
+
 class MandatesPage(BaseInquiryPage):
     TITLE = "الاستفسار عن التوكيلات برقم العميل"
     SEARCH_PLACEHOLDER = "رقم العميل..."
@@ -161,6 +173,8 @@ class MandatesPage(BaseInquiryPage):
             ],
             height=14,
             empty_text="لا توجد توكيلات لهذا العميل",
+            row_style=status_row_style,
+            row_styles=STATUS_ROW_STYLES,
         )
         self.mandates_table.pack(fill="x", padx=10, pady=(0, 10))
         self.mandates_table.set_rows(rows)
