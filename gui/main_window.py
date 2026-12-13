@@ -1493,7 +1493,11 @@ class MainWindow(ctk.CTk):
                         "ERROR",
                     )
             else:
-                orch = ETLOrchestrator(srv, db_n, usr, pwd, path, self.log_gui)
+                orch = ETLOrchestrator(
+                    srv, db_n, usr, pwd, path, self.log_gui,
+                    # أرشفة الملفات بعد المعالجة — خيار في الكونفج المشترك، مقفول افتراضياً
+                    archive_processed=getattr(self.shared_config, "archive_processed_files", False),
+                )
                 report = orch.run()
                 if report.ok:
                     self.log_gui(

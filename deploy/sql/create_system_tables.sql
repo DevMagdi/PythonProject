@@ -102,3 +102,40 @@ GO
 
 PRINT 'الجداول النظامية جاهزة.';
 GO
+
+/* ---------------------------------------------------------------
+   جدول الصفوف المرفوضة — الصف نفسه، مش العدد بس.
+
+   البرنامج بيحتفظ بأول ٥٠ صف مرفوض لكل ملف (الصف + السبب)، والعدد الكامل
+   بيفضل في SYS_FILES_LOG.REJECT_COUNT. لو الحساب مالوش صلاحية إنشاء، البرنامج
+   بيكمل ويكتب تحذير — السكربت ده بيوفّر الجدول مقدمًا بدل ما يحتاج DDL.
+   --------------------------------------------------------------- */
+IF OBJECT_ID('dbo.SYS_REJECTED_ROWS', 'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.SYS_REJECTED_ROWS (
+        REJECT_ID BIGINT IDENTITY(1,1) PRIMARY KEY,
+        RUN_ID NVARCHAR(50) NOT NULL,
+        DESTINATION NVARCHAR(255) NOT NULL,
+        FILE_NAME NVARCHAR(255) NOT NULL,
+        REASON NVARCHAR(400) NOT NULL,
+        ROW_DATA NVARCHAR(MAX) NULL,
+        TS DATETIME2(3) NOT NULL
+    );
+    CREATE INDEX IX_SYS_REJECTED_ROWS_RUN ON dbo.SYS_REJECTED_ROWS (RUN_ID);
+END
+GO
+
+/* ---------------------------------------------------------------
+   جدول تسميات الأعمدة العربية — بديل صف الترويسة المزروع في جدول البيانات.
+   --------------------------------------------------------------- */
+IF OBJECT_ID('dbo.SYS_COLUMN_LABELS', 'U') IS NULL
+BEGIN
+    CREATE TABLE dbo.SYS_COLUMN_LABELS (
+        DESTINATION NVARCHAR(255) NOT NULL,
+        COLUMN_NAME NVARCHAR(255) NOT NULL,
+        LABEL_AR NVARCHAR(400) NULL,
+        UPDATED_AT DATETIME2(3) NOT NULL,
+        CONSTRAINT PK_SYS_COLUMN_LABELS PRIMARY KEY (DESTINATION, COLUMN_NAME)
+    );
+END
+GO
