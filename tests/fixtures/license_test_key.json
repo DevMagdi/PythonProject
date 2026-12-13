@@ -1,0 +1,79 @@
+{
+  "note": "مفتاح اختبار بس — مش مفتاح الإنتاج. اتولّد للاختبارات، ومش بيقدر يصدر ترخيص حقيقي لأن البرنامج بيشحن المفتاح العام بتاع الإنتاج.",
+  "public_key_hex": "d04ab232742bb4ab3a1368bd4615e4e6d0224ab71a016baf8520a332c9778737",
+  "other_public_key_hex": "a09aa5f47a6759802ff955f8dc2d2a14a5c99d23be97f864127ff9383455a4f0",
+  "licences": {
+    "good": {
+      "payload": {
+        "license_id": "FGS-20261201-0001",
+        "client": "بنك اختبار — فرع القاهرة",
+        "client_id": "FIB-CAIRO",
+        "issued": "2026-12-01",
+        "expires": "2027-12-31"
+      },
+      "signature": "swmeKfB7SVlEGu6/62LijPxzc6N1tSmDu/kLi2areCx8s8E1QjcHXYbUftqsMQqU+GujHLeMNtoaHAQIks4nCg=="
+    },
+    "today": {
+      "payload": {
+        "license_id": "FGS-20261201-0002",
+        "client": "بنك اختبار — فرع القاهرة",
+        "client_id": "FIB-CAIRO",
+        "issued": "2026-12-01",
+        "expires": "2026-12-14"
+      },
+      "signature": "JoFHRhG/C/yn7NtY/IV/Zyadeys3Ffw5qJy4jXYiiIPKIJZR3tP834EQ3qD9bwAgRiJR50bVrOet1oF3yxiZBw=="
+    },
+    "expired": {
+      "payload": {
+        "license_id": "FGS-20251201-0003",
+        "client": "بنك اختبار — فرع القاهرة",
+        "client_id": "FIB-CAIRO",
+        "issued": "2025-12-01",
+        "expires": "2026-12-01"
+      },
+      "signature": "4mRtdVQbgYf1id4WE6YK3x/csGANYUpsIgFS4owmZDKsTJ9UHp2LR8Dx0DJIDQ5jMMv+FA+6l21UdAt3xrj8DA=="
+    },
+    "bound": {
+      "payload": {
+        "license_id": "FGS-20261201-0004",
+        "client": "بنك اختبار — فرع الجيزة",
+        "client_id": "FIB-GIZA",
+        "issued": "2026-12-01",
+        "expires": "2027-12-31",
+        "machine": "MACHINE-A"
+      },
+      "signature": "cQ1Wx7ywON88ZorjlC7duCz9xooIBMirG9amfGthUBQmf96o8JlOMrl7fXu7VuQ2TyJnbhkBdIWg5gnwgNluAQ=="
+    },
+    "other_client": {
+      "payload": {
+        "license_id": "FGS-20261201-0005",
+        "client": "بنك تاني",
+        "client_id": "OTHER-BANK",
+        "issued": "2026-12-01",
+        "expires": "2027-12-31"
+      },
+      "signature": "W1SCwMY/D/DEF+OIotp1+cnO1TKs4kBpVnxKPr0NJ3imjyf73xqgsHc7pEOiXAw7x77CfvVjLzf2Hs8RjHs8Bg=="
+    },
+    "extra_field": {
+      "payload": {
+        "license_id": "FGS-20261201-0001",
+        "client": "بنك اختبار — فرع القاهرة",
+        "client_id": "FIB-CAIRO",
+        "issued": "2026-12-01",
+        "expires": "2027-12-31",
+        "note": "حقل زيادة موقّع — لازم يعدّي عادي"
+      },
+      "signature": "+hHblxaFekGkIKy0N1ESChkVl1YGnpgMfmqU6FuFcU8mKaRbn7B1EkcTG12ACrkLQxQyFN3xVwaWJkXeGdSVDg=="
+    },
+    "other_key": {
+      "payload": {
+        "license_id": "FGS-20261201-0001",
+        "client": "بنك اختبار — فرع القاهرة",
+        "client_id": "FIB-CAIRO",
+        "issued": "2026-12-01",
+        "expires": "2027-12-31"
+      },
+      "signature": "C/xkjUGAa8IQFZzEFrqrpXKrk4dWS0red9Ahk9DM8j8n3nXQv+0tFaHYTf5lSjbSoVVQ2AIUiviLyPxa9jleCA=="
+    }
+  }
+}
