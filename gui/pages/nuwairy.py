@@ -35,6 +35,7 @@ from reportlab.platypus import SimpleDocTemplate, Table, TableStyle, Spacer, Par
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_RIGHT, TA_CENTER, TA_LEFT
 
+from gui import query_cap
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
 
@@ -430,7 +431,7 @@ class NuwairyPage(LegacyInquiryPage):
                 END
             """)
 
-            perm_df = pd.read_sql(check_query, engine, params={"user": current_user, "client": client_no})
+            perm_df = query_cap.read_sql(check_query, engine, params={"user": current_user, "client": client_no})
 
             if not perm_df.empty and perm_df.iloc[0]['Status'] == 'DENIED':
                 messagebox.showerror("مرفوض",
@@ -462,7 +463,7 @@ class NuwairyPage(LegacyInquiryPage):
                 FROM {table_name}
                 WHERE NCLNT = :client_no
             """)
-            df = pd.read_sql(q1, engine, params={"client_no": client_no})
+            df = query_cap.read_sql(q1, engine, params={"client_no": client_no})
 
             # 📌 أداء: نفس الفكرة على (BCLNT)
             q2 = text(f"""
@@ -470,7 +471,7 @@ class NuwairyPage(LegacyInquiryPage):
                 FROM {table_name}
                 WHERE BCLNT = :client_no
             """)
-            df2 = pd.read_sql(q2, engine, params={"client_no": client_no})
+            df2 = query_cap.read_sql(q2, engine, params={"client_no": client_no})
 
             if hasattr(self, "lbl_branch_info"):
                 if not df2.empty:
@@ -484,7 +485,7 @@ class NuwairyPage(LegacyInquiryPage):
                                                         FROM {table_name}
                                                         WHERE EBCLNT = :client_no
                                                     """)
-                    df3 = pd.read_sql(q2, engine, params={"client_no": client_no})
+                    df3 = query_cap.read_sql(q2, engine, params={"client_no": client_no})
                     ebname = str(df2.iloc[0].get("EBname", "") or "")
                     ebadr3 = str(df2.iloc[0].get("EBADRS3", "") or "")
                     ebadr4 = str(df2.iloc[0].get("EBADRS4", "") or "")
@@ -502,21 +503,21 @@ class NuwairyPage(LegacyInquiryPage):
 
             # ===== reference: Currency
             q_cur = text("SELECT FCUR, CNM FROM TBL_Currency")
-            cur_df = pd.read_sql(q_cur, engine)
+            cur_df = query_cap.read_sql(q_cur, engine)
             currency_code_to_name = dict(
                 zip(cur_df["FCUR"].astype(str).str.strip(), cur_df["CNM"].astype(str).str.strip())
             )
 
             # ===== reference: Account Types
             q_acc = text("SELECT CCOD, CNM FROM dbo.TBL_AccTypes")
-            acc_df = pd.read_sql(q_acc, engine)
+            acc_df = query_cap.read_sql(q_acc, engine)
             acc_code_to_name = dict(
                 zip(acc_df["CCOD"].astype(str).str.strip(), acc_df["CNM"].astype(str).str.strip())
             )
 
             # ===== reference: Transaction Codes
             q_trx = text("SELECT ncod1, ntnm FROM dbo.TBL_trx_code")
-            trx_df = pd.read_sql(q_trx, engine)
+            trx_df = query_cap.read_sql(q_trx, engine)
             trx_code_to_name = dict(
                 zip(trx_df["ncod1"].astype(str).str.strip(), trx_df["ntnm"].astype(str).str.strip())
             )
@@ -589,28 +590,28 @@ class NuwairyPage(LegacyInquiryPage):
             engine = self._get_db_connection()
 
             if not hasattr(self, "currency_code_to_name"):
-                cur_df = pd.read_sql("SELECT FCUR, CNM FROM TBL_Currency", engine)
+                cur_df = query_cap.read_sql("SELECT FCUR, CNM FROM TBL_Currency", engine)
                 self.currency_code_to_name = dict(
                     zip(cur_df["FCUR"].astype(str).str.strip(), cur_df["CNM"].astype(str).str.strip()))
 
             if not hasattr(self, "acc_code_to_name"):
-                acc_df = pd.read_sql("SELECT CCOD, CNM FROM dbo.TBL_AccTypes", engine)
+                acc_df = query_cap.read_sql("SELECT CCOD, CNM FROM dbo.TBL_AccTypes", engine)
                 self.acc_code_to_name = dict(
                     zip(acc_df["CCOD"].astype(str).str.strip(), acc_df["CNM"].astype(str).str.strip()))
 
             if not hasattr(self, "trx_code_to_name"):
-                trx_df = pd.read_sql("SELECT ncod1, ntnm FROM dbo.TBL_trx_code", engine)
+                trx_df = query_cap.read_sql("SELECT ncod1, ntnm FROM dbo.TBL_trx_code", engine)
                 self.trx_code_to_name = dict(
                     zip(trx_df["ncod1"].astype(str).str.strip(), trx_df["ntnm"].astype(str).str.strip()))
                 if not hasattr(self, "trx_code_to_name"):
-                    trx_df = pd.read_sql("SELECT ncod1, ntnm FROM dbo.TBL_trx_code", engine)
+                    trx_df = query_cap.read_sql("SELECT ncod1, ntnm FROM dbo.TBL_trx_code", engine)
                     self.trx_code_to_name = dict(
                         zip(trx_df["ncod1"].astype(str).str.strip(), trx_df["ntnm"].astype(str).str.strip()))
 
             # ✅ جبناه على نفس المحاذاة (برا الـ if اللي فوق)
             if not hasattr(self, "add_code_to_name") or not self.add_code_to_name:
                 try:
-                    add_df = pd.read_sql("SELECT ccod, cnm FROM dbo.TBL_add_codes", engine)
+                    add_df = query_cap.read_sql("SELECT ccod, cnm FROM dbo.TBL_add_codes", engine)
                     cleaned_ccod = add_df["ccod"].astype(str).str.strip().apply(
                         lambda x: x[:-2] if str(x).endswith(".0") else x)
                     cleaned_cnm = add_df["cnm"].astype(str).str.strip()
@@ -684,7 +685,7 @@ class NuwairyPage(LegacyInquiryPage):
                 bal_2017_params = {"client_no": client_no, "acc_code": str(acc_type_code),
                                    "curr_code": str(currency_code)}
                 with engine.connect() as conn:
-                    bal_2017_df = pd.read_sql(text(bal_2017_query), conn, params=bal_2017_params)
+                    bal_2017_df = query_cap.read_sql(text(bal_2017_query), conn, params=bal_2017_params)
 
                 for r_bal in bal_2017_df.itertuples(index=False):
                     t_code = str(getattr(r_bal, "ncod1", "")).strip()
@@ -717,7 +718,7 @@ class NuwairyPage(LegacyInquiryPage):
                                   "curr_code": str(currency_code), "date_from": date_from_val}
 
                     with engine.connect() as conn:
-                        hist_df = pd.read_sql(
+                        hist_df = query_cap.read_sql(
                             text(statement_balance.history_floor_query(table_name)), conn, params=bal_params
                         )
                         agg_row = None
@@ -769,7 +770,7 @@ class NuwairyPage(LegacyInquiryPage):
                 params_dict["date_to"] = date_to_val
 
             with engine.connect() as conn:
-                view_df = pd.read_sql(text(query), conn, params=params_dict)
+                view_df = query_cap.read_sql(text(query), conn, params=params_dict)
 
             if view_df.empty:
                 self.after(0, lambda: messagebox.showinfo("معلومة", "لا توجد حركات مطابقة للبيانات المختارة."))

@@ -10,6 +10,7 @@ import tkinter as tk
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -32,7 +33,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
             try:
                 engine = self._get_db_connection()
                 sql = "SELECT BranchCode, BranchName FROM [dbo].[TBL_Branches]"
-                df = pd.read_sql(sql, engine)
+                df = query_cap.read_sql(sql, engine)
                 for _, row in df.iterrows():
                     code = str(row['BranchCode']).replace('.0', '').strip()
                     name = str(row['BranchName']).strip()
@@ -259,7 +260,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
                             FROM [dbo].[TBL_client_name]
                             WHERE BCLNT IN ({placeholders})
                         """
-                        df = pd.read_sql(sql, engine, params=tuple(cust_variants))
+                        df = query_cap.read_sql(sql, engine, params=tuple(cust_variants))
                     else:
                         # 2. البحث بالاسم: تجهيز صيغة الكلمات المتباعدة والملتصقة معاً لضمان التطابق 100%
                         clean_words = re.sub(r'\s+', '%', raw_query.strip())
@@ -288,7 +289,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
                             WHERE search.BNAME_SHRINK LIKE ?
                                OR search.BNAME_SHRINK LIKE ?
                         """
-                        df = pd.read_sql(
+                        df = query_cap.read_sql(
                             sql, engine,
                             params=(f"{pat_shrunk}%", f"%{pat_spaced}%")
                         )

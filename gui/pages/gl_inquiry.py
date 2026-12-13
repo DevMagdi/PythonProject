@@ -20,6 +20,7 @@ import pandas as pd
 from sqlalchemy import text
 from bidi.algorithm import get_display
 from tksheet import Sheet
+from gui import query_cap
 from gui.popup import PremiumSearchPopup
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -341,7 +342,7 @@ class GLInquiryPage(LegacyInquiryPage):
             try:
                 engine = self._get_db_connection()
                 query = "SELECT snmsubb FROM [dbo].[TBL_GL_Codes] WHERE snmsubb IS NOT NULL AND snmsubb != ''"
-                df = pd.read_sql(query, engine)
+                df = query_cap.read_sql(query, engine)
 
                 if df.empty:
                     self.all_gl_codes = []
@@ -387,7 +388,7 @@ class GLInquiryPage(LegacyInquiryPage):
                 # استخدام دالة الاتصال الجاهزة بتاعتك
                 engine = self._get_db_connection()
                 query = "SELECT cnm FROM [dbo].[TBL_Currency] WHERE cnm IS NOT NULL"
-                df = pd.read_sql(query, engine)
+                df = query_cap.read_sql(query, engine)
 
                 if df.empty:
                     currencies = ["- لا توجد عملات -"]
@@ -1030,7 +1031,7 @@ class GLInquiryPage(LegacyInquiryPage):
         if not name:
             return None
 
-        exact = pd.read_sql(
+        exact = query_cap.read_sql(
             text("SELECT TOP 1 FCUR FROM [dbo].[TBL_Currency] WHERE CNM = :name"),
             engine, params={"name": name},
         )
@@ -1041,7 +1042,7 @@ class GLInquiryPage(LegacyInquiryPage):
             clean = variant.replace('%', '').replace('_', '').replace('[', '').strip()
             if not clean:
                 continue
-            partial = pd.read_sql(
+            partial = query_cap.read_sql(
                 text("SELECT DISTINCT TOP 3 FCUR FROM [dbo].[TBL_Currency] WHERE CNM LIKE :pat"),
                 engine, params={"pat": f"%{clean}%"},
             )
@@ -1112,7 +1113,7 @@ class GLInquiryPage(LegacyInquiryPage):
                         return
 
                 # 2. الاستعلام عن SGL و SSUBB من جدول الأكواد (parameter مش لزق)
-                codes_df = pd.read_sql(
+                codes_df = query_cap.read_sql(
                     text("SELECT TOP 1 SGL, SSUBB FROM [dbo].[TBL_GL_Codes] WHERE SNMSUBB = :name"),
                     engine, params={"name": gl_acc_name},
                 )
@@ -1127,7 +1128,7 @@ class GLInquiryPage(LegacyInquiryPage):
                 target_ssubb = str(codes_df.iloc[0]['SSUBB']).strip()
 
                 # 3. جدول الحركات للفرع — الاسم بيتحقق منه وياخد quote
-                branch_df = pd.read_sql(
+                branch_df = query_cap.read_sql(
                     text("SELECT TOP 1 GL_TableName FROM [dbo].[TBL_Branches] WHERE BranchName = :name"),
                     engine, params={"name": branch_name_only},
                 )
@@ -1169,7 +1170,7 @@ class GLInquiryPage(LegacyInquiryPage):
                     WHERE {main_where}
                     ORDER BY ADATM ASC, ABS(AAMT) ASC
                 """
-                results_df = pd.read_sql(text(main_query), engine, params=main_params)
+                results_df = query_cap.read_sql(text(main_query), engine, params=main_params)
 
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(f"تم سحب {len(results_df)} حركة.")

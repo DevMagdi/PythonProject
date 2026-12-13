@@ -14,6 +14,8 @@
 import os
 import re
 
+import pandas as pd
+
 CAP_ROWS = max(1, int(os.getenv("FGB_MAX_ROWS", "5000")))
 
 _UNSAFE = re.compile(r"\b(distinct|union|top)\b", re.IGNORECASE)
@@ -71,3 +73,23 @@ def count_line(shown, total=None, more=False):
     if more:
         return f"معروض أول {shown:,} — فيه صفوف أكتر على السيرفر"
     return f"{shown:,} صف"
+
+
+# آخر نتيجة قرأها read_sql: هل اتقصت؟
+LAST_RESULT_MORE = {"more": False, "did_cap": False}
+
+
+def read_sql(sql, con, *args, **kwargs):
+    """
+    بديل `pd.read_sql` بسقف على السيرفر.
+
+    بياخد نفس باراميترات `pd.read_sql` (sql, con, params=...). لو الاستعلام
+    ماينفعش يتسقّف (فيه DISTINCT/TOP/UNION) بيتنفذ زي ما هو، و`LAST_RESULT_MORE`
+    بتقول إن مافيش قص.
+    """
+    capped_sql, did_cap = capped(str(sql))
+    frame = pd.read_sql(capped_sql if did_cap else sql, con, *args, **kwargs)
+    frame, more = shown_rows(frame, was_capped=did_cap)
+    LAST_RESULT_MORE["more"] = more
+    LAST_RESULT_MORE["did_cap"] = did_cap
+    return frame

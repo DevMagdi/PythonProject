@@ -18,6 +18,7 @@ from sqlalchemy import text
 import screen_queries
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -148,7 +149,7 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
 
                     # 1. جلب كود الفرع واسم جدول العملاء المرتبط به
                     branch_query = "SELECT branchcode, tablename FROM [dbo].[tbl_branches] WHERE branchname = ?"
-                    df_branch = pd.read_sql(branch_query, engine, params=(branch_name,))
+                    df_branch = query_cap.read_sql(branch_query, engine, params=(branch_name,))
 
                     if df_branch.empty:
                         raise Exception("تعذر العثور على بيانات الفرع في قاعدة البيانات.")
@@ -162,17 +163,17 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
                     # 2. جلب اسم العميل ديناميكياً من الجدول المستخرج
                     client_query, client_params = screen_queries.collaterals_client_name(
                         client_table_name, account_no)
-                    df_client = pd.read_sql(text(client_query), engine, params=client_params)
+                    df_client = query_cap.read_sql(text(client_query), engine, params=client_params)
                     client_name = str(df_client.iloc[0]['Bname']).strip() if not df_client.empty else "غير مدرج بالجدول"
 
                     # 3. جدول العمليات (tbl_localrecruitmentprocesses) - رصيد المدين
-                    df_local = pd.read_sql(
+                    df_local = query_cap.read_sql(
                         "SELECT IAMT19 FROM [dbo].[tbl_localrecruitmentprocesses] WHERE IBR = ? AND ICLNT = ?",
                         engine, params=(branch_code, account_no))
                     total_iamt19 = sum(safe_float(x) for x in df_local['IAMT19']) if not df_local.empty else 0.0
 
                     # 4. جدول الرعاة/الضامنين (tbl_sponser) - العملة الأغلب
-                    df_sponsor = pd.read_sql(
+                    df_sponsor = query_cap.read_sql(
                         "SELECT FAMT19, fcur FROM [dbo].[tbl_sponsers] WHERE fbr = ? AND fclnt = ?",
                         engine, params=(branch_code, account_no))
                     total_sponsor = 0.0
@@ -184,7 +185,7 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
                                                 row['fcur'] == dominant_cur)
 
                     # 5. جدول الضمانات (tbl_gurantees) - (lgval - lgcval)
-                    df_guar = pd.read_sql(
+                    df_guar = query_cap.read_sql(
                         "SELECT lgval, lgcval FROM [dbo].[tbl_gurantees] WHERE lgbr = ? AND lgcno = ?",
                         engine, params=(branch_code, account_no))
                     total_guar = 0.0
@@ -193,7 +194,7 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
                             total_guar += (safe_float(row['lgval']) - safe_float(row['lgcval']))
 
                     # 6. جدول الاعتمادات (tbl_credits) - العملة الأغلب
-                    df_credits = pd.read_sql(
+                    df_credits = query_cap.read_sql(
                         "SELECT damt3, dcur3 FROM [dbo].[tbl_credits] WHERE dbr = ? AND dclnt = ?", engine,
                         params=(branch_code, account_no))
                     total_credits = 0.0

@@ -19,6 +19,7 @@ import page_errors
 import screen_queries
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -185,7 +186,7 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
 
                     # 1. جلب اسم الجدول للفرع (كود الفرع parameter مش نص في الاستعلام)
                     branch_query, branch_params = screen_queries.branch_table(branch_code)
-                    branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
+                    branch_df = query_cap.read_sql(text(branch_query), engine, params=branch_params)
 
                     if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                         target_table = str(branch_df.iloc[0]['TableName']).strip()
@@ -194,13 +195,13 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
 
                     # 2. جلب اسم العميل BNAME من جدول الفرع
                     name_query, name_params = screen_queries.client_name(target_table, cust_str, cust_int_str)
-                    name_df = pd.read_sql(text(name_query), engine, params=name_params)
+                    name_df = query_cap.read_sql(text(name_query), engine, params=name_params)
                     client_name = str(name_df.iloc[0]['BNAME']).strip() if not name_df.empty else "غير مسجل"
 
                     # 3. الاستعلام عن خطابات الضمان — كل القيم parameters
                     lg_query, lg_params = screen_queries.guarantees_rows(
                         branch_code, cust_str, cust_int_str, currency_code, selected_year)
-                    df = pd.read_sql(text(lg_query), engine, params=lg_params)
+                    df = query_cap.read_sql(text(lg_query), engine, params=lg_params)
 
                     self.after(0, lambda: update_results_ui(df, client_name, cust_no, branch_name, currency_name))
                 except Exception as e:

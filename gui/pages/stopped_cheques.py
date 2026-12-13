@@ -4,6 +4,7 @@ import pandas as pd
 from utils import safe_table
 from tkinter import messagebox
 
+from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
 from gui.table_model import DATE, TEXT, column
@@ -61,7 +62,7 @@ class StoppedChequesPage(BaseInquiryPage):
                 FROM {table_name}
                 WHERE BCLNT = ? AND BNAME IS NOT NULL AND BNAME <> ''
             """
-            df_client = pd.read_sql(sql_client, engine, params=(acc_num,))
+            df_client = query_cap.read_sql(sql_client, engine, params=(acc_num,))
             cust_name = self.fix_arabic_name(df_client.iloc[0]['BNAME']) if not df_client.empty else "غير مدرج"
 
             # 2️⃣ استخدام الـ Index الجديد BCLNT_Idx للسرعة القصوى
@@ -70,7 +71,7 @@ class StoppedChequesPage(BaseInquiryPage):
                 FROM [dbo].[TBL_cheques]
                 WHERE BCLNT_Idx = ?
             """
-            df_cheques = pd.read_sql(sql_cheques, engine, params=(str(acc_num),))
+            df_cheques = query_cap.read_sql(sql_cheques, engine, params=(str(acc_num),))
             return cust_name, df_cheques
 
         self.run_async(work, self._on_data_loaded)

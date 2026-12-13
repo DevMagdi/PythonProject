@@ -18,6 +18,7 @@ from sqlalchemy import text
 import screen_queries
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -148,7 +149,7 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
 
                     # 1. جلب رقم الفرع (branchcode) واسم الجدول (tablename) من tbl_branches
                     branch_query = "SELECT branchcode, tablename FROM [dbo].[tbl_branches] WHERE branchname = ?"
-                    df_branch = pd.read_sql(branch_query, engine, params=(branch_name,))
+                    df_branch = query_cap.read_sql(branch_query, engine, params=(branch_name,))
 
                     if df_branch.empty:
                         raise Exception("تعذر العثور على بيانات الفرع في جدول الفروع.")
@@ -162,7 +163,7 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                     # 2. جلب اسم العميل (Bname) من الجدول المستخرج بناءً على رقم العميل (bclnt)
                     client_query, client_params = screen_queries.collaterals_client_name(
                         client_table_name, account_no)
-                    df_client = pd.read_sql(text(client_query), engine, params=client_params)
+                    df_client = query_cap.read_sql(text(client_query), engine, params=client_params)
                     client_name = str(
                         df_client.iloc[0]['Bname']).strip() if not df_client.empty else "الاسم غير مدرج بالجدول"
 
@@ -183,7 +184,7 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                                 FROM [dbo].[TBL_customer_Collaterals] \
                                 WHERE GBR = ? AND GCLNT = ? \
                                 """
-                    df_collaterals = pd.read_sql(col_query, engine, params=(branch_code, account_no))
+                    df_collaterals = query_cap.read_sql(col_query, engine, params=(branch_code, account_no))
 
                     results = {
                         "client_name": client_name,

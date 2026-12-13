@@ -19,6 +19,7 @@ import page_errors
 import screen_queries
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -133,7 +134,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if engine:
                         sql = "SELECT fcur, cnm FROM [dbo].[tbl_currency] WHERE cnm IS NOT NULL"
-                        df = pd.read_sql(sql, engine)
+                        df = query_cap.read_sql(sql, engine)
                         curr_list = []
                         self.currency_dict_name_to_code.clear()
 
@@ -239,7 +240,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                     target_table = None
                     try:
                         branch_query, branch_params = screen_queries.branch_table(branch_code)
-                        branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
+                        branch_df = query_cap.read_sql(text(branch_query), engine, params=branch_params)
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
                     except Exception as b_err:
@@ -251,7 +252,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                         try:
                             client_query, client_params = screen_queries.client_name(
                                 target_table, cust_str, cust_int_str)
-                            client_df = pd.read_sql(text(client_query), engine, params=client_params)
+                            client_df = query_cap.read_sql(text(client_query), engine, params=client_params)
                             # التعديل هنا: تمرير اسم العميل لدالة التنظيف
                             if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                                 raw_client_name = str(client_df.iloc[0].get('BNAME')).strip()
@@ -262,7 +263,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                     # 3. جلب الكفلاء من tbl_sponsers (بناءً على fbr, fclnt, fcur) باستخدام الـ Index السريع
                     sql_sponsors, sponsors_params = screen_queries.sponsors_rows(
                         branch_code, curr_code, cust_str, cust_int_str)
-                    df_sponsors = pd.read_sql(text(sql_sponsors), engine, params=sponsors_params)
+                    df_sponsors = query_cap.read_sql(text(sql_sponsors), engine, params=sponsors_params)
 
                     self.after(0, lambda: update_results_ui(df_sponsors, fetched_client_name, cust_no, branch_name,
                                                             curr_name))

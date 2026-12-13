@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -128,7 +129,7 @@ class MedicalBalancesInquiryPage(LegacyInquiryPage):
                             FROM [dbo].[TBL_medical_treatment] \
                             WHERE PDOC = ? \
                             """
-                    df = pd.read_sql(query, engine, params=(file_no,))
+                    df = query_cap.read_sql(query, engine, params=(file_no,))
 
                     self.after(0, lambda d=df, f=file_no: update_results_ui(d, f))
                 except Exception as e:

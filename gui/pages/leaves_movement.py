@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -129,7 +130,7 @@ class LeavesMovementPage(LegacyInquiryPage):
                                  FROM [dbo].[TBL_annual_leaves] \
                                  WHERE PDOC = ? \
                                  """
-                    df_info = pd.read_sql(query_info, engine, params=(file_no,))
+                    df_info = query_cap.read_sql(query_info, engine, params=(file_no,))
 
                     emp_name = "غير مدرج"
                     branch_name = "—"
@@ -147,7 +148,7 @@ class LeavesMovementPage(LegacyInquiryPage):
                         pbr = str(first_row.get('PBR', '')).strip()
                         if pbr and pbr != 'nan':
                             query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
-                            df_branch = pd.read_sql(query_branch, engine, params=(pbr,))
+                            df_branch = query_cap.read_sql(query_branch, engine, params=(pbr,))
                             if not df_branch.empty:
                                 branch_name = str(df_branch.iloc[0]['branchname']).strip()
                             else:
@@ -172,7 +173,7 @@ class LeavesMovementPage(LegacyInquiryPage):
                                    FROM [dbo].[TBL_annual_leaves] \
                                    WHERE HDOC = ?
                                    """
-                    df_leaves = pd.read_sql(query_leaves, engine, params=(file_no,))
+                    df_leaves = query_cap.read_sql(query_leaves, engine, params=(file_no,))
 
                     self.after(0, lambda d=emp_info, df=df_leaves, f=file_no: update_results_ui(d, df, f))
                 except Exception as e:
