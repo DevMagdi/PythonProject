@@ -120,74 +120,15 @@ def global_exception_handler(exctype, value, tb):
 
 sys.excepthook = global_exception_handler
 
-# استدعاء الواجهة
-try:
-    from gui import FGSApp
-except Exception as e:
-    show_fatal("Critical Error", f"Failed to load GUI Module:\n{e}")
-    sys.exit(1)
-
-# استدعاء نظام الحماية
-try:
-    from license_guard import LicenseGuard
-except ImportError:
-    LicenseGuard = None
-
-
+# بوابة الترخيص: أول حاجة بتحصل قبل أي شاشة.
+# startup بيفحص ملف الترخيص محلياً (توقيع + تاريخ)، ولو مش سليم بيفتح شاشة
+# واحدة بس ومابيبنيش أي صفحة. لو سليم، هو اللي بيستورد الواجهة ويشغّلها.
 if __name__ == "__main__":
-
-    # 1. تجهيز بيانات الرخصة الافتراضية
-    license_data_package = {
-        "active": False,
-        "mid": "LOADING...",
-        "expiry": "DEMO MODE",
-        "key_str": ""
-    }
-
-    # 2. محاولة جلب رقم الجهاز
-    if LicenseGuard:
-        try:
-            real_machine_id = LicenseGuard.get_machine_fingerprint()
-            license_data_package["mid"] = real_machine_id
-        except Exception as e:
-            license_data_package["mid"] = "ID-ERROR"
-            print(f"ID Error: {e}")
-
-        # 🔥 قراءة الكونفيج من المكان المشترك (share على سيتركس) أو النسخة البديلة،
-        # ومفتاح الترخيص: المشترك له الأولوية، وإلا اللي المستخدم فعّله.
-        try:
-            _shared = config_store.SharedConfig.load()
-            _user = config_store.UserSettings.load()
-            _effective = config_store.effective_settings(_shared, _user)
-            saved_key = _effective.get("license_key", "")
-            print(f"[CONFIG] {_shared.source.describe()}")
-            for _warning in _shared.source.warnings:
-                print(f"[CONFIG] {_warning}")
-            try:
-                from audit_log import configure as _configure_audit
-                _configure_audit(audit_settings=_effective.get("audit"))
-            except Exception as _audit_exc:
-                print(f"[CONFIG] تعذر تشغيل سجل الخطوات: {_audit_exc}", file=sys.stderr)
-        except Exception as e:
-            saved_key = ""
-            print(f"Config Load Error: {e}")
-
-        # 4. لو لقينا كود محفوظ، نفحصه فوراً
-        if saved_key:
-            license_data_package["key_str"] = saved_key
-            is_valid, msg = LicenseGuard.validate_license_string(saved_key)
-
-            if is_valid:
-                expiry_date = msg.replace("✅ Licensed until:", "").strip()
-                license_data_package["active"] = True
-                license_data_package["expiry"] = expiry_date
-            else:
-                license_data_package["active"] = False
-                license_data_package["expiry"] = "EXPIRED / INVALID"
-
-    # 5. تشغيل التطبيق
     try:
-        app = FGSApp(license_data=license_data_package)
-        app.mainloop()
+        import startup
+
+        sys.exit(startup.main())
+    except SystemExit:
+        raise
     except Exception as e:
         show_fatal("Crash", f"Application Crashed:\n{e}")

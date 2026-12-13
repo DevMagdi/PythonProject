@@ -548,42 +548,53 @@ class MainWindow(ctk.CTk):
             btn.configure(text=current_text.replace("◀", "▼"))
 
     def show_admin_activation_popup(self):
-        """نافذة سرية للمدير لتفعيل الرخصة بتفتح بالدبل كليك"""
+        """نافذة سرية للأدمن: مكان ملف الترخيص وحالته، وإعادة الفحص بعد تحديثه."""
+        import license_verify
+
         popup = ctk.CTkToplevel(self)
         popup.title("إدارة الترخيص — للأدمن")
-        popup.geometry("450x250")
+        popup.geometry("600x320")
         popup.attributes("-topmost", True)
         popup.resizable(False, False)
-    
-        ctk.CTkLabel(popup, text="اكتب مفتاح التنشيط الجديد:", font=("Segoe UI", 14, "bold")).pack(pady=(25, 10))
-    
-        ent_key = ctk.CTkEntry(popup, width=350, justify="center", font=("Consolas", 12))
-        ent_key.pack(pady=10)
-    
-        mid = getattr(self, 'lic_data', {}).get("mid", "UNKNOWN")
-        ctk.CTkLabel(popup, text=f"Machine ID: {mid}", font=("Segoe UI", 10), text_color="gray").pack()
-    
-        def do_activate():
-            key_input = ent_key.get().strip()
-            if not key_input:
-                messagebox.showwarning("تنبيه", "الصق المفتاح الأول.")
-                return
-    
-            self.ent_lic_key = ent_key
-            self.on_activate_click()
-    
-            if hasattr(self, 'lic_data') and self.lic_data.get("active"):
-                self.lbl_dot.configure(text_color="#00563B")
-                self.lbl_status_text.configure(text="الترخيص ساري", text_color=FIB_GREEN)
+
+        ctk.CTkLabel(popup, text="ملف الترخيص", font=("Segoe UI", 14, "bold")).pack(pady=(22, 6))
+        ctk.CTkLabel(
+            popup, text=license_verify.license_path(), font=("Consolas", 10),
+            text_color="gray", wraplength=540, justify="center",
+        ).pack()
+
+        status_label = ctk.CTkLabel(
+            popup, text=self._license_status_text(), font=("Segoe UI", 12),
+            wraplength=540, justify="center",
+        )
+        status_label.pack(pady=16)
+
+        def do_reload():
+            status = license_verify.check_license()
+            self.license_info = status.as_license_data()
+            self.lic_data = self.license_info
+            status_label.configure(text=self._license_status_text())
+            if status.ok:
+                self.deactivate_lockdown_mode()
                 popup.destroy()
-    
+            else:
+                messagebox.showwarning("الترخيص", status.message)
+
         ctk.CTkButton(
-            popup,
-            text="تحقق وتنشيط",
-            fg_color="#C5A059",
-            hover_color="#B58B00",
-            command=do_activate
-        ).pack(pady=20)
+            popup, text="إعادة فحص الملف", fg_color="#C5A059", hover_color="#B58B00",
+            command=do_reload,
+        ).pack(pady=18)
+
+    def _license_status_text(self):
+        """نص حالة الترخيص اللي بيتعرض في نافذة الأدمن."""
+        data = getattr(self, 'lic_data', None) or {}
+        if not data.get("active"):
+            return "الترخيص غير مفعّل"
+        text = f"الترخيص ساري حتى {data.get('expiry', '')}"
+        client = data.get("client") or ""
+        if client:
+            text += "\nالعميل: " + client
+        return text
 
     def style_treeview(self):
         style = ttk.Style()
@@ -1126,57 +1137,39 @@ class MainWindow(ctk.CTk):
 
     def start_security_monitor(self):
         """
-        مراقب ذكي: يتحقق من الكود الموجود في البرنامج حالياً ضد البلاك ليست
-        بدون الحاجة لملفات خارجية
+        مراقب الترخيص: إعادة فحص كل 5 دقايق — مفيش شبكة ولا سيرفر.
+
+        بيسجّل في اللوج بس لو الترخيص بقى غير سليم (الملف اتشال أو التاريخ عدّى).
+        **مابيقفلش البرنامج وهو شغال**: ترخيص سليم ممنوع يتقفل بسبب فحص في الخلفية.
         """
         self.is_locked_mode = False
-    
+
         def _monitor_loop():
             try:
-                from license_guard import LicenseGuard
+                import license_verify
             except Exception as exc:
                 # مراقب أمني واقف: لازم يبان في اللوج، مش رجوع صامت
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(
-                        f"⚠️ المراقب الأمني متوقف: تعذر تحميل license_guard ({exc})", "ERROR")
+                        f"⚠️ المراقب الأمني متوقف: تعذر تحميل فحص الترخيص ({exc})", "ERROR")
                 return
-    
+
+            last_reason = None
             while True:
-                time.sleep(10)  # فحص كل 10 ثواني
-    
+                time.sleep(300)
                 try:
-                    # 1. هات الكود الحالي من الواجهة (لو متاح)
-                    # بنستخدم invoke من الـ main thread عشان tkinter thread safety
-                    # بس للتبسيط هنا هنعتمد على المتغير المحفوظ self.lic_data
-    
-                    current_key = self.lic_data.get("key_str", "")
-    
-                    if not current_key and self.lic_data["active"]:
-                        # لو البرنامج مفعل بس مفيش كود (حالة غريبة)
-                        self.is_locked_mode = True
-                        self.after(0, self.activate_lockdown_mode)
-                        continue
-    
-                    # 2. الفحص الأمني (Blacklist Check)
-                    mid = self.lic_data["mid"]
-    
-                    # لو الكود محظور أونلاين
-                    if LicenseGuard.check_online_blacklist(mid):
-                        if not self.is_locked_mode:
-                            if hasattr(self, 'sys_logger'):
-                                self.sys_logger.log("🔒 BLOCKED BY SERVER — تم قفل البرنامج", "ERROR")
-                            self.is_locked_mode = True
-                            self.after(0, self.activate_lockdown_mode)
-    
-                    # لو كل حاجة تمام وكان مقفول -> افتحه
-                    elif self.is_locked_mode and current_key:
-                        self.is_locked_mode = False
-                        self.after(0, self.deactivate_lockdown_mode)
-    
+                    status = license_verify.check_license()
+                    if not status.ok and status.reason != last_reason:
+                        last_reason = status.reason
+                        if hasattr(self, 'sys_logger'):
+                            self.sys_logger.log(
+                                f"⚠️ الترخيص بقى غير سليم: {status.message} ({status.detail})", "WARNING")
+                    elif status.ok:
+                        last_reason = None
                 except Exception:
                     # مراقب أمني — أي خطأ عابر لا يوقف الحلقة
                     continue
-    
+
         threading.Thread(target=_monitor_loop, daemon=True).start()
 
     def activate_lockdown_mode(self):
@@ -1229,43 +1222,6 @@ class MainWindow(ctk.CTk):
         if btn_test is not None: btn_test.configure(state="normal")
         if btn_export is not None: btn_export.configure(state="normal", fg_color=FIB_GOLD)
 
-    def on_activate_click(self):
-        """
-        دالة بتاخد الكود من الـ Entry وتتحقق منه وتفعل البرنامج
-        """
-        key_input = self.ent_lic_key.get().strip()
-    
-        if not key_input:
-            messagebox.showwarning("Empty", "Please paste the activation key first.")
-            return
-    
-        try:
-            from license_guard import LicenseGuard
-    
-            # التحقق من الكود المدخل
-            is_valid, msg = LicenseGuard.validate_license_string(key_input)
-    
-            if is_valid:
-                # 1. تحديث الحالة في الواجهة
-                self.lic_data["active"] = True
-                self.lic_data["key_str"] = key_input  # نحفظ الكود في الذاكرة
-    
-                self.deactivate_lockdown_mode()  # فتح البرنامج
-                messagebox.showinfo("Activated", f"License Activated Successfully!\n{msg}")
-    
-                # 2. حفظ الكود في ملف الكونفيج عشان يفضل شغال المرة الجاية
-                self.save_config(silent=True)
-    
-                # 3. تشغيل المراقبة لو مكنتش شغالة
-                self.start_security_monitor()
-            else:
-                self.activate_lockdown_mode()
-                messagebox.showerror("Invalid", f"Activation Failed:\n{msg}")
-    
-        except ImportError:
-            messagebox.showerror("Error", "License Guard module missing.")
-        except Exception as e:
-            messagebox.showerror("Error", str(e))
 
     def _f(self, size=12, weight="normal"):
         # safe font tuple for CTk / Tk

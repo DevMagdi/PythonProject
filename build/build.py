@@ -85,6 +85,41 @@ def missing_inputs(root=REPO_ROOT):
     return [name for name in REQUIRED_INPUTS if not (root / name).is_file()]
 
 
+PUBLIC_KEY_MODULE = "license_public_key.py"
+
+
+def public_key_configured(root=REPO_ROOT):
+    """
+    (متظبط؟, السبب) — المفتاح العام اللي بيتشحن جوه البرنامج.
+
+    بناء من غير مفتاح معناه كل عميل بيفتح البرنامج هيتقفل، فبنرفض البناء.
+    """
+    path = pathlib.Path(root) / PUBLIC_KEY_MODULE
+    if not path.is_file():
+        return False, f"{PUBLIC_KEY_MODULE} مش موجود"
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError) as exc:
+        return False, f"مش قادر أقرا {PUBLIC_KEY_MODULE}: {exc}"
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        if not any(getattr(target, "id", None) == "PUBLIC_KEY_HEX" for target in node.targets):
+            continue
+        value = node.value
+        text = value.value.strip() if isinstance(value, ast.Constant) and isinstance(value.value, str) else ""
+        if len(text) == 64:
+            try:
+                bytes.fromhex(text)
+            except ValueError:
+                return False, "PUBLIC_KEY_HEX مش hex سليم"
+            return True, ""
+        if not text:
+            return False, "PUBLIC_KEY_HEX فاضي"
+        return False, f"PUBLIC_KEY_HEX طوله {len(text)} حرف بدل 64"
+    return False, "PUBLIC_KEY_HEX مش موجود"
+
+
 def nuitka_argv():
     """
     رايات Nuitka بنفس ترتيب الأمر اللي بيتبني بيه البرنامج، من غير config.json.
@@ -178,6 +213,15 @@ def main(argv=None):
             raise BuildError(
                 "ملفات مطلوبة مش موجودة في جذر المستودع:\n"
                 + "\n".join(f"  - {name}  ({REPO_ROOT / name})" for name in missing)
+            )
+
+        configured, why = public_key_configured()
+        if not configured:
+            raise BuildError(
+                "البناء مرفوض: مفيش مفتاح ترخيص متظبط (" + why + ").\n"
+                "  شغّل مرة واحدة: python tools\\license.py keygen "
+                "--private-key \"%USERPROFILE%\\.fgs\\license-private.json\" --write-public\n"
+                "  نسخة تطلع للناس من غير مفتاح معناها كل عميل بيتقفل."
             )
 
         require_nuitka()
