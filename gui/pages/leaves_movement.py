@@ -260,7 +260,8 @@ class LeavesMovementPage(LegacyInquiryPage):
                 except:
                     return str(val)
 
-            for index, row in df_leaves.iterrows():
+            limit = self.progressive_limit(df_leaves, lambda d=df_leaves: update_results_ui(emp_info, d, file_no, error))
+            for (index, row) in (df_leaves if limit is None else df_leaves.iloc[:limit]).iterrows():
                 row_color = BOX_BG if index % 2 == 0 else CARD_BG
 
                 row_frame = ctk.CTkFrame(table_body, fg_color=row_color, corner_radius=4, height=34)

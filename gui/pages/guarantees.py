@@ -288,7 +288,8 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
             # =========================================
             # 📄 كروت خطابات الضمان (Records)
             # =========================================
-            for idx, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, client_name, cust_no, branch_name, currency_name, error))
+            for (idx, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 record_card = ctk.CTkFrame(self.lg_results_scroll, fg_color=CARD_BG, corner_radius=10, border_width=1,
                                            border_color="#CBD5E1")
                 record_card.pack(fill="x", padx=10, pady=5)

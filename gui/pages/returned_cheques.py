@@ -333,7 +333,8 @@ class ReturnedChequesPage(LegacyInquiryPage):
             # =========================================
             # --- 3. رندر كروت التفاصيل (كل شيك لوحده) ---
             # =========================================
-            for index, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, summary_df, client_name, cust_no, branch_name, error))
+            for index, row in (df if limit is None else df.iloc[:limit]).iterrows():
                 detail_card = ctk.CTkFrame(self.cheque_results_scroll, fg_color=CARD_BG, corner_radius=12,
                                            border_width=1, border_color="#E2E8F0")
                 detail_card.pack(fill="x", padx=10, pady=6)
