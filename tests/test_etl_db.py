@@ -183,3 +183,20 @@ class TestPublishWithExpected:
         assert "WITH (UPDLOCK, HOLDLOCK)" in statement
         assert params["header_hash"] == "HEADER_DECOR_ARABIC_ONLY"
         assert "HEADER_DECOR_ARABIC_ONLY" not in statement  # القيمة parameter مش نص
+
+
+class TestSystemTablesWithoutDdl:
+    def test_no_create_table_when_the_admin_already_made_them(self):
+        engine = FakeEngine(columns={}, count_value=3)  # التلاتة موجودين
+        SqlTarget(engine)._init_system_tables_once()
+
+        text_sql = sql_text(engine)
+        assert "CREATE TABLE" not in text_sql
+        # لسه بيتأكد من الأعمدة الناقصة (من غير ما يبعت ALTER لو مفيش ناقص)
+        assert "INFORMATION_SCHEMA.COLUMNS" in text_sql
+
+    def test_create_table_is_sent_when_they_are_missing(self):
+        engine = FakeEngine(columns={}, count_value=0)
+        SqlTarget(engine)._init_system_tables_once()
+
+        assert "CREATE TABLE" in sql_text(engine)

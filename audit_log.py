@@ -546,12 +546,32 @@ class SqlSink:
         self.open_until = 0.0
         self.last_error = ""
 
+    def _table_exists(self):
+        """
+        هل الجدول موجود؟ فحص رخيص قبل أي DDL.
+
+        ليه: حساب التشغيل في الإنتاج ممكن يكون بلا صلاحية CREATE TABLE (الجداول
+        اتعملت من سكربت الأدمن). الفحص ده بيخلي البرنامج ما يبعتش DDL خالص في
+        الحالة دي، بدل ما يعتمد على إن SQL Server مابيصرّحش بجملة جوه IF مش متحققة.
+        """
+        try:
+            from sqlalchemy import text
+            with self.engine.connect() as conn:
+                result = conn.execute(text("SELECT OBJECT_ID(:t, 'U')"), {"t": f"dbo.{self.table}"})
+                return result is not None and result.scalar() is not None
+        except Exception:
+            return False
+
     def ensure_table(self):
         """ينشئ الجدول والفهارس لو مش موجودين (آمن لو اتنفذ من أكتر من مستخدم)."""
         if self.engine is None:
             return False
         if self.circuit_is_open():
             return False
+        if self._table_exists():
+            self.ready = True
+            self._record_success()
+            return True
         sql = f"""
             IF OBJECT_ID('{self.table}', 'U') IS NULL
             BEGIN

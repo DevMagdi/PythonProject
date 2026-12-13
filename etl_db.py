@@ -97,6 +97,18 @@ class SqlTarget:
         """
         return self._retry(self._init_system_tables_once, label="init_system_tables")
 
+    SYSTEM_TABLES = ("SYS_ROW_INDEX", "SYS_FILES_LOG", "SYS_RUNS")
+
+    def _system_tables_exist(self, conn):
+        """كل الجداول النظامية موجودة؟ (حساب بلا DDL بيعتمد على السكربت)"""
+        try:
+            rows = conn.execute(text(
+                "SELECT COUNT(*) FROM sys.tables WHERE name IN ('SYS_ROW_INDEX', 'SYS_FILES_LOG', 'SYS_RUNS')"
+            )).scalar()
+            return int(rows or 0) >= len(self.SYSTEM_TABLES)
+        except Exception:
+            return False
+
     def _init_system_tables_once(self):
         index_sql = f"""
             IF OBJECT_ID('{self.INDEX_TABLE}', 'U') IS NULL
@@ -142,9 +154,11 @@ class SqlTarget:
             END
         """
         with self.engine.begin() as conn:
-            conn.execute(text(index_sql))
-            conn.execute(text(files_log_sql))
-            conn.execute(text(runs_sql))
+            # لو الأدمن عمل الجداول من deploy/sql، مبنبعتش أي DDL خالص
+            if not self._system_tables_exist(conn):
+                conn.execute(text(index_sql))
+                conn.execute(text(files_log_sql))
+                conn.execute(text(runs_sql))
             self._add_missing_columns(conn, self.FILES_LOG_TABLE, {
                 "RUN_ID": "NVARCHAR(64) NULL",
                 "REJECT_COUNT": "INT NULL",
