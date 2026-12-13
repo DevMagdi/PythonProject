@@ -1,4 +1,5 @@
 import os
+import re
 import urllib
 
 from sqlalchemy import create_engine, text
@@ -66,8 +67,17 @@ class DatabaseEngine:
             self._log(f"❌ Database Connection Error: {self.last_error}", "ERROR")
             return None
 
+    @staticmethod
+    def _scrub(message):
+        """يشيل الباسورد من أي رسالة خطأ قبل ما تتكتب في اللوج."""
+        text = str(message)
+        text = re.sub(r"(?i)(PWD=)[^;\s\"']*", r"\1***", text)
+        text = re.sub(r"(?i)(PWD%3D)[^;&\s\"']*", r"\1***", text)
+        text = re.sub(r"(?i)(UID=)[^;\s\"']*", r"\1***", text)
+        return text
+
     def _friendly_error(self, error):
-        message = str(error).strip()
+        message = self._scrub(error).strip()
         if "Data source name not found" in message or "IM002" in message:
             return (
                 f"مفيش ODBC Driver بالاسم [{self.driver}]. "
