@@ -1,0 +1,73 @@
+# -*- coding: utf-8 -*-
+"""
+سقف لعدد الصفوف اللي بتترجع من السيرفر، مع إظهار الحقيقة للمستخدم.
+
+قبل كده أغلب الشاشات كانت بتنادي `pd.read_sql` من غير TOP ولا صفحات، فعميل
+عنده 200 ألف حركة بيسحبهم كلهم في الذاكرة ويرسمهم. السقف هنا بيحط `TOP` على
+السيرفر، والشاشة بتقول «بتعرض أول N من M» بدل ما تسكت.
+
+القواعد:
+- الاستعلام اللي أصلاً فيه `TOP` أو `DISTINCT` أو `UNION` مابنلمسوش — بنقول
+  إنه ماتسقّفش، والشاشة بتعرض إن دي كل الصفوف.
+- السقف بيتحسب +1 صف عشان نعرف إن فيه أكتر من غير ما نعدّ على السيرفر.
+"""
+import os
+import re
+
+CAP_ROWS = max(1, int(os.getenv("FGB_MAX_ROWS", "5000")))
+
+_UNSAFE = re.compile(r"\b(distinct|union|top)\b", re.IGNORECASE)
+
+
+def can_cap(sql):
+    """هل ينفع نحط TOP على الاستعلام ده؟"""
+    if not sql or not sql.strip():
+        return False
+    if _UNSAFE.search(sql):
+        return False
+    return re.match(r"\s*select\s", sql, re.IGNORECASE) is not None
+
+
+def capped(sql, cap=CAP_ROWS):
+    """
+    يرجّع (الاستعلام، هل اتسقّف فعلاً).
+
+    بيحط `TOP (cap + 1)` بعد كلمة SELECT مباشرة. الصف الزيادة مش بيتعرض،
+    وظيفته إنه يقول لنا إن فيه صفوف تانية على السيرفر.
+    """
+    if not can_cap(sql):
+        return sql, False
+    return re.sub(r"(\s*select\s)", r"\1TOP (%d) " % (int(cap) + 1), sql, count=1, flags=re.IGNORECASE), True
+
+
+def shown_rows(df, cap=CAP_ROWS, was_capped=True):
+    """
+    يرجّع (الصفوف اللي هتتعرض، هل فيه أكتر على السيرفر).
+
+    لو الاستعلام ماتسقّفش، الصفوف كلها بتتعرض ومفيش «أكتر».
+    """
+    if df is None:
+        return df, False
+    if not was_capped:
+        return df, False
+    try:
+        count = len(df)
+    except TypeError:
+        return df, False
+    if count > cap:
+        return df.iloc[:cap], True
+    return df, False
+
+
+def count_line(shown, total=None, more=False):
+    """
+    سطر العدد اللي بيتعرض فوق الجدول.
+
+    `total` هو عدد الصفوف على السيرفر لو معروف، و`more` معناها إن فيه أكتر
+    ومش عارفين كام بالظبط.
+    """
+    if total is not None and total > shown:
+        return f"معروض أول {shown:,} من {total:,}"
+    if more:
+        return f"معروض أول {shown:,} — فيه صفوف أكتر على السيرفر"
+    return f"{shown:,} صف"
