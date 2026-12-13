@@ -17,6 +17,7 @@ import pandas as pd
 import page_errors
 from sqlalchemy import text
 
+from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -114,9 +115,9 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                 self.cmb_credit_branch.configure(values=branches)
                 self.cmb_credit_branch.set(branches[0])
             else:
-                self.after(500, load_initial_data)
+                branch_loader.retry_later(self, 500, load_initial_data)
 
-        self.after(500, load_initial_data)
+        branch_loader.retry_later(self, 500, load_initial_data)
         self.ent_credit_cust_no.bind("<Return>", lambda event: execute_search())
         self.ent_credit_cclntm.bind("<Return>", lambda event: execute_search())
 
