@@ -3,8 +3,6 @@
 import contextlib
 
 import pandas as pd
-import pytest
-
 from etl_db import SqlTarget
 
 
