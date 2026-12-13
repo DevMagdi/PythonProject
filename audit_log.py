@@ -515,15 +515,42 @@ class SqlSink:
         "ROW_COUNT", "DURATION_MS", "RUN_ID", "DETAIL",
     ]
 
+    # قاطع الدائرة: قاعدة بيانات ميّتة ما تتعادش كل دفعة (الطابور بيمتلي وبيسقط سجلات)
+    FAILURE_THRESHOLD = 3
+    COOLDOWN_SECONDS = 60
+
     def __init__(self, engine, table=DEFAULT_TABLE):
         self.engine = engine
         self.table = _safe_table_name(table)
         self.last_error = ""
         self.ready = False
+        self.consecutive_failures = 0
+        self.open_until = 0.0
+
+    # ---------------- قاطع الدائرة ----------------
+    def circuit_is_open(self):
+        return time.monotonic() < self.open_until
+
+    def _record_failure(self, error):
+        self.last_error = str(error)
+        self.consecutive_failures += 1
+        if self.consecutive_failures >= self.FAILURE_THRESHOLD:
+            self.open_until = time.monotonic() + self.COOLDOWN_SECONDS
+            self.last_error = (
+                f"{self.last_error} — السجل المركزي مش متاح، هيتوقف عن المحاولة "
+                f"{self.COOLDOWN_SECONDS} ثانية والسجلات بتتكتب في الملف المحلي"
+            )
+
+    def _record_success(self):
+        self.consecutive_failures = 0
+        self.open_until = 0.0
+        self.last_error = ""
 
     def ensure_table(self):
         """ينشئ الجدول والفهارس لو مش موجودين (آمن لو اتنفذ من أكتر من مستخدم)."""
         if self.engine is None:
+            return False
+        if self.circuit_is_open():
             return False
         sql = f"""
             IF OBJECT_ID('{self.table}', 'U') IS NULL
@@ -559,10 +586,10 @@ class SqlSink:
                 with self.engine.begin() as conn:
                     conn.execute(text(sql))
                 self.ready = True
-                self.last_error = ""
+                self._record_success()
                 return True
             except Exception as exc:
-                self.last_error = str(exc)
+                self._record_failure(exc)
                 return False
 
     def purge(self, retention_days=30):
@@ -585,6 +612,9 @@ class SqlSink:
         """إدخال دفعة في جملة واحدة. يرجّع عدد السجلات المكتوبة."""
         if self.engine is None or not records:
             return 0
+        if self.circuit_is_open():
+            # القاطع مفتوح: منحاولش تاني، والطابور بيفضل يكتب في الملف المحلي
+            raise RuntimeError(self.last_error or "السجل المركزي مش متاح مؤقتاً")
         if not self.ready and not self.ensure_table():
             raise RuntimeError(self.last_error or "جدول السجل مش جاهز")
 
@@ -593,9 +623,14 @@ class SqlSink:
         sql = f"INSERT INTO {self.table} ({columns}) VALUES ({placeholders})"
         rows = [{column: record.get(column) for column in self.COLUMNS} for record in records]
         with _audit_write_guard():
-            from sqlalchemy import text
-            with self.engine.begin() as conn:
-                conn.execute(text(sql), rows)
+            try:
+                from sqlalchemy import text
+                with self.engine.begin() as conn:
+                    conn.execute(text(sql), rows)
+            except Exception as exc:
+                self._record_failure(exc)
+                raise
+        self._record_success()
         return len(rows)
 
 
