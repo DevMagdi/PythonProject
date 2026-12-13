@@ -63,6 +63,14 @@ def test_the_sql_scripts_are_balanced():
         assert text.lower().count("begin") >= text.lower().count("\nend"), name
 
 
+def test_the_ci_workflow_exists_and_runs_the_suite_on_both_oses():
+    workflow = _text(".github/workflows/tests.yml")
+    assert "ubuntu-latest" in workflow
+    assert "windows-latest" in workflow
+    assert "pytest" in workflow
+    assert "requirements.txt" in workflow
+
+
 def test_the_paperwork_files_exist():
     for name in ("LICENSE", "CHANGELOG.md", "SECURITY.md"):
         assert (ROOT / name).exists(), name
