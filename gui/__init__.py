@@ -11,7 +11,20 @@ FIB Data Integration Hub — حزمة الواجهة الرسومية (CustomTki
 - main_window.py       : MainWindow (المعروفة سابقاً بـ FGSApp) — النافذة الرئيسية والتنقل.
 - pages/               : ملف مستقل لكل شاشة + PAGE_REGISTRY (Lazy Loading).
 """
-from gui.main_window import FGSApp, MainWindow
-
 __all__ = ["FGSApp", "MainWindow"]
 __version__ = "2.1.0"
+
+
+def __getattr__(name):
+    """
+    استيراد كسول للنافذة الرئيسية.
+
+    `from gui import FGSApp` بيفضل شغال زي الأول، لكن استيراد أي وحدة مساعدة
+    في الحزمة (زي `gui.render_progress` أو `gui.constants`) مبقى مش محتاج
+    tkinter — وده اللي بيخلي المنطق النقي قابل للاختبار على أي جهاز.
+    """
+    if name in ("FGSApp", "MainWindow"):
+        from gui.main_window import FGSApp, MainWindow
+
+        return {"FGSApp": FGSApp, "MainWindow": MainWindow}[name]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

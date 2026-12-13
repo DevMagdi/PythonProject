@@ -212,7 +212,8 @@ class ClientHistoryInquiryPage(LegacyInquiryPage):
             iamt21_sum = 0.0
             active_operations_count = 0  # 👈 عداد عمليات IAMT18 التي تحققت فيها الشروط
 
-            for _, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, branch_name, account_no, error))
+            for (_, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 iamt18_val = safe_float(row.get('IAMT18'))
                 iamt19_val = safe_float(row.get('IAMT19'))
                 iamt21_val = safe_float(row.get('IAMT21'))

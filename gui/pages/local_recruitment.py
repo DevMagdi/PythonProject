@@ -309,7 +309,8 @@ class LocalRecruitmentPage(LegacyInquiryPage):
             # =========================================
             # 📑 رندر كروت العمليات
             # =========================================
-            for _, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, client_name, cust_no, branch_name, error))
+            for (_, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 # جسم الكارت
                 card = ctk.CTkFrame(
                     self.recruitment_results_scroll, fg_color=CARD_BG, corner_radius=12,
