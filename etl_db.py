@@ -38,6 +38,9 @@ def is_transient_conflict(error):
     markers = (
         "deadlock", "1205", "1222", "lock request time out",
         "already an object named", "2714", "already exists",
+        # 2705: عمود بنفس الاسم اتضاف في نفس اللحظة من تشغيل تاني —
+        # كان بيتعامل كفشل نهائي فمستخدم تاني يفشل بدل ما يعيد المحاولة
+        "2705", "column names in each table must be unique",
     )
     return any(marker in text_error for marker in markers)
 
