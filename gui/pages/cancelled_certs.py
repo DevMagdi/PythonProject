@@ -348,3 +348,6 @@ class CancelledCertsPage(LegacyInquiryPage):
             self.cancelled_table.pack(fill="x", padx=10, pady=(0, 10))
             self.cancelled_table.set_rows(rows)
             self._timing_rows = len(rows)
+
+        # الرسم متاح كـmethod عشان الاختبارات والقياس يستدعوه زي باقي الشاشات
+        self._render_page = render_page
