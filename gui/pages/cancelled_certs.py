@@ -14,6 +14,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 from utils import qualified_table, strip_qualified_name
 
@@ -29,13 +31,6 @@ class CancelledCertsPage(LegacyInquiryPage):
         # =========================================
         # 🎨 1. Premium Theme Colors
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
         CANCEL_COLOR = "#DC2626"
 
         # كاش محلي لتسريع الاستعلامات المتكررة فوراً
@@ -89,7 +84,7 @@ class CancelledCertsPage(LegacyInquiryPage):
 
         btn_refresh = ctk.CTkButton(
             search_inner, text="🔄 تحديث", font=("Segoe UI", 13, "bold"),
-            fg_color=FIB_GOLD, hover_color="#B78F38", text_color="white",
+            fg_color=FIB_GOLD_DARK, hover_color="#B78F38", text_color="white",
             width=90, height=40, corner_radius=8,
             command=lambda: execute_search(force_refresh=True)
         )
@@ -214,7 +209,7 @@ class CancelledCertsPage(LegacyInquiryPage):
 
             lbl_loading = ctk.CTkLabel(
                 self.canc_results_scroll, text="⚡ جاري البحث السريع عن الشهادات الملغاة...",
-                font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD
+                font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT
             )
             lbl_loading.pack(pady=50)
 
@@ -222,7 +217,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("مفيش اتصال بقاعدة البيانات. راجع الإعدادات أو جرّب Test Connection.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # 2. جلب اسم الجدول من الكاش المحلي أو كاش التطبيق
                     target_table = mapped_table or self._branch_table_cache.get(clean_branch)
@@ -292,7 +287,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                 widget.destroy()
             ctk.CTkLabel(
                 self.canc_results_scroll, text=f"❌ حدث خطأ أثناء البحث:\n{error_msg}",
-                font=("Segoe UI", 14, "bold"), text_color="#EF4444"
+                font=("Segoe UI", 14, "bold"), text_color=ERROR_RED
             ).pack(pady=40)
 
         def on_data_loaded(df, token=None):
@@ -392,7 +387,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                 ).pack(side="right")
                 ctk.CTkLabel(
                     header_row, text=f"القيمة: {camt_val} 💰",
-                    font=("Segoe UI", 15, "bold"), text_color=FIB_GOLD
+                    font=("Segoe UI", 15, "bold"), text_color=FIB_GOLD_TEXT
                 ).pack(side="left")
 
                 info_row = ctk.CTkFrame(card_content, fg_color="transparent")

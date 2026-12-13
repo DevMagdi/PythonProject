@@ -15,6 +15,8 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -29,13 +31,6 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
         # =========================================
         # 🎨 الألوان والتنسيقات المعتمدة
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         MAIN_FONT = "Arial"
 
@@ -117,13 +112,13 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
                 widget.destroy()
 
             ctk.CTkLabel(self.leave_results_frame, text="⚡ جاري جلب بيانات الإجازات...", font=(MAIN_FONT, 16, "bold"),
-                         text_color=FIB_GOLD).pack(pady=60)
+                         text_color=FIB_GOLD_TEXT).pack(pady=60)
 
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لا يوجد اتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     # 1️⃣ الاستعلام الأول
                     query_leaves = """
@@ -194,7 +189,7 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
 
             if error:
                 ctk.CTkLabel(self.leave_results_frame, text=f"❌ {error}", font=(MAIN_FONT, 16, "bold"),
-                             text_color="#EF4444").pack(pady=50)
+                             text_color=ERROR_RED).pack(pady=50)
                 return
 
             if not emp_data:
@@ -215,7 +210,7 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
             info_tags = ctk.CTkFrame(top_row, fg_color="transparent")
             info_tags.pack(side="left")
 
-            ctk.CTkLabel(info_tags, text=f"{file_no} :رقم الملف", font=(MAIN_FONT, 15, "bold"), text_color=FIB_GOLD,
+            ctk.CTkLabel(info_tags, text=f"{file_no} :رقم الملف", font=(MAIN_FONT, 15, "bold"), text_color=FIB_GOLD_TEXT,
                          fg_color=BOX_BG, corner_radius=8).pack(side="left", padx=8, ipadx=15, ipady=6)
             ctk.CTkLabel(info_tags, text=f"الفرع: {emp_data['branch']}", font=(MAIN_FONT, 15, "bold"),
                          text_color=TEXT_MUTED, fg_color=BOX_BG, corner_radius=8).pack(side="left", padx=8, ipadx=15,
@@ -244,9 +239,9 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
             row1 = ctk.CTkFrame(details_card, fg_color="transparent")
             row1.pack(fill="both", expand=True, padx=20, pady=5)
 
-            create_stat_box(row1, "رصيد إجازة سنوي (PBALS2)", f"{emp_data['pbals2']:g} يوم", FIB_GREEN)
-            create_stat_box(row1, "رصيد مرحل سنوي (PBALS1)", f"{emp_data['pbals1']:g} يوم", FIB_GOLD)
-            create_stat_box(row1, "رصيد إجازات عارضة (PBALA)", f"{emp_data['pbala']:g} يوم", TEXT_DARK)
+            create_stat_box(row1, "رصيد إجازة سنوي", f"{emp_data['pbals2']:g} يوم", FIB_GREEN)
+            create_stat_box(row1, "رصيد مرحل سنوي", f"{emp_data['pbals1']:g} يوم", FIB_GOLD)
+            create_stat_box(row1, "رصيد إجازات عارضة", f"{emp_data['pbala']:g} يوم", TEXT_DARK)
 
             # --- الصف الثاني ---
             row2 = ctk.CTkFrame(details_card, fg_color="transparent")

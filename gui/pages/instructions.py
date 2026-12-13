@@ -13,6 +13,8 @@ import pandas as pd
 from utils import safe_table
 
 from gui.constants import *
+
+# الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
 from gui.legacy_page import LegacyInquiryPage
 
 
@@ -27,13 +29,6 @@ class InstructionsPage(LegacyInquiryPage):
         # =========================================
         # 🎨 1. Premium Theme Colors
         # =========================================
-        FIB_GREEN = "#005C34"
-        FIB_GOLD = "#C5A059"
-        BG_MAIN = "#F8FAFC"
-        CARD_BG = "#FFFFFF"
-        BOX_BG = "#F1F5F9"
-        TEXT_DARK = "#0F172A"
-        TEXT_MUTED = "#64748B"
 
         self._current_df = pd.DataFrame()
         self._client_name = "غير مسجل"
@@ -233,7 +228,7 @@ class InstructionsPage(LegacyInquiryPage):
                 self.instructions_results_scroll,
                 text="⚡ جاري البحث السريع عن تعليمات العميل...",
                 font=("Segoe UI", 16, "bold"),
-                text_color=FIB_GOLD
+                text_color=FIB_GOLD_TEXT
             )
             lbl_loading.pack(pady=50)
 
@@ -241,7 +236,7 @@ class InstructionsPage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                        raise Exception(DB_UNAVAILABLE_MESSAGE)
 
                     clean_branch = str(branch_code).strip()
                     clean_cust = str(cust_no).strip()
@@ -308,7 +303,7 @@ class InstructionsPage(LegacyInquiryPage):
                 self.instructions_results_scroll,
                 text=f"❌ حدث خطأ أثناء البحث:\n{error_msg}",
                 font=("Segoe UI", 14, "bold"),
-                text_color="#EF4444"
+                text_color=ERROR_RED
             ).pack(pady=40)
 
         def on_data_loaded(df, client_name, cust_no, branch_name):
@@ -416,13 +411,15 @@ class InstructionsPage(LegacyInquiryPage):
 
                 tmh_val = str(row['tmh']).replace('.0', '').strip() if pd.notna(row['tmh']) else ""
 
+                # الرقم لوحده مش معنى للموظف. بنكتب اسم الحالة جنبه،
+                # والكود نفسه بيفضل ظاهر عشان اللي بيطابق مع التقارير.
                 if tmh_val == '1':
-                    status_text = "1"
-                    status_color = "#DC2626"
+                    status_text = "الحالة: 1"
+                    status_color = ERROR_RED
                     status_bg = "#FEE2E2"
                 elif tmh_val == '0':
-                    status_text = "0"
-                    status_color = "#005C34"
+                    status_text = "الحالة: 0"
+                    status_color = FIB_GREEN
                     status_bg = "#DCFCE7"
                 else:
                     status_text = f"غير محدد ({tmh_val})" if tmh_val else "غير محدد"
