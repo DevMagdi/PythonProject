@@ -151,7 +151,6 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                                    HAMTDR, \
                                    HBRD
                             FROM [dbo].[TBL_contributng_clients] \
-                            WITH (NOLOCK)
                             WHERE HCODL = ?
                             ORDER BY Hdat DESC \
                             """
@@ -303,7 +302,6 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                     query = """
                             SELECT DISTINCT HNAME, HCODL
                             FROM [dbo].[TBL_contributng_clients] \
-                            WITH (NOLOCK)
                             WHERE HNAME LIKE ?
                             ORDER BY HNAME ASC \
                             """

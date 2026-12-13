@@ -202,7 +202,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     # 1. جلب خريطة العملات من tbl_currency (fcur -> cnm)
                     currency_map = {}
                     try:
-                        curr_query = "SELECT fcur, cnm FROM [dbo].[tbl_currency] WITH (NOLOCK)"
+                        curr_query = "SELECT fcur, cnm FROM [dbo].[tbl_currency]"
                         curr_df = pd.read_sql(curr_query, engine)
                         if not curr_df.empty:
                             for _, crow in curr_df.iterrows():
