@@ -39,6 +39,46 @@ def _chdir_tmp(tmp_path, monkeypatch):
     return workdir
 
 
+class TestHashAcrossDifferentHeaders:
+    """
+    نفس الصف من ملفين مختلفين في الهيدر لازم يتسجل مرة واحدة.
+
+    الهاش بيتحسب على أعمدة الوجهة (global schema) مش على أعمدة الملف. قبل
+    الإصلاح كان الهاش على أعمدة الملف بس، فالصف اللي جاي من ملف ناقص عمود
+    كان بياخد هاش مختلف والفهرس بيعتبره صف جديد ويكتبه تاني.
+    """
+
+    def test_the_same_row_from_a_file_missing_a_column_is_not_inserted_twice(self, tmp_path):
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        # نفس الصف: CBR=1, CNO=000123. الملف الأول فيه CAMT فاضي، والتاني
+        # العمود نفسه مش موجود.
+        write_csv(folder, "a_full.csv", ["CBR,CNO,CAMT", "1,000123,"])
+        write_csv(folder, "b_short.csv", ["CBR,CNO", "1,000123"])
+
+        target = FakeTarget()
+        orch, messages = make_orchestrator(folder, target)
+        report = orch.run()
+
+        rows = target.data_rows("TBL_Data")
+        assert len(rows) == 1, [r.get("CNO") for r in rows]
+        assert report.total_new == 1
+        assert report.total_already_stored == 1
+        assert report.ok, report.summary_lines()
+
+    def test_a_row_with_a_real_amount_is_still_a_different_row(self, tmp_path):
+        """عمود غايب = "مفيش قيمة" — مش نفس صف فيه مبلغ حقيقي."""
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "a_full.csv", ["CBR,CNO,CAMT", "1,000123,100.50"])
+        write_csv(folder, "b_short.csv", ["CBR,CNO", "1,000123"])
+
+        target = FakeTarget()
+        orch, _messages = make_orchestrator(folder, target)
+        orch.run()
+        assert len(target.data_rows("TBL_Data")) == 2
+
+
 class TestGarbageFilterIsNotSilent:
     """
     مسار الفلتر (ملف من غير هيدر معروف) — الشيل بيتعدّ، والتشغيل مابيقولش JOB DONE.

@@ -38,6 +38,9 @@ STANDARD_ORDERED_COLS = [
 # والصفوف الفاضية بتتشال بـ blank_row_mask اللي بتشوف الصف كله.
 GARBAGE_PATTERN = r'^(?:d,f(?:,|$)|fdw$|\?+|code$)'
 
+# خلية فاضية وخلية مش موجودة = نفس القيمة بالنسبة للهاش (الاتنين "مفيش قيمة").
+# من غير التوحيد ده، نفس الصف اللي جاي من ملف فيه عمود فاضي وملف تاني العمود
+# نفسه مش موجود بياخد هاشين مختلفين، فالفهرس بيعدّه صف جديد ويتكتب مرتين.
 NULL_SENTINEL = "\x00NULL"
 
 
@@ -117,14 +120,22 @@ def blank_row_mask(frame):
 
 
 def _text_value(value):
-    """تحويل قيمة لتمثيل نصي ثابت للهاش (الفراغ ليه رمز خاص)."""
+    """
+    تحويل قيمة لتمثيل نصي ثابت للهاش.
+
+    الخلية الفاضية ("" أو مسافات) بترجع نفس رمز الخلية الغايبة، عشان الهاش
+    يفضل واحد لنفس الصف مهما كان العمود موجود في الملف ولا لأ.
+    """
     if value is None:
         return NULL_SENTINEL
     if isinstance(value, float) and math.isnan(value):
         return NULL_SENTINEL
     if value is pd.NaT:
         return NULL_SENTINEL
-    return str(value)
+    text = str(value)
+    if not text.strip():
+        return NULL_SENTINEL
+    return text
 
 
 # ========================================================
@@ -302,7 +313,7 @@ def frame_field(value):
     return f"{len(text)}:{text}"
 
 
-def compute_row_hashes(df, destination, columns):
+def compute_row_hashes(df, destination, columns, schema=None):
     """
     هاش SHA-256 لكل صف، مبني على:
 
@@ -311,16 +322,33 @@ def compute_row_hashes(df, destination, columns):
 
     التغليف بالطول بيمنع إن قيمتين مختلفتين يطلعوا نفس النص المدموج
     (مثال: ['AB','C'] و ['A','BC'] زمان كانوا بيطلعوا نفس الهاش).
+
+    ``schema``: أعمدة الوجهة الكاملة (مفاتيح الخريطة العامة). لما تتبعت، الهاش
+    بيتحسب على الأعمدة دي كلها، والعمود اللي مش موجود في الملف بيتحسب "مفيش
+    قيمة". ده اللي بيخلي نفس الصف ياخد نفس الهاش مهما كانت مجموعة الأعمدة
+    اللي الملف جابها معاه — قبل كده كان الهاش بيتحسب على أعمدة الملف بس، فنفس
+    الصف من ملفين مختلفين في الهيدر كان بيتكتب مرتين.
+
+    تنبيه تشغيلي: تغيير حساب الهاش معناه إن الهاشات القديمة في SYS_ROW_INDEX
+    مش هتطابق الجديدة. أول استيراد لملف متسجل قبل كده بعد الترقية لازم يكون
+    بعد إعادة بناء الفهرس للوجهة دي (شوف INSTALL.md).
     """
     if df is None or df.empty:
         return []
 
-    cols = [c for c in columns if c in df.columns]
+    if schema is not None:
+        cols = sorted({str(c) for c in schema})
+        missing = [c for c in cols if c not in df.columns]
+        frame = df.reindex(columns=cols) if missing else df[cols]
+    else:
+        cols = [c for c in columns if c in df.columns]
+        frame = df[cols]
+
     dest_part = f"dest={frame_field(destination)}"
     name_parts = "|".join(f"{len(str(c))}:{c}" for c in cols)
 
     hashes = []
-    for row in df[cols].itertuples(index=False, name=None):
+    for row in frame.itertuples(index=False, name=None):
         fields = "|".join(frame_field(v) for v in row)
         payload = f"{dest_part}|cols={name_parts}|{fields}"
         hashes.append(hashlib.sha256(payload.encode('utf-8')).hexdigest())
