@@ -17,7 +17,15 @@ def get_real_path():
         return os.path.dirname(os.path.abspath(__file__))
 
 REAL_PATH = get_real_path()
-os.chdir(REAL_PATH)
+try:
+    # مجلد التثبيت على سيتركس للقراءة فقط: chdir عليه آمن، لكن أي كتابة
+    # لازم تروح app_paths.user_data_dir() (شوف app_paths).
+    os.chdir(REAL_PATH)
+except Exception:
+    pass
+
+import app_paths
+import config_store
 
 # =========================================================
 # 🧯 الواجهة الرسومية قد تكون ناقصة على الجهاز — لازم رسالة واضحة
@@ -77,8 +85,8 @@ def global_exception_handler(exctype, value, tb):
     import re
     username = re.sub(r'[\\/*?:"<>|]', "_", username)
 
-    # حفظ ملف اللوج جنب الـ EXE مباشرة
-    log_path = os.path.join(REAL_PATH, f"FIB_ETL_logs_{username}.log")
+    # 🧭 ملف الانهيار في مساحة المستخدم (مجلد التثبيت على سيتركس للقراءة فقط)
+    log_path = app_paths.crash_log_path()
     timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
     error_msg = "".join(traceback.format_exception(exctype, value, tb))
@@ -146,18 +154,24 @@ if __name__ == "__main__":
             license_data_package["mid"] = "ID-ERROR"
             print(f"ID Error: {e}")
 
-        # 🔥 قراءة الكونفيج مباشرة من نفس الفولدر اللي فيه البرنامج
-        config_path = os.path.join(REAL_PATH, "config.json")
-        saved_key = ""
-
-        if os.path.exists(config_path):
+        # 🔥 قراءة الكونفيج من المكان المشترك (share على سيتركس) أو النسخة البديلة،
+        # ومفتاح الترخيص: المشترك له الأولوية، وإلا اللي المستخدم فعّله.
+        try:
+            _shared = config_store.SharedConfig.load()
+            _user = config_store.UserSettings.load()
+            _effective = config_store.effective_settings(_shared, _user)
+            saved_key = _effective.get("license_key", "")
+            print(f"[CONFIG] {_shared.source.describe()}")
+            for _warning in _shared.source.warnings:
+                print(f"[CONFIG] {_warning}")
             try:
-                with open(config_path, 'r', encoding='utf-8') as f:
-                    data = json.load(f)
-                    if "license_info" in data and "key" in data["license_info"]:
-                        saved_key = data["license_info"]["key"]
-            except Exception as e:
-                print(f"Config Load Error: {e}")
+                from audit_log import configure as _configure_audit
+                _configure_audit(audit_settings=_effective.get("audit"))
+            except Exception:
+                pass
+        except Exception as e:
+            saved_key = ""
+            print(f"Config Load Error: {e}")
 
         # 4. لو لقينا كود محفوظ، نفحصه فوراً
         if saved_key:

@@ -5,41 +5,37 @@ import re
 import sys
 import threading
 
+import app_paths
+import config_store
 
-# 1️⃣ إضافة الدالة الناقصة لجلب المسار الحقيقي للبرنامج
+
+# 1⃣ مسارات البرنامج — كلها من app_paths (مجلد التثبيت للقراءة فقط)
 def get_real_path():
-    """دالة لمعرفة المسار الحقيقي للبرنامج سواء كان سكريبت أو EXE"""
-    if getattr(sys, 'frozen', False) or '__compiled__' in globals():
-        return os.path.dirname(os.path.abspath(sys.argv[0]))
-    else:
-        return os.path.dirname(os.path.abspath(__file__))
+    """مجلد البرنامج (سكريبت أو EXE) — للقراءة فقط، مفيش كتابة فيه."""
+    return app_paths.install_dir()
 
 
 def get_user_data_dir():
-    """إرجاع مجلد خاص بالمستخدم الحالي لحفظ الإعدادات واللوجات (Citrix Ready)"""
-    app_data_dir = os.environ.get('LOCALAPPDATA', os.path.expanduser('~'))
-    fgs_dir = os.path.join(app_data_dir, "FGS_Smart_ETL")
-    os.makedirs(fgs_dir, exist_ok=True)
-    return fgs_dir
+    """مجلد خاص بالمستخدم الحالي لحفظ الإعدادات واللوجات (Citrix Ready)"""
+    return app_paths.user_data_dir()
 
 
 def get_config_path(filename="config.json"):
-    """قراءة الإعدادات من نفس مجلد البرنامج الرئيسي (Shared on Citrix)"""
-    return os.path.join(get_real_path(), filename)
+    """
+    مسار ملف الإعدادات الفعلي للقراءة.
+
+    على سيتركس: الكونفج المشترك على الـ share، ولو مش متاح بنستخدم النسخة
+    البديلة جنب البرنامج. مسار الكتابة وقت التشغيل هو إعدادات المستخدم.
+    """
+    if filename == config_store.CONFIG_FILENAME:
+        return config_store.resolve_config_source().path or os.path.join(app_paths.install_dir(), filename)
+    return os.path.join(app_paths.install_dir(), filename)
 
 
 # 2️⃣ إزالة التكرار والاحتفاظ بنسخة واحدة ذكية ونظيفة
 def get_log_path():
     """مسار ذكي لسيتركس: يحفظ اللوج في فولدر خاص بكل مستخدم"""
-    try:
-        username = getpass.getuser()
-    except Exception:
-        username = os.environ.get('USERNAME', 'Unknown_User')
-
-    # تنظيف اسم المستخدم من أي علامات زي \ بتاعت الدومين
-    username = re.sub(r'[\\/*?:"<>|]', "_", username)
-
-    return os.path.join(get_user_data_dir(), f"FIB_ETL_logs_{username}.log")
+    return app_paths.user_log_file("FIB_ETL_logs")
 
 
 class EnterpriseLogger:
@@ -74,6 +70,21 @@ class EnterpriseLogger:
         try:
             with open(self.log_file, "a", encoding="utf-8") as f:
                 f.write(full_msg + "\n")
+        except Exception:
+            pass
+
+        # 4. 🗄️ السجل المركزي (داتابيز + ملف بديل) — كل خطوة بتتسجل في مكان واحد
+        try:
+            from audit_log import get_step_logger, LEVEL_ERROR, LEVEL_WARN
+            level = LEVEL_ERROR if str(type).upper() in ("ERROR", "CRITICAL") else (
+                LEVEL_WARN if str(type).upper() == "WARNING" else "STEP")
+            get_step_logger().step(
+                screen=None,
+                step="log",
+                description=f"{prefix}{message}",
+                status="ERROR" if level == LEVEL_ERROR else "OK",
+                level=level,
+            )
         except Exception:
             pass
 
