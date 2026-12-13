@@ -1266,6 +1266,24 @@ class MainWindow(ctk.CTk):
                 self.sys_logger.log(f"⚠️ تعذر تحميل الإعدادات: {e}", "WARNING")
             return
 
+        # الباسورد مشفّر بـ DPAPI (شوف secret_store). لو مش مقروء على الجهاز ده
+        # لازم الأدمن يعرف بالسبب، مش يشوف «فشل تسجيل الدخول» بس.
+        shared = getattr(self, "shared_config", None)
+        if shared is not None:
+            if shared.password_error:
+                if hasattr(self, "sys_logger"):
+                    self.sys_logger.log(
+                        f"⛔ باسورد قاعدة البيانات مش مقروء على الجهاز ده: {shared.password_error}",
+                        "ERROR",
+                    )
+            elif shared.password_is_plaintext:
+                if hasattr(self, "sys_logger"):
+                    self.sys_logger.log(
+                        "⚠️ باسورد قاعدة البيانات متخزن نص صريح في الكونفج المشترك — "
+                        "لازم يتشفّر بـ DPAPI (INSTALL.md، خطوة «تشفير باسورد قاعدة البيانات»).",
+                        "WARNING",
+                    )
+
         database = self.effective.get("database", {})
         self.server_val = database.get("server", "")
         self.db_val = database.get("db_name", "")
@@ -1406,6 +1424,15 @@ class MainWindow(ctk.CTk):
         else:
             text = "الإعدادات: مش موجودة"
             color = COLOR_RED_ALERT
+
+        # حالة تشفير الباسورد بتبان في نفس السطر — الأدمن يشوفها من غير ما يدور
+        if getattr(shared, "password_error", None):
+            text = "الإعدادات: باسورد قاعدة البيانات مش مقروء"
+            color = COLOR_RED_ALERT
+        elif getattr(shared, "password_is_plaintext", False):
+            text = "الإعدادات: باسورد نص صريح (يتشفّر)"
+            color = COLOR_WARNING
+
         try:
             label.configure(text=text, text_color=color)
         except Exception:

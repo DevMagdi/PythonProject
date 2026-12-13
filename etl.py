@@ -19,6 +19,7 @@ from etl_logic import (
     FileOutcome,
     RunReport,
     align_columns,
+    blank_row_mask,
     clean_header,
     compute_row_hashes,
     detect_header_row,
@@ -775,6 +776,8 @@ class ETLOrchestrator:
         self._log(f"[{index}/{total}] 📂 {fname}")
 
         file_columns = None
+        # ترتيب التاريخ بيتقرر مرة لكل عمود في الملف، ويفضل ثابت بين الدفعات
+        date_orders = {}
         staging = staging_table_name(self.table_name, self.run_id)
         if staging not in self._staging_tables:
             self._staging_tables.append(staging)
@@ -798,7 +801,10 @@ class ETLOrchestrator:
                             continue
                     else:
                         file_columns = self._fallback_columns(len(df_chunk.columns))
-                        mask = garbage_mask(df_chunk.iloc[:, 0])
+                        # سطور إعدادات Excel: مطابقة على القيمة الكاملة في العمود
+                        # الأول، والصفوف اللي كلها فاضية/أصفار بتتشال كمان.
+                        # الاتنين بيتعدّوا في filtered_rows، فالشيل بيبان في التقرير.
+                        mask = garbage_mask(df_chunk.iloc[:, 0]) | blank_row_mask(df_chunk)
                         outcome.filtered_rows += int(mask.sum())
                         df_chunk = df_chunk[~mask]
                         if df_chunk.empty:
@@ -814,7 +820,7 @@ class ETLOrchestrator:
                 # تنظيف الأسماء العربية زي الأول، وبعده تطبيع التواريخ
                 df_work = aligned.map(self._fix_and_split) if hasattr(aligned, 'map') \
                     else aligned.applymap(self._fix_and_split)
-                df_work = prepare_chunk(df_work, file_columns)
+                df_work = prepare_chunk(df_work, file_columns, resolved=date_orders)
 
                 valid_cols = [c for c in df_work.columns if c in self.global_schema_map]
                 if not valid_cols:
@@ -823,7 +829,12 @@ class ETLOrchestrator:
                     continue
 
                 df_final = df_work[valid_cols].copy()
-                df_final['SYS_HASH'] = compute_row_hashes(df_final, self.table_name, valid_cols)
+                # الهاش على أعمدة الوجهة الكاملة مش على أعمدة الملف: نفس الصف
+                # اللي جاي من ملف ناقص عمود لازم ياخد نفس الهاش، وإلا بيتكتب مرتين.
+                df_final['SYS_HASH'] = compute_row_hashes(
+                    df_final, self.table_name, valid_cols,
+                    schema=sorted(self.global_schema_map),
+                )
                 df_final['SYS_FOLDER'] = os.path.basename(os.path.dirname(f_path))
                 df_final['SYS_FILE'] = fname
                 df_final['SYS_CREATED'] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -934,7 +945,8 @@ class ETLOrchestrator:
         else:
             self._log(
                 "⚠️ العملية خلصت وفيها مشاكل — مفيش JOB DONE. "
-                f"ملفات فشلت: {len(report.failed_files)}، صفوف مرفوضة: {report.total_rejects}",
+                f"ملفات فشلت: {len(report.failed_files)}، صفوف مرفوضة: {report.total_rejects}، "
+                f"أسطر مش بيانات اتشالت: {report.total_filtered}",
                 "ERROR",
             )
 

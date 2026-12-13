@@ -4,6 +4,10 @@ import pandas as pd
 import pytest
 
 from etl_logic import (
+    DATE_ORDER_DAY_FIRST,
+    DATE_ORDER_ISO,
+    DATE_ORDER_MONTH_FIRST,
+    DateFormatError,
     FileOutcome,
     duplicate_cell_text,
     file_log_message,
@@ -11,8 +15,10 @@ from etl_logic import (
     RejectLog,
     RunReport,
     align_columns,
+    blank_row_mask,
     clean_header,
     compute_row_hashes,
+    detect_date_order,
     detect_header_row,
     garbage_mask,
     prepare_chunk,
@@ -68,9 +74,41 @@ class TestAlignColumns:
 
 class TestGarbageMask:
     def test_flags_excel_junk(self):
-        series = pd.Series(["d,f", "FDW", "000123", "0.0", "عادي"])
+        """سطور إعدادات Excel بس — المطابقة على القيمة الكاملة."""
+        series = pd.Series(["d,f", "FDW", "???", "Code", "000123", "عادي"])
         mask = garbage_mask(series)
-        assert list(mask) == [True, True, False, True, False]
+        assert list(mask) == [True, True, True, True, False, False]
+
+    @pytest.mark.parametrize("value", [
+        "CustomerCode",   # كان بيتشال: "Code" جزء من النص
+        "CODE123",        # كان بيتشال
+        "Coding",         # كان بيتشال
+        "code_client",    # كان بيتشال
+        "0",              # كان بيتشال: اختبار الصفر على العمود الأول
+        "0.00",           # كان بيتشال
+        "0.5",            # كان بيتشال: ^0\.0 كانت بتقري 0.5 كسطر إعدادات
+        "00",
+    ])
+    def test_real_values_are_not_garbage(self, value):
+        """أي قيمة حقيقية في العمود الأول لازم تفضل — دي بيانات عميل."""
+        assert list(garbage_mask(pd.Series([value]))) == [False]
+
+    def test_blank_row_mask_only_when_the_whole_row_is_empty(self):
+        frame = pd.DataFrame([
+            ["", "", ""],
+            ["0", "0.0", ""],
+            ["0", "", "بيانات"],
+            ["", "", "5"],
+        ])
+        assert list(blank_row_mask(frame)) == [True, True, False, False]
+
+    def test_blank_row_mask_keeps_a_zero_customer_code_with_data(self):
+        """كود عميل "0" مع بيانات في باقي الأعمدة مش صف فاضي."""
+        frame = pd.DataFrame([["0", "100.50", "أحمد"]])
+        assert list(blank_row_mask(frame)) == [False]
+
+    def test_blank_row_mask_empty_frame(self):
+        assert len(blank_row_mask(pd.DataFrame())) == 0
 
 
 class TestPrepareChunk:
@@ -86,9 +124,15 @@ class TestPrepareChunk:
         assert list(out["CAMT"]) == ["1234567890123456789", "1.239"]
 
     def test_formats_date_columns(self):
-        df = pd.DataFrame({"CDATE1": ["2024-01-31 00:00:00", "غير متاح"]})
+        df = pd.DataFrame({"CDATE1": ["2024-01-31 00:00:00", "2024-02-01"]})
         out = prepare_chunk(df, ["CDATE1"])
-        assert list(out["CDATE1"]) == ["2024-01-31", "غير متاح"]
+        assert list(out["CDATE1"]) == ["2024-01-31", "2024-02-01"]
+
+    def test_an_empty_date_cell_stays_empty(self):
+        """الخلية الفاضية "مفيش تاريخ" — مش قيمة غلط ومش خطأ."""
+        df = pd.DataFrame({"CDATE1": ["2024-01-31", ""]})
+        out = prepare_chunk(df, ["CDATE1"])
+        assert list(out["CDATE1"]) == ["2024-01-31", ""]
 
     def test_non_date_columns_are_untouched(self):
         df = pd.DataFrame({"CDAT1": ["2024-01-31 00:00:00"]})
@@ -97,6 +141,93 @@ class TestPrepareChunk:
 
     def test_empty_frame(self):
         assert prepare_chunk(pd.DataFrame(), ["CBR"]).empty
+
+
+class TestDateOrder:
+    """
+    الترتيب بيتحدد من قيم العمود، والقيمة النهائية لازم تكون هي التاريخ الصح.
+
+    الأرقام دي من ملف بنك مصري حقيقي: "05/03/2026" هو 5 مارس مش 3 مايو.
+    """
+
+    def test_day_first_slash_dates_resolve_to_the_right_day(self):
+        df = pd.DataFrame({"VALUE_DATE": ["05/03/2026", "13/03/2026", "31/12/2026"]})
+        out = prepare_chunk(df, ["VALUE_DATE"])
+        assert list(out["VALUE_DATE"]) == ["2026-03-05", "2026-03-13", "2026-12-31"]
+
+    def test_a_day_above_twelve_proves_the_column_is_day_first(self):
+        series = pd.Series(["01/02/2026", "25/02/2026"])
+        assert detect_date_order(series) == DATE_ORDER_DAY_FIRST
+
+    def test_a_month_above_twelve_proves_the_column_is_month_first(self):
+        series = pd.Series(["02/25/2026", "03/01/2026"])
+        assert detect_date_order(series) == DATE_ORDER_MONTH_FIRST
+
+    def test_an_ambiguous_column_is_day_first(self):
+        """كله تحت 13: مفيش دليل، والافتراضي المقصود يوم أولاً."""
+        series = pd.Series(["05/03/2026", "07/04/2026"])
+        assert detect_date_order(series) == DATE_ORDER_DAY_FIRST
+
+    def test_an_ambiguous_column_is_read_the_same_way_in_every_row(self):
+        df = pd.DataFrame({"VALUE_DATE": ["05/03/2026", "07/04/2026"]})
+        out = prepare_chunk(df, ["VALUE_DATE"])
+        assert list(out["VALUE_DATE"]) == ["2026-03-05", "2026-04-07"]
+
+    def test_iso_column_is_detected_as_iso(self):
+        series = pd.Series(["2026-03-05", "2026-12-31"])
+        assert detect_date_order(series) == DATE_ORDER_ISO
+
+    def test_iso_values_are_not_shifted(self):
+        df = pd.DataFrame({"POSTING_DATE": ["2026-03-05", "2026-12-31"]})
+        out = prepare_chunk(df, ["POSTING_DATE"])
+        assert list(out["POSTING_DATE"]) == ["2026-03-05", "2026-12-31"]
+
+    def test_compact_yyyymmdd_is_supported(self):
+        df = pd.DataFrame({"DOC_DATE": ["20260305", "20261231"]})
+        out = prepare_chunk(df, ["DOC_DATE"])
+        assert list(out["DOC_DATE"]) == ["2026-03-05", "2026-12-31"]
+
+    def test_iso_and_day_first_in_one_column_end_up_in_one_format(self):
+        """ملف مختلط: المهم إن العمود مايطلعش بنوعين تاريخ في الآخر."""
+        df = pd.DataFrame({"VALUE_DATE": ["2026-03-05", "13/03/2026"]})
+        out = prepare_chunk(df, ["VALUE_DATE"])
+        assert list(out["VALUE_DATE"]) == ["2026-03-05", "2026-03-13"]
+
+    def test_an_unparseable_value_stops_the_file_and_names_the_value(self):
+        df = pd.DataFrame({"VALUE_DATE": ["05/03/2026", "غير متاح", "مش تاريخ"]})
+        with pytest.raises(DateFormatError) as error:
+            prepare_chunk(df, ["VALUE_DATE"])
+        message = str(error.value)
+        assert "VALUE_DATE" in message
+        assert "غير متاح" in message
+        # الرقم في الرسالة = عدد القيم الغلط، مش عدد صفوف الملف
+        assert "2" in message
+
+    def test_a_nonsense_date_is_not_silently_kept_as_text(self):
+        df = pd.DataFrame({"VALUE_DATE": ["31/02/2026"]})
+        with pytest.raises(DateFormatError):
+            prepare_chunk(df, ["VALUE_DATE"])
+
+    def test_the_order_is_pinned_across_chunks(self):
+        """
+        الدفعة الأولى كلها تحت 13 (ملتبس)، والتانية فيها 25.
+
+        من غير التثبيت، الدفعة الأولى كانت هتتقري يوم أولاً والتانية تتقرر
+        من جديد — القرار بيتاخد مرة واحدة للعمود، والنتيجة واحدة في الدفعتين.
+        """
+        resolved = {}
+        first = prepare_chunk(pd.DataFrame({"VALUE_DATE": ["05/03/2026"]}),
+                              ["VALUE_DATE"], resolved=resolved)
+        second = prepare_chunk(pd.DataFrame({"VALUE_DATE": ["25/03/2026"]}),
+                               ["VALUE_DATE"], resolved=resolved)
+        assert list(first["VALUE_DATE"]) == ["2026-03-05"]
+        assert list(second["VALUE_DATE"]) == ["2026-03-25"]
+        assert resolved == {"VALUE_DATE": DATE_ORDER_DAY_FIRST}
+
+    def test_non_date_columns_never_raise_on_text(self):
+        df = pd.DataFrame({"CNAME": ["غير متاح"]})
+        out = prepare_chunk(df, ["CNAME"])
+        assert list(out["CNAME"]) == ["غير متاح"]
 
 
 class TestRowHashes:
@@ -120,10 +251,41 @@ class TestRowHashes:
         df = pd.DataFrame({"CNO": ["1"]})
         assert compute_row_hashes(df, "TBL_A", ["CNO"]) != compute_row_hashes(df, "TBL_B", ["CNO"])
 
-    def test_null_vs_empty_string_differ(self):
+    def test_null_and_empty_string_are_the_same_value(self):
+        """
+        خلية فاضية وخلية مش موجودة = "مفيش قيمة".
+
+        قبل كده كانوا هاشين مختلفين، فالصف اللي جاي من ملف فيه العمود فاضي
+        وملف تاني العمود نفسه مش موجود كان بيتكتب مرتين.
+        """
         a = pd.DataFrame({"CNO": [None]})
         b = pd.DataFrame({"CNO": [""]})
-        assert compute_row_hashes(a, "T", ["CNO"]) != compute_row_hashes(b, "T", ["CNO"])
+        assert compute_row_hashes(a, "T", ["CNO"]) == compute_row_hashes(b, "T", ["CNO"])
+
+    def test_hash_is_stable_across_different_column_sets(self):
+        """
+        نفس الصف من إطار بعمودين وإطار بعمود واحد، بنفس الـ schema = نفس الهاش.
+
+        ده جوهر الإصلاح: الهاش على أعمدة الوجهة مش على أعمدة الملف.
+        """
+        schema = ["CNO", "CAMT"]
+        two_columns = pd.DataFrame({"CNO": ["1"], "CAMT": [""]})
+        one_column = pd.DataFrame({"CNO": ["1"]})
+        assert (compute_row_hashes(two_columns, "T", ["CNO", "CAMT"], schema=schema)
+                == compute_row_hashes(one_column, "T", ["CNO"], schema=schema))
+
+    def test_schema_order_does_not_matter(self):
+        df = pd.DataFrame({"CNO": ["1"], "CAMT": ["5"]})
+        assert (compute_row_hashes(df, "T", ["CNO", "CAMT"], schema=["CNO", "CAMT"])
+                == compute_row_hashes(df, "T", ["CNO", "CAMT"], schema=["CAMT", "CNO"]))
+
+    def test_a_different_value_in_a_missing_column_still_differs(self):
+        """عمود غايب قيمته "مفيش قيمة" — مش نفس صف فيه مبلغ حقيقي."""
+        schema = ["CNO", "CAMT"]
+        with_amount = pd.DataFrame({"CNO": ["1"], "CAMT": ["5"]})
+        without = pd.DataFrame({"CNO": ["1"]})
+        assert (compute_row_hashes(with_amount, "T", ["CNO", "CAMT"], schema=schema)
+                != compute_row_hashes(without, "T", ["CNO"], schema=schema))
 
     def test_hash_is_sha256_hex(self):
         df = pd.DataFrame({"CNO": ["1"]})
@@ -251,6 +413,29 @@ class TestDuplicateReporting:
         assert "2 صف مطابق اتشال" in text
         # وسطر مختلف لإعادة الاستيراد الآمنة
         assert "إعادة استيراد آمنة" in text
+
+    def test_a_run_that_filtered_rows_is_not_ok(self):
+        """
+        صف اتشال كسطر إعدادات = التشغيل مش ناجح.
+
+        قبل كده filtered_rows مكانش بيتحسب في RunReport.ok، فالتقرير كان
+        بيقول JOB DONE وصفوف حقيقية اتشالت في نفس التشغيل.
+        """
+        report = RunReport("run1")
+        outcome = self._outcome()
+        outcome.filtered_rows = 3
+        report.add(outcome)
+        assert not report.ok
+        assert report.total_filtered == 3
+        text = "\n".join(report.summary_lines())
+        assert "أسطر مش بيانات: 3" in text
+        assert "3 سطر اتشال" in text
+
+    def test_a_clean_run_has_no_filtered_rows(self):
+        report = RunReport("run1")
+        report.add(self._outcome())
+        assert report.ok
+        assert report.total_filtered == 0
 
     def test_no_warning_line_when_nothing_was_dropped(self):
         report = RunReport("run1")

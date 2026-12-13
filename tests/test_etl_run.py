@@ -39,6 +39,116 @@ def _chdir_tmp(tmp_path, monkeypatch):
     return workdir
 
 
+class TestHashAcrossDifferentHeaders:
+    """
+    نفس الصف من ملفين مختلفين في الهيدر لازم يتسجل مرة واحدة.
+
+    الهاش بيتحسب على أعمدة الوجهة (global schema) مش على أعمدة الملف. قبل
+    الإصلاح كان الهاش على أعمدة الملف بس، فالصف اللي جاي من ملف ناقص عمود
+    كان بياخد هاش مختلف والفهرس بيعتبره صف جديد ويكتبه تاني.
+    """
+
+    def test_the_same_row_from_a_file_missing_a_column_is_not_inserted_twice(self, tmp_path):
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        # نفس الصف: CBR=1, CNO=000123. الملف الأول فيه CAMT فاضي، والتاني
+        # العمود نفسه مش موجود.
+        write_csv(folder, "a_full.csv", ["CBR,CNO,CAMT", "1,000123,"])
+        write_csv(folder, "b_short.csv", ["CBR,CNO", "1,000123"])
+
+        target = FakeTarget()
+        orch, messages = make_orchestrator(folder, target)
+        report = orch.run()
+
+        rows = target.data_rows("TBL_Data")
+        assert len(rows) == 1, [r.get("CNO") for r in rows]
+        assert report.total_new == 1
+        assert report.total_already_stored == 1
+        assert report.ok, report.summary_lines()
+
+    def test_a_row_with_a_real_amount_is_still_a_different_row(self, tmp_path):
+        """عمود غايب = "مفيش قيمة" — مش نفس صف فيه مبلغ حقيقي."""
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "a_full.csv", ["CBR,CNO,CAMT", "1,000123,100.50"])
+        write_csv(folder, "b_short.csv", ["CBR,CNO", "1,000123"])
+
+        target = FakeTarget()
+        orch, _messages = make_orchestrator(folder, target)
+        orch.run()
+        assert len(target.data_rows("TBL_Data")) == 2
+
+
+class TestGarbageFilterIsNotSilent:
+    """
+    مسار الفلتر (ملف من غير هيدر معروف) — الشيل بيتعدّ، والتشغيل مابيقولش JOB DONE.
+
+    المسار ده بيتفعّل لما detect_header_row مالقاش أعمدة معروفة، فبنشغّله
+    بالتحكم في الاتنين دول بدل ما نعتمد على شكل ملف معيّن.
+    """
+
+    def _orchestrator_without_headers(self, folder, target, monkeypatch):
+        """
+        أوركستريتور بيتبنى بخريطة أعمدة معروفة، والمرحلة الأولى بتتخطى.
+
+        في الواقع الخريطة بتيجي من ملفات ليها هيدر، والمسار ده بيتفعّل للملف
+        اللي مفيش فيه هيدر معروف. بنحاكي الحالتين مع بعض.
+        """
+        import etl
+
+        orch, messages = make_orchestrator(folder, target)
+
+        def fake_scan():
+            orch.global_schema_map = {"CBR": ""}
+            orch.table_name = "TBL_Data"
+            return True
+
+        monkeypatch.setattr(orch, "_phase_1_global_scan", fake_scan)
+        monkeypatch.setattr(etl, "detect_header_row", lambda frame, known: (None, []))
+        return orch, messages
+
+    def test_a_real_customer_code_in_column_one_is_not_filtered(self, tmp_path, monkeypatch):
+        """
+        العمود الأول فيه أكواد عملاء — مش سطور إعدادات.
+
+        قبل الإصلاح كان أي قيمة فيها "code" أو "0" بتتشال كسطر إعدادات.
+        """
+        import etl
+
+        # ملف عمود واحد: سطر الإعدادات بيوصل كخلية واحدة "d,f" (بعلامات تنصيص
+        # عشان الفاصلة متتقريش كعمود جديد)، وبعده أكواد عملاء حقيقية.
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "no_header.csv", ['"d,f"', "CustomerCode", "CODE123", "1"])
+
+        target = FakeTarget()
+        orch, _messages = self._orchestrator_without_headers(folder, target, monkeypatch)
+
+        report = orch.run()
+
+        assert report.total_filtered == 1          # سطر الإعدادات بس
+        assert report.total_new == 3               # والتلاتة الحقيقيين دخلوا
+        assert len(target.data_rows("TBL_Data")) == 3
+        assert any("أسطر مش بيانات: 1" in line for line in report.summary_lines())
+
+    def test_a_run_that_filtered_rows_does_not_say_job_done(self, tmp_path, monkeypatch):
+        import etl
+
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "no_header.csv", ['"d,f"', "1"])
+
+        target = FakeTarget()
+        orch, messages = self._orchestrator_without_headers(folder, target, monkeypatch)
+
+        report = orch.run()
+
+        assert report.total_filtered == 1
+        assert not report.ok
+        assert not any("🏁 JOB DONE" in m for m in messages)
+        assert any("مشاكل" in m for m in messages)
+
+
 class TestHappyPath:
     def test_imports_rows_and_keeps_leading_zeros(self, tmp_path):
         folder = tmp_path / "Data"
