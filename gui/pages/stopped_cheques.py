@@ -7,7 +7,7 @@ from tkinter import messagebox
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.constants import (
     BG_MAIN, CARD_BG, BOX_BG, TEXT_DARK, TEXT_MUTED,
-    FIB_GOLD, FIB_GREEN, STOP_COLOR,
+    FIB_GOLD, FIB_GREEN, STOP_COLOR, DB_UNAVAILABLE_MESSAGE,
 )
 
 
