@@ -6,6 +6,7 @@
 import logging
 import re
 import threading
+import time
 
 import tkinter as tk
 from tkinter import messagebox
@@ -14,6 +15,7 @@ import pandas as pd
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
+from utils import qualified_table, strip_qualified_name
 
 
 class CancelledCertsPage(LegacyInquiryPage):
@@ -41,6 +43,8 @@ class CancelledCertsPage(LegacyInquiryPage):
         self._results_cache = {}
         self._name_fix_cache = {}
         self._search_token = 0
+        # صلاحية كاش النتائج: أي إلغاء جديد يظهر من غير ما نقفل البرنامج
+        self._cache_ttl_seconds = 300
         self._current_df = pd.DataFrame()
         self._current_page = 0
 
@@ -82,6 +86,14 @@ class CancelledCertsPage(LegacyInquiryPage):
             width=120, height=40, corner_radius=8, command=lambda: execute_search()
         )
         btn_search.pack(side="left", padx=10)
+
+        btn_refresh = ctk.CTkButton(
+            search_inner, text="🔄 تحديث", font=("Segoe UI", 13, "bold"),
+            fg_color=FIB_GOLD, hover_color="#B78F38", text_color="white",
+            width=90, height=40, corner_radius=8,
+            command=lambda: execute_search(force_refresh=True)
+        )
+        btn_refresh.pack(side="left", padx=(0, 10))
 
         # --- رقم العميل ---
         self.ent_canc_cust_no = ctk.CTkEntry(
@@ -161,7 +173,7 @@ class CancelledCertsPage(LegacyInquiryPage):
         # =========================================
         # ⚙️ 4. Search Engine Logic (بدون أي تعديل DB)
         # =========================================
-        def execute_search():
+        def execute_search(force_refresh=False):
             branch_name = self.cmb_canc_branch.get()
             cust_no = self.ent_canc_cust_no.get().strip()
 
@@ -183,15 +195,19 @@ class CancelledCertsPage(LegacyInquiryPage):
 
             clean_branch = str(branch_code).strip()
             clean_cust = str(cust_no).strip()
-
-            # 1. التحقق من الكاش الفوري (لو تم البحث عن نفس العميل من قبل تظهر النتيجة في 0 ثانية)
             cache_key = f"{clean_branch}_{clean_cust}"
-            if cache_key in self._results_cache:
-                on_data_loaded(self._results_cache[cache_key])
-                return
 
+            # رقم الطلب بياخد قبل أي حاجة — حتى لو النتيجة هتتعرض من الكاش،
+            # عشان أي طلب قديم لسه شغال ما يستبدلهاش
             self._search_token += 1
             current_token = self._search_token
+
+            cached = self._results_cache.get(cache_key)
+            if cached is not None and not force_refresh:
+                cached_at, cached_df = cached
+                if (time.time() - cached_at) <= self._cache_ttl_seconds:
+                    on_data_loaded(cached_df, current_token)
+                    return
 
             for widget in self.canc_results_scroll.winfo_children():
                 widget.destroy()
@@ -206,9 +222,9 @@ class CancelledCertsPage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                        raise Exception("مفيش اتصال بقاعدة البيانات. راجع الإعدادات أو جرّب Test Connection.")
 
-                    # 2. جلب اسم الجدول من الكاش المحلي أو كاش التطبيق لتوفير استعلام على TBL_Branches
+                    # 2. جلب اسم الجدول من الكاش المحلي أو كاش التطبيق
                     target_table = mapped_table or self._branch_table_cache.get(clean_branch)
                     if not target_table and hasattr(self, "app"):
                         target_table = getattr(self.app, "branch_table_mapping", {}).get(clean_branch)
@@ -226,16 +242,16 @@ class CancelledCertsPage(LegacyInquiryPage):
                         target_table = str(target_table).strip()
                         self._branch_table_cache[clean_branch] = target_table
 
-                    clean_tbl = target_table if "[" in target_table else f"[dbo].[{target_table}]"
+                    # اسم الجدول بيتحقق منه وياخد quote
+                    clean_tbl = qualified_table(strip_qualified_name(target_table))
 
-                    # 3. توليد احتمالات الأصفار البادئة لضرب أي Index موجود مباشرة بدون دوال SQL
+                    # 3. احتمالات الأصفار البادئة لضرب أي Index موجود
                     branch_variants = list({clean_branch, clean_branch.lstrip('0'), clean_branch.zfill(3)})
                     cust_variants = list({clean_cust, clean_cust.lstrip('0'), clean_cust.zfill(6), clean_cust.zfill(7)})
 
                     c_placeholders = ",".join(["?"] * len(cust_variants))
                     b_placeholders = ",".join(["?"] * len(branch_variants))
 
-                    # استعلام خفيف يسحب أعمدة الشهادات فقط للعميل المحدد
                     sql = f"""
                         SELECT CCER, CNO, CAMT, CDAT1, CNAME, CDAT10
                         FROM {clean_tbl} WITH (NOLOCK)
@@ -246,9 +262,9 @@ class CancelledCertsPage(LegacyInquiryPage):
                     df = pd.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
 
                     if current_token != self._search_token:
-                        return
+                        return  # طلب أحدث بدأ — النتيجة دي مش هتتعرض ولا هتتكاش
 
-                    # 4. فلترة الشهادات الملغاة في البايثون فوراً (أسرع بكتير من LTRIM/RTRIM داخل SQL)
+                    # 4. فلترة الشهادات الملغاة في البايثون
                     if not df.empty:
                         cdat10_clean = df['CDAT10'].astype(str).str.strip().str.replace('.0', '', regex=False)
                         df = df[
@@ -258,10 +274,11 @@ class CancelledCertsPage(LegacyInquiryPage):
                             (cdat10_clean.str.lower() != 'nan')
                         ]
 
-                    # حفظ في الكاش
-                    self._results_cache[cache_key] = df
+                    # الكاش بيتكتب مع وقت القراءة، والطلب الأقدم ما بيكتبش فوق الأحدث
+                    if current_token == self._search_token:
+                        self._results_cache[cache_key] = (time.time(), df)
 
-                    self.after(0, lambda: on_data_loaded(df, current_token))
+                    self.after(0, lambda d=df, t=current_token: on_data_loaded(d, t))
                 except Exception as e:
                     logging.error(f"Error fetching cancelled certificates: {e}")
                     err_msg = str(e)

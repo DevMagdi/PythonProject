@@ -705,26 +705,50 @@ class MainWindow(ctk.CTk):
         qvar.trace_add("write", apply_filter)
         rebuild(values)
 
+    def _db_parts(self):
+        """بيانات الاتصال: من شاشة الإعدادات لو مفتوحة، وإلا من الذاكرة."""
+        def value(entry_name, attr):
+            widget = self._ui("config_page", entry_name)
+            if widget is not None:
+                try:
+                    return widget.get().strip()
+                except Exception:
+                    pass
+            return str(getattr(self, attr, "") or "").strip()
+
+        return {
+            "server": value("ent_server", "server_val"),
+            "database": value("ent_db", "db_val"),
+            "user": value("ent_user", "user_val"),
+            "password": value("ent_pass", "pass_val"),
+        }
+
     def _get_db_connection(self):
-        """إنشاء محرك قاعدة البيانات بالاعتماد على الذاكرة لحماية نسخة سيتركس"""
-    
-        # 1. الجلب الآمن من الذاكرة (بدلاً من الشاشة)
-        server = getattr(self, 'server_val', '')
-        db = getattr(self, 'db_val', '')
-        user = getattr(self, 'user_val', '')
-        pwd = getattr(self, 'pass_val', '')
-    
-        # 2. منع الاتصال لو السيرفر فاضي (عشان نلغي رسالة Windows Auth الفاضية)
-        if not server or server.strip() == "":
+        """
+        محرك قاعدة البيانات، معاد استخدامه (pool) لحد ما بيانات الاتصال تتغير.
+
+        لو الاتصال فشل بيرجع None والسبب في self._db_last_error،
+        فالشاشات تقدر تقول للمستخدم إيه اللي حصل.
+        """
+        parts = self._db_parts()
+        if not parts["server"]:
+            self._db_last_error = "اسم السيرفر فاضي — راجع شاشة الإعدادات."
             return None
+
+        key = (parts["server"], parts["database"], parts["user"], parts["password"])
+        cached = getattr(self, "_engine_cache", None)
+        if cached and cached[0] == key and cached[1] is not None:
+            return cached[1]
+
         db_instance = DatabaseEngine(
-            server=server,
-            database=db,
-            user=user,
-            password=pwd,
+            server=parts["server"],
+            database=parts["database"],
+            user=parts["user"],
+            password=parts["password"],
             logger=getattr(self, 'sys_logger', None)  # عشان اللوج يظهر في الشاشة والملف
         )
-    
+        self._db_last_error = db_instance.last_error
+        self._engine_cache = (key, db_instance.engine)
         return db_instance.engine
 
     def _date_to_yyyymmdd(self, s: str) -> str:
@@ -1078,6 +1102,8 @@ class MainWindow(ctk.CTk):
             # تحديث المتغيرات الداخلية بالقيمة الجديدة
             self.server_val, self.db_val = srv, db_n
             self.user_val, self.pass_val = usr, pwd
+            # الاتصال هيتعمل من جديد بالبيانات الجديدة
+            self._engine_cache = None
     
             if not silent:
                 messagebox.showinfo("Success", "Configuration saved successfully!")
@@ -1086,43 +1112,43 @@ class MainWindow(ctk.CTk):
                 messagebox.showerror("Error", f"Failed to save config: {e}")
 
     def test_conn(self):
-        # دالة الاختبار تعمل من شاشة الكونفيج — الخانات موجودة على الـ page instance
-        ent_server = self._ui("config_page", "ent_server")
-        ent_db = self._ui("config_page", "ent_db")
-        ent_user = self._ui("config_page", "ent_user")
-        ent_pass = self._ui("config_page", "ent_pass")
-        if ent_server is None:
-            return
-    
-        srv = ent_server.get().strip()
-        db_n = ent_db.get().strip()
-        usr = ent_user.get().strip()
-        pwd = ent_pass.get().strip()
-    
+        """اختبار الاتصال: بيقول فشل بصراحة لو المحرك مش اتعمل."""
+        parts = self._db_parts()
+        srv, db_n, usr, pwd = parts["server"], parts["database"], parts["user"], parts["password"]
+
         if hasattr(self, 'sys_logger'):
             self.sys_logger.log(f"🔌 يتم الآن اختبار الاتصال بالسيرفر: [{srv}] قاعدة البيانات: [{db_n}]")
-    
+
         if not srv or not db_n:
             messagebox.showwarning("Missing Info", "Please enter Server and Database name.")
             return
-    
+
         btn_test = self._ui("config_page", "btn_test")
         if btn_test is not None:
             btn_test.configure(state="disabled", text="Connecting...")
-    
+
         def _run_test():
             try:
-                # استخدام None للوجر لأننا عدلناه ليكون اختيارياً في الخطوات السابقة
-                DatabaseEngine(srv, db_n, usr, pwd, logger=None)
-    
-                self.after(0, lambda: messagebox.showinfo("Success", f"Connected to [{db_n}] Successfully! ✅"))
+                db_instance = DatabaseEngine(srv, db_n, usr, pwd, logger=None)
+                ok, message = db_instance.test_connection()
+                if hasattr(self, 'sys_logger'):
+                    self.sys_logger.log(
+                        f"{'OK' if ok else 'FAILED'} اختبار الاتصال: {message}",
+                        "INFO" if ok else "ERROR",
+                    )
+                if ok:
+                    self.after(0, lambda m=message: messagebox.showinfo("Success", m))
+                else:
+                    self.after(0, lambda m=message: messagebox.showerror(
+                        "Connection Failed", "Could not connect:\n" + m))
             except Exception as e:
                 err_msg = str(e)
-                self.after(0, lambda: messagebox.showerror("Connection Failed", f"Could not connect:\n{err_msg}"))
+                self.after(0, lambda m=err_msg: messagebox.showerror(
+                    "Connection Failed", "Could not connect:\n" + m))
             finally:
                 if btn_test is not None:
                     self.after(0, lambda: btn_test.configure(state="normal", text="🔌 Test Connection"))
-    
+
         threading.Thread(target=_run_test, daemon=True).start()
 
     def start_process(self):
@@ -1144,27 +1170,20 @@ class MainWindow(ctk.CTk):
         threading.Thread(target=self.run_engine, daemon=True).start()
 
     def run_engine(self):
-        # استيراد كسول — الوحدتان تحتاجان pyodbc ولا تُستخدمان عند الإقلاع
-        from access_migrator import AccessToSQL
-        from etl import ETLOrchestrator
+        """تشغيل الـ ETL أو ترحيل Access، والحالة النهائية بتعكس النتيجة الحقيقية."""
         try:
+            from access_migrator import AccessToSQL
+            from etl import ETLOrchestrator
+
             path = self.folder_path_var.get()
-    
-            # 3️⃣ الجلب الآمن — الخانات موجودة على شاشة الإعدادات لو انفتحت
-            ent_server = self._ui("config_page", "ent_server")
-            ent_db = self._ui("config_page", "ent_db")
-            ent_user = self._ui("config_page", "ent_user")
-            ent_pass = self._ui("config_page", "ent_pass")
-            srv = ent_server.get().strip() if ent_server is not None else getattr(self, 'server_val', '')
-            db_n = ent_db.get().strip() if ent_db is not None else getattr(self, 'db_val', '')
-            usr = ent_user.get().strip() if ent_user is not None else getattr(self, 'user_val', '')
-            pwd = ent_pass.get().strip() if ent_pass is not None else getattr(self, 'pass_val', '')
-    
+            parts = self._db_parts()
+            srv, db_n, usr, pwd = parts["server"], parts["database"], parts["user"], parts["password"]
+
             # التحقق الآمن من Checkboxes
             chk_append = self._ui("config_page", "chk_append_var")
             is_append = chk_append.get() if chk_append is not None else False
             write_mode = 'append' if is_append else 'replace'
-    
+
             target_tbl = None
             chk_merge = self._ui("config_page", "chk_merge_var")
             ent_merge = self._ui("config_page", "ent_merge_name")
@@ -1173,22 +1192,46 @@ class MainWindow(ctk.CTk):
                 if not target_tbl:
                     self.log_gui("❌ Error: Merge selected but no table name!", "ERROR")
                     return
-    
+
             # تحديد نوع العملية
             radio = self._ui("config_page", "radio_var")
             radio_choice = radio.get() if radio is not None else "Excel/CSV"
-    
+
             if radio_choice == "Access":
                 self.log_gui("🚀 Detected Access Database.")
-                migrator = AccessToSQL(path, srv, db_n, self.log_gui, user=usr, password=pwd)
-                migrator.migrate(mode=write_mode, target_table=target_tbl)
+                migrator = AccessToSQL(path, srv, db_n, self.log_gui,
+                                       user=usr, password=pwd)
+                result = migrator.migrate(mode=write_mode, target_table=target_tbl)
+                if result.ok:
+                    self.log_gui(
+                        f"✅ PROCESS COMPLETED. جداول: {len(result.tables)}، صفوف: {result.total_rows}",
+                        "SUCCESS",
+                    )
+                else:
+                    for line in result.summary_lines():
+                        self.log_gui(line, "ERROR")
+                    self.log_gui(
+                        f"⚠️ PROCESS FINISHED WITH ERRORS. جداول فشلت: {len(result.failed)}",
+                        "ERROR",
+                    )
             else:
                 orch = ETLOrchestrator(srv, db_n, usr, pwd, path, self.log_gui)
-                orch.run()
-    
+                report = orch.run()
+                if report.ok:
+                    self.log_gui(
+                        f"✅ PROCESS COMPLETED. ملفات: {len(report.files)}، "
+                        f"صفوف جديدة: {report.total_new}",
+                        "SUCCESS",
+                    )
+                else:
+                    self.log_gui(
+                        f"⚠️ PROCESS FINISHED WITH ERRORS. ملفات فشلت: {len(report.failed_files)}، "
+                        f"صفوف مرفوضة: {report.total_rejects}",
+                        "ERROR",
+                    )
+
             self.refresh_dashboard_data()
-            self.log_gui("✅ PROCESS COMPLETED.", "SUCCESS")
-    
+
         except Exception as e:
             self.log_gui(f"❌ CRITICAL ERROR: {e}", "ERROR")
         finally:
@@ -1213,16 +1256,21 @@ class MainWindow(ctk.CTk):
         self.after(0, lambda: [log_box.insert("end", f"{msg}\n"), log_box.see("end")])
 
     def load_history_data(self):
+        """آخر 50 سطر من سجل الملفات — ببيانات الاتصال الحقيقية."""
         def _bg_load():
             try:
-                db = DatabaseEngine(self.server_val, self.db_val, logger=EnterpriseLogger(None))
-                with db.engine.connect() as c:
+                engine = self._get_db_connection()
+                if engine is None:
+                    return
+                with engine.connect() as c:
                     rows = c.execute(text(
-                        "SELECT TOP 50 ID, FILE_NAME, ROW_COUNT,STATUS, PROCESSED_AT FROM SYS_FILES_LOG ORDER BY ID DESC")).fetchall()
-                    self.after(0, lambda: self._fill_tree(rows))
-            except:
-                pass
-    
+                        "SELECT TOP 50 ID, FILE_NAME, ROW_COUNT, STATUS, PROCESSED_AT "
+                        "FROM SYS_FILES_LOG ORDER BY ID DESC")).fetchall()
+                self.after(0, lambda r=rows: self._fill_tree(r))
+            except Exception as exc:
+                if hasattr(self, 'sys_logger'):
+                    self.sys_logger.log(f"⚠️ تعذر تحميل سجل الملفات: {exc}", "WARNING")
+
         threading.Thread(target=_bg_load, daemon=True).start()
 
     def _fill_tree(self, rows):
@@ -1231,45 +1279,47 @@ class MainWindow(ctk.CTk):
             return  # الداشبورد غير مفتوحة — لا يوجد جدول للعرض
         tree.delete(*tree.get_children())
         for r in rows:
-            dt = str(r[3])[:19] if r[3] else ""
-            tree.insert("", "end", values=(r[0], r[1], r[2], r[3], dt))
+            # r = (ID, FILE_NAME, ROW_COUNT, STATUS, PROCESSED_AT)
+            processed_at = str(r[4])[:19] if len(r) > 4 and r[4] is not None else ""
+            tree.insert("", "end", values=(r[0], r[1], r[2], r[3], processed_at))
 
     def export_report_excel(self):
         path = filedialog.asksaveasfilename(defaultextension=".xlsx",
                                             filetypes=[("Excel File", "*.xlsx"), ("CSV File", "*.csv")])
-        if not path: return
-    
+        if not path:
+            return
+
         def _do_export():
             try:
-                # Fetch full data
-                db = DatabaseEngine(self.server_val, self.db_val, EnterpriseLogger(None))
+                engine = self._get_db_connection()
+                if engine is None:
+                    messagebox.showerror(
+                        "Export Error",
+                        "مفيش اتصال بقاعدة البيانات:\n" + str(getattr(self, '_db_last_error', '')),
+                    )
+                    return
+
                 query = "SELECT * FROM SYS_FILES_LOG ORDER BY ID DESC"
-    
+
                 if HAS_PANDAS:
-                    # Export using Pandas (Professional Excel)
-                    with db.engine.connect() as conn:
+                    with engine.connect() as conn:
                         df = pd.read_sql(query, conn)
-    
+
                     if path.endswith(".csv"):
                         df.to_csv(path, index=False)
                     else:
                         df.to_excel(path, index=False)
                 else:
-                    # Fallback if pandas is missing (Basic CSV)
-                    with db.engine.connect() as conn:
+                    with engine.connect() as conn:
                         result = conn.execute(text(query))
                         with open(path, "w", newline="", encoding="utf-8") as f:
                             writer = csv.writer(f)
                             writer.writerow(result.keys())
                             writer.writerows(result.fetchall())
-    
-                messagebox.showinfo("Export Success", f"Report exported successfully to:\n{path}")
+
+                messagebox.showinfo("Export Success", "Report exported successfully to:\n" + path)
             except Exception as e:
                 messagebox.showerror("Export Error", f"Failed to export: {e}")
-    
+
         threading.Thread(target=_do_export, daemon=True).start()
 
-# ✅ التوافق مع الكود القديم: main.py يستورد FGSApp من حزمة gui
-FGSApp = MainWindow
-
-__all__ = ["MainWindow", "FGSApp", "MENU_STRUCTURE"]
