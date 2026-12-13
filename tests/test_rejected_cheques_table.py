@@ -48,3 +48,12 @@ def test_the_amounts_stay_numbers_for_the_totals_row():
     assert '"balance": balance' in source
     assert "float(row['MAMT1'])" in source
     assert "float(row['MBAL'])" in source
+
+
+def test_a_negative_balance_colours_the_row():
+    """رصيد سالب = صف أحمر. مافيش أي إشارة تانية اتخترعت."""
+    source = _source()
+    assert '"negative": {"foreground": "#DC2626"}' in source
+    assert "row_style=balance_row_style" in source
+    assert 'negative_row_style(row, "balance")' in source
+    assert "from gui.table_model import DATE, MONEY, TEXT, column, negative_row_style" in source
