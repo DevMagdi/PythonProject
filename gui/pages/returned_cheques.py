@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 import page_errors
 import screen_queries
+from gui import query_cap
 
 from gui import branch_loader
 from gui.constants import *
@@ -187,7 +188,13 @@ class ReturnedChequesPage(LegacyInquiryPage):
                     cust_str = cust_no.strip()
 
                     def _read(sql_text, params):
-                        return pd.read_sql(text(sql_text), engine, params=params)
+                        # سقف على السيرفر: من غير TOP عميل عنده 200 ألف شيك
+                        # بيتسحب كله في الذاكرة. الصفوف الزيادة بتتقص هنا،
+                        # والشاشة بتقول «معروض أول N» بدل ما تسكت.
+                        capped_sql, did_cap = query_cap.capped(sql_text)
+                        frame = pd.read_sql(text(capped_sql), engine, params=params)
+                        frame, self._rows_more = query_cap.shown_rows(frame, was_capped=did_cap)
+                        return frame
 
                     # اسم العميل + الشيكات — المنطق كله في screen_queries (قابل للاختبار)
                     fetched_client_name, df = screen_queries.load_returned_cheques(
@@ -349,5 +356,5 @@ class ReturnedChequesPage(LegacyInquiryPage):
                 empty_text="لا توجد شيكات مرتجعة لهذا العميل",
             )
             self.cheque_table.pack(fill="x", padx=10, pady=(0, 10))
-            self.cheque_table.set_rows(table_rows)
+            self.cheque_table.set_rows(table_rows, more=getattr(self, "_rows_more", False))
             self._timing_rows = len(table_rows)
