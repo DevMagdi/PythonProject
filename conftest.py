@@ -18,7 +18,9 @@ def _shared_mask_key(tmp_path):
     الاختبارات بتشتغل بمفتاح مشترك مؤقت، فالسلوك اللي بتختبره هو سلوك التثبيت
     الحقيقي (بصمة HMAC) مش حالة "مفيش مفتاح".
     """
-    key_path = str(tmp_path / "mask_key.bin")
+    share = tmp_path / "conftest_share"
+    share.mkdir(exist_ok=True)
+    key_path = str(share / "mask_key.bin")
     with open(key_path, "wb") as handle:
         handle.write(b"test-key-" + b"k" * 24)
     audit_log.reset_mask_key_cache(key_path)

@@ -1142,19 +1142,25 @@ class GLInquiryPage(LegacyInquiryPage):
                 table_sql = qualified_table(strip_qualified_name(target_table))
 
                 params = {"sgl": target_sgl, "ssubb": target_ssubb}
+                # الشروط نصوص صريحة في الكود — مفيش أي قيمة بتتحط في نص الاستعلام،
+                # كل القيم parameters مربوطة
                 base_where = "AGL = :sgl AND ASB = :ssubb"
                 if target_curr_code is not None:
-                    base_where += " AND ACUR = :cur"
+                    base_where = "AGL = :sgl AND ASB = :ssubb AND ACUR = :cur"
                     params["cur"] = target_curr_code
 
                 # 4. حركات الفترة — مفيش أي رصيد: كل صف حركة بنوعها (إضافة/خصم) ومبلغها
                 main_params = dict(params)
                 main_where = base_where
+                if date_from and date_to:
+                    main_where = base_where + " AND ADATM >= :dfrom AND ADATM <= :dto"
+                elif date_from:
+                    main_where = base_where + " AND ADATM >= :dfrom"
+                elif date_to:
+                    main_where = base_where + " AND ADATM <= :dto"
                 if date_from:
-                    main_where += " AND ADATM >= :dfrom"
                     main_params["dfrom"] = date_from
                 if date_to:
-                    main_where += " AND ADATM <= :dto"
                     main_params["dto"] = date_to
 
                 main_query = f"""

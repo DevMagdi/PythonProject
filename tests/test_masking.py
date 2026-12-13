@@ -78,22 +78,23 @@ def test_the_admin_creates_the_key_and_it_is_readable_by_the_group(key_path):
 
 
 def test_a_normal_user_never_creates_a_second_key(tmp_path):
-    """مجلد الشير مش قابل للكتابة: مفيش مفتاح بديل، وفيه تحذير واضح."""
-    share = tmp_path / "read_only_share"
-    share.mkdir()
-    os.chmod(share, 0o555)  # المستخدم العادي مالوش صلاحية كتابة على الشير
-    try:
-        audit_log.reset_mask_key_cache(str(share / audit_log.MASK_KEY_FILENAME))
+    """
+    الشير مش قابل للكتابة: مفيش مفتاح بديل، وفيه تحذير واضح.
 
-        path, status = audit_log.ensure_mask_key(create=True)
+    بنحاكي "مش قابل للكتابة" بمسار أبوه ملف (مستحيل على ويندوز ولينكس)، مش
+    بـ os.chmod: على ويندوز chmod على مجلد مابيعملش حاجة والاختبار كان هيفشل.
+    """
+    blocker = tmp_path / "not_a_directory"
+    blocker.write_text("x", encoding="utf-8")
+    audit_log.reset_mask_key_cache(str(blocker / audit_log.MASK_KEY_FILENAME))
 
-        assert status == "missing"
-        assert not os.path.exists(path)
-        assert audit_log.mask_value("Mohamed") == "text(7):nokey"
-        assert "الأدمن" in audit_log.mask_key_warning()
-    finally:
-        os.chmod(share, 0o755)
-        audit_log.reset_mask_key_cache(None)
+    path, status = audit_log.ensure_mask_key(create=True)
+
+    assert status in {"missing", "unreadable"}
+    assert not os.path.exists(path)
+    assert audit_log.mask_value("Mohamed") == "text(7):nokey"
+    assert "الأدمن" in audit_log.mask_key_warning()
+    audit_log.reset_mask_key_cache(None)
 
 
 def test_a_short_key_file_is_refused(key_path):
@@ -235,13 +236,58 @@ def test_an_unreadable_share_still_points_the_key_at_the_share(monkeypatch):
     """الشير متعرف عليه بس مش مقروء: المفتاح بيتدور عليه في الشير مش جنب البرنامج."""
     import config_store
 
+    share_config = os.path.join(os.sep, "mnt", "share", "FGS", "config.json")
     monkeypatch.setattr(
         config_store, "resolve_config_source",
         lambda *a, **k: config_store.ConfigSource(
-            "fallback", "/install/config.json", r"\\fileserver\share\FGS\config.json"))
+            "fallback", os.path.join(os.sep, "install", "config.json"), share_config))
     audit_log.reset_mask_key_cache(None)
 
     assert audit_log.mask_key_path() == os.path.join(
-        os.path.dirname(os.path.abspath(r"\\fileserver\share\FGS\config.json")),
-        audit_log.MASK_KEY_FILENAME)
+        os.path.dirname(share_config), audit_log.MASK_KEY_FILENAME)
+    audit_log.reset_mask_key_cache(None)
+
+
+# --------------------------------------------------------------------------
+# R2a: مفيش مفتاح في مسار نسبي ولا جنب الكود
+# --------------------------------------------------------------------------
+def test_a_relative_share_path_never_gets_a_key(monkeypatch, tmp_path):
+    """المسار النسبي بيتحسب من مجلد التشغيل — ودي كانت الثغرة اللي عملت مفتاح جنب الكود."""
+    monkeypatch.setattr(audit_log, "shared_config_dir", lambda: "share/FGS")
+    audit_log.reset_mask_key_cache(None)
+    monkeypatch.chdir(tmp_path)
+
+    assert audit_log.mask_key_path() is None
+    path, status = audit_log.ensure_mask_key(create=True)
+
+    assert path is None and status == "no_shared_config"
+    assert not (tmp_path / audit_log.MASK_KEY_FILENAME).exists()
+    assert "مسار شير صالح" in audit_log.mask_key_warning()
+    audit_log.reset_mask_key_cache(None)
+
+
+def test_the_program_folder_is_never_used_for_the_key(monkeypatch):
+    """الكتابة جنب البرنامج ممنوعة على سيتركس — حتى لو المسار جه منها."""
+    import app_paths
+
+    monkeypatch.setattr(audit_log, "shared_config_dir", lambda: app_paths.install_dir())
+    audit_log.reset_mask_key_cache(None)
+
+    assert audit_log.mask_key_path() is None
+    assert audit_log.ensure_mask_key(create=True) == (None, "no_shared_config")
+    audit_log.reset_mask_key_cache(None)
+
+
+def test_the_startup_report_says_the_share_path_is_wrong(monkeypatch, tmp_path):
+    """configure() بيبلّغ بالتحذير، ومبينشئش مفتاح في أي مكان محلي."""
+    monkeypatch.setattr(audit_log, "shared_config_dir", lambda: "share/FGS")
+    audit_log.reset_mask_key_cache(None)
+    monkeypatch.chdir(tmp_path)
+    logger = FakeLogger()
+
+    warning = audit_log.report_mask_key_warning(logger)
+
+    assert "مسار شير صالح" in warning
+    assert logger.steps and logger.steps[0]["status"] == "WARNING"
+    assert not (tmp_path / audit_log.MASK_KEY_FILENAME).exists()
     audit_log.reset_mask_key_cache(None)
