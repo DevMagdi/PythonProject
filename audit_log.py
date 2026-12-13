@@ -506,6 +506,22 @@ class FileSink:
             return written
 
 
+def _already_exists_error(exc):
+    """
+    الخطأ ده معناه "الجدول اتعمل من حد تاني في نفس اللحظة"؟
+
+    SQL Server بيرمي 2714 (There is already an object named ...) أو 1913، وأحياناً
+    رسالة "already an object named" جوه نص الاستثناء.
+    """
+    text_exc = str(exc)
+    if "already an object named" in text_exc:
+        return True
+    for marker in ("2714", "1913"):
+        if marker in text_exc:
+            return True
+    return False
+
+
 class SqlSink:
     """جدول السجل المركزي في SQL Server."""
 
@@ -603,14 +619,27 @@ class SqlSink:
         with _audit_write_guard():
             try:
                 from sqlalchemy import text
-                with self.engine.begin() as conn:
-                    conn.execute(text(sql))
-                self.ready = True
-                self._record_success()
-                return True
             except Exception as exc:
                 self._record_failure(exc)
                 return False
+
+            # مستخدمين على نفس السيرفر بيوصلوا هنا في نفس اللحظة على جدول لسه
+            # مش موجود: الاتنين بيعدّوا فحص OBJECT_ID، وواحد بس بينجح في
+            # CREATE واللي بعده بياخد "already an object named". ده مش فشل —
+            # الجدول موجود بالفعل. محاولة تانية واحدة بتحوّل السباق لنجاح.
+            for attempt in (1, 2):
+                try:
+                    with self.engine.begin() as conn:
+                        conn.execute(text(sql))
+                    self.ready = True
+                    self._record_success()
+                    return True
+                except Exception as exc:
+                    if attempt == 1 and _already_exists_error(exc):
+                        continue
+                    self._record_failure(exc)
+                    return False
+            return False
 
     def purge(self, retention_days=30):
         """حذف السجلات الأقدم من المدة المتفق عليها (حد أقصى لحجم الجدول)."""
