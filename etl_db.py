@@ -13,6 +13,7 @@ etl_db — كل تعامل مع SQL Server الخاص بالـ ETL في مكان
 - أي فشل بيرمي استثناء، ومفيش مكان بيكتم الخطأ ويسجل نجاح.
 """
 import datetime
+import os
 import time
 
 from sqlalchemy import text
@@ -24,6 +25,9 @@ from utils import quote_identifier
 
 # عدد محاولات إعادة التنفيذ عند تعارض مؤقت (deadlock أو إن كائن اتعمل في نفس اللحظة)
 RETRY_ATTEMPTS = 3
+# التشغيل اللي مافيهوش أي نشاط للمدة دي بيتقفل أوتوماتيك (جلسة اتقطعت)
+STALE_RUN_IDLE_MINUTES = max(5, int(os.getenv("FGB_STALE_RUN_MINUTES", "30")))
+
 RETRY_BACKOFF_SECONDS = 0.2
 
 
@@ -80,6 +84,34 @@ def column_label_upsert_sql(labels_table):
         IF @@ROWCOUNT = 0
             INSERT INTO {labels_table} (DESTINATION, COLUMN_NAME, LABEL_AR, UPDATED_AT)
             VALUES (:destination, :column, :label, :ts);
+    """
+
+
+def stale_run_sweep_sql(runs_table="SYS_RUNS", files_table="SYS_FILES_LOG"):
+    """
+    جملة واحدة بتقفل التشغيلات المعلّقة اللي صاحبها مشي.
+
+    على سيتركس الجلسة بتتقطع (VPN، قفل الشاشة، restart) والسطر بيفضل RUNNING
+    للأبد لأن اللي بيكتب FINISHED_AT هو نفس العملية اللي اتقتلت.
+
+    «آخر علامة حياة» = وقت بداية التشغيل أو وقت آخر ملف اتسجل فيه، أيهما أحدث.
+    مافيش عمود heartbeat جديد: القرار ده مقصود عشان مانعملش أي DDL على قاعدة
+    فيها داتا.
+    """
+    # أسماء الجداول بتتحقق زي أي اسم جدول بيدخل نص SQL
+    runs_table = safe_table(runs_table)
+    files_table = safe_table(files_table)
+    return f"""
+        UPDATE {runs_table}
+           SET STATUS = 'ABANDONED', FINISHED_AT = GETDATE(),
+               SUMMARY = 'الجلسة اتقطعت قبل ما التشغيل يخلص (اتقفل أوتوماتيك)'
+         WHERE STATUS = 'RUNNING'
+           AND STARTED_AT < DATEADD(minute, -:idle_minutes, GETDATE())
+           AND NOT EXISTS (
+                SELECT 1 FROM {files_table} f
+                 WHERE f.RUN_ID = {runs_table}.RUN_ID
+                   AND f.PROCESSED_AT > DATEADD(minute, -:idle_minutes, GETDATE())
+           )
     """
 
 
@@ -367,6 +399,12 @@ class SqlTarget:
     # السجل
     # --------------------------------------------------------
     def start_run(self, run_id, root_folder, destination):
+        # أول حاجة: اقفل التشغيلات اللي صاحبها مشي (جلسة سيتركس اتقطعت)
+        try:
+            self.sweep_stale_runs()
+        except Exception as exc:      # noqa: BLE001 - التنضيف مش يستاهل يفشّل تشغيل
+            if getattr(self, "logger", None):
+                self.logger.log(f"⚠️ تعذر تنضيف التشغيلات المعلّقة: {exc}", "WARNING")
         with self.engine.begin() as conn:
             conn.execute(text(f"""
                 INSERT INTO {self.RUNS_TABLE} (RUN_ID, ROOT_FOLDER, DESTINATION, STATUS)
@@ -384,6 +422,21 @@ class SqlTarget:
                 "run_id": run_id, "status": status, "new": int(total_new),
                 "rejects": int(total_rejects), "summary": str(summary)[:2000],
             })
+
+    def sweep_stale_runs(self, idle_minutes=STALE_RUN_IDLE_MINUTES):
+        """
+        يقفل التشغيلات اللي فضلت RUNNING من غير أي نشاط لمدة `idle_minutes`.
+
+        بيرجّع عدد التشغيلات اللي اتقفلت. بيتنادى عند بداية أي تشغيل جديد،
+        فالشاشة مابتفضلش تعرض «شغال» لتشغيل صاحبه مشي من ساعات.
+        """
+        idle = max(1, int(idle_minutes))
+        with self.engine.begin() as conn:
+            result = conn.execute(
+                text(stale_run_sweep_sql(self.RUNS_TABLE, self.FILES_LOG_TABLE)),
+                {"idle_minutes": idle},
+            )
+            return int(result.rowcount or 0)
 
     def record_file(self, run_id, file_name, status, row_count, reject_count, message=""):
         with self.engine.begin() as conn:
