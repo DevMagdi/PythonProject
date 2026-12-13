@@ -79,7 +79,7 @@ class ETLOrchestrator:
             # نفتح الملف ونضيف فيه السطر الجديد (a = append)
             with open(log_path, "a", encoding="utf-8") as f:
                 f.write(f"[{timestamp}] [{level}] {msg}\n")
-        except Exception as e:
+        except Exception:
             pass  # نتجاهل الخطأ لو مقدرش يكتب عشان ميوقفش البرنامج
 
     def _enable_fast_execution(self, engine):
@@ -175,11 +175,13 @@ class ETLOrchestrator:
             return pd.read_csv(file_path, engine='python',
                                on_bad_lines=self._bad_line_handler(rejects), **kwargs)
         except TypeError:
-            # نسخة pandas قديمة مابتدعمش callable — بنعدّ السطور المتخطاة كإجمالي
-            reader = pd.read_csv(file_path, on_bad_lines='skip', **kwargs)
-            if rejects is not None:
-                rejects.add(1, "نسخة pandas قديمة: سطور تالفة اتخطت بدون تفصيل")
-            return reader
+            # نسخة pandas قديمة مابتدعمش callable: بنقرأ مع تخطي، وبنقول بصراحة
+            # إن عدّ السطور التالفة مش متاح على النسخة دي (بدل ما نعدّها غلط)
+            self._log(
+                "⚠️ نسخة pandas قديمة: السطور التالفة هتتخطى بدون عدّ. حدّث pandas لـ 2.1 أو أحدث.",
+                "WARNING",
+            )
+            return pd.read_csv(file_path, on_bad_lines='skip', **kwargs)
 
     @staticmethod
     def _bad_line_handler(rejects):

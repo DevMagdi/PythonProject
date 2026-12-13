@@ -111,8 +111,11 @@ def pick_sql_driver(drivers, preferred=DEFAULT_SQL_DRIVER):
 
 def check_tk():
     """Tk مطلوب لفتح الواجهة."""
+    import importlib
     try:
-        import tkinter  # noqa: F401
+        if importlib.util.find_spec("tkinter") is None:
+            raise ImportError("tkinter مش موجود")
+        import tkinter  # noqa: F401  (لازم نتأكد إنه بيفتح فعلاً مش بس موجود)
         return None
     except Exception as exc:
         return f"Tk مش متاح في نسخة بايثون دي ({exc}). ثبّت tkinter."

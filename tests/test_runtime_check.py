@@ -1,7 +1,5 @@
 # -*- coding: utf-8 -*-
 """اختبارات فحص البيئة واختيار درايفر SQL."""
-import pytest
-
 import runtime_check
 from runtime_check import (
     check_python_version,
