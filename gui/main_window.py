@@ -9,6 +9,7 @@ MainWindow — النافذة الرئيسية للتطبيق (كانت FGSApp �
 - إدارة الترخيص / Security Monitor / Exposure للعمليات الخلفية.
 - الوصول المشترك لقاعدة البيانات (_get_db_connection) وتحميل الفروع (nuwairy_load_branches).
 """
+import contextlib
 import csv
 import importlib
 import json
@@ -29,6 +30,13 @@ from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS,
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
 from utils import EnterpriseLogger
 from database import DatabaseEngine
+
+import app_paths
+import config_store
+from audit_log import (
+    LEVEL_ERROR, LEVEL_STEP, LEVEL_WARN, configure as configure_audit,
+    current_context, get_step_logger, mask_value,
+)
 
 # ========================================================
 # 🗂️ MENU_STRUCTURE — المصدر الوحيد لقائمة السايد بار
@@ -96,6 +104,25 @@ class MainWindow(ctk.CTk):
         # 📝 1. تهيئة دفتر التسجيل أولاً
         self.sys_logger = EnterpriseLogger()
         self.sys_logger.log("✅ تم فتح البرنامج وبدء جلسة جديدة.")
+
+        # 🗄️ 2. السجل المركزي (كل خطوة في كل شاشة) + مصدر الإعدادات
+        self.shared_config = config_store.SharedConfig.load()
+        self.user_settings = config_store.UserSettings.load()
+        self.effective = config_store.effective_settings(self.shared_config, self.user_settings)
+        try:
+            self.audit = configure_audit(audit_settings=self.effective.get("audit"))
+        except Exception:
+            self.audit = get_step_logger()
+        self.audit.step(
+            screen="startup",
+            step="open",
+            description="بدء جلسة جديدة | " + self.shared_config.source.describe(),
+            status="OK" if self.shared_config.source.ok else "ERROR",
+            level=LEVEL_STEP if self.shared_config.source.ok else LEVEL_WARN,
+            detail="; ".join(self.shared_config.source.warnings) or None,
+        )
+        if self.user_settings.load_error:
+            self.sys_logger.log(f"⚠️ إعدادات المستخدم: {self.user_settings.load_error}", "WARNING")
 
         # Window Setup
         self.title("Faisal Islamic Bank | Data Integration Hub")
@@ -167,6 +194,11 @@ class MainWindow(ctk.CTk):
         if hasattr(self, 'sys_logger'):
             self.sys_logger.log(f"🔄 المستخدم انتقل إلى شاشة: {name}")
 
+        # 🧭 كل خطوة على كل شاشة: التنقل نفسه بيتسجل، والسياق بيتبعت مع أي SQL بعد كده
+        if hasattr(self, 'audit'):
+            self.audit.set_screen(name)
+            self.audit.step(screen=name, step="navigate", description=f"فتح شاشة [{name}]")
+
         # 1. إخفاء كل الصفحات الحالية
         for page in self.pages.values():
             page.pack_forget()
@@ -203,11 +235,94 @@ class MainWindow(ctk.CTk):
         try:
             module = importlib.import_module(module_path)
             page_class = getattr(module, class_name)
-            return page_class(self.content_area, app=self)
+            page = page_class(self.content_area, app=self)
+            self._instrument_page(page_key, page)
+            return page
         except Exception as exc:
             logging.exception("فشل إنشاء الشاشة %s", page_key)
+            if hasattr(self, 'audit'):
+                self.audit.step(screen=page_key, step="open", description=f"تعذر فتح الشاشة [{page_key}]",
+                                status="ERROR", level=LEVEL_ERROR, detail=str(exc))
             messagebox.showerror("خطأ", f"تعذر فتح الشاشة [{page_key}]:\n{exc}")
             return None
+
+    # ========================================================
+    # 🗄️ تسجيل خطوات كل شاشة — من غير تعديل ملفات الشاشات
+    # ========================================================
+    def _instrument_page(self, page_key, page):
+        """
+        يلف دوال الشاشة المشتركة (on_search / on_show / run_async) عشان كل خطوة
+        تتسجل بوصفها، وأي SQL بيتنفذ في الخلفية ياخد سياق الشاشة والخطوة الصح.
+        """
+        audit = getattr(self, "audit", None)
+        if audit is None or page is None:
+            return page
+
+        original_search = getattr(page, "on_search", None)
+        if callable(original_search) and not getattr(page, "_fgs_search_instrumented", False):
+            def logged_search(*args, _original=original_search, _key=page_key, **kwargs):
+                description = f"بحث في شاشة [{_key}] " + self._describe_search_inputs(page)
+                started = time.perf_counter()
+                # رقم ربط واحد بيجمع: الكليك -> الخطوة -> كل جملة SQL -> النتيجة
+                with audit.action_scope(_key, "search", description):
+                    with audit.step_scope(_key, "search", description):
+                        try:
+                            result = _original(*args, **kwargs)
+                        except Exception as exc:
+                            audit.step(screen=_key, step="search", description=description,
+                                       status="ERROR", level=LEVEL_ERROR, detail=str(exc),
+                                       duration_ms=int((time.perf_counter() - started) * 1000))
+                            raise
+                        audit.step(screen=_key, step="search", description=description,
+                                   status="OK", duration_ms=int((time.perf_counter() - started) * 1000))
+                        return result
+
+            page.on_search = logged_search
+            page._fgs_search_instrumented = True
+
+        original_show = getattr(page, "on_show", None)
+        if callable(original_show):
+            def logged_show(*args, _original=original_show, _key=page_key, **kwargs):
+                with audit.step_scope(_key, "show", f"عرض شاشة [{_key}]"):
+                    return _original(*args, **kwargs)
+
+            page.on_show = logged_show
+
+        original_run_async = getattr(page, "run_async", None)
+        if callable(original_run_async):
+            def logged_run_async(work, on_success, _original=original_run_async):
+                context = current_context()
+                screen = audit.current_screen()
+                step = (context.step if context is not None else None) or "search"
+                correlation = audit.current_correlation()
+
+                def contextual_work():
+                    # الخيط الجديد بياخد نفس الشاشة والخطوة ورقم الربط
+                    with audit.step_scope(screen, step, None, correlation_id=correlation):
+                        return work()
+
+                return _original(contextual_work, on_success)
+
+            page.run_async = logged_run_async
+        return page
+
+    @staticmethod
+    def _describe_search_inputs(page):
+        """وصف مدخلات البحث بأسماء الحقول وقيم مقنّعة (مفيش أرقام حسابات في اللوج)."""
+        parts = []
+        try:
+            for name, widget in list(vars(page).items()):
+                if not isinstance(widget, ctk.CTkEntry):
+                    continue
+                try:
+                    value = widget.get().strip()
+                except Exception:
+                    continue
+                if value:
+                    parts.append(f"{name}={mask_value(value)}")
+        except Exception:
+            return ""
+        return ("| " + " ".join(parts)) if parts else ""
 
     def _page_attr(self, page_key, attr, default=None):
         """Attribute من داخل صفحة — يرجع default لو الصفحة لم تُنشأ بعد (Lazy Loading)."""
@@ -281,6 +396,14 @@ class MainWindow(ctk.CTk):
         status_color = FIB_GREEN if getattr(self, 'lic_data', {}).get("active") else COLOR_RED_ALERT
         status_text = "ACTIVE LICENSE" if getattr(self, 'lic_data', {}).get("active") else "INACTIVE / DEMO"
 
+        # 🗂️ مصدر الإعدادات — لازم يبان للمستخدم: مشترك ولا نسخة بديلة محلية
+        self.lbl_config_source = ctk.CTkLabel(
+            self.sidebar, text="CONFIG: ...", font=("Segoe UI", 9, "bold"), text_color="#64748B",
+            justify="center", wraplength=240,
+        )
+        self.lbl_config_source.grid(row=10, column=0, padx=10, pady=(4, 0), sticky="ew")
+        self._refresh_config_status()
+
         info_card = ctk.CTkFrame(self.sidebar, fg_color="#F8F9FA", corner_radius=10, border_width=1,
                                  border_color="#E0E0E0")
         info_card.grid(row=11, column=0, padx=10, pady=(10, 5), sticky="ew")
@@ -345,6 +468,12 @@ class MainWindow(ctk.CTk):
     def on_closing(self):
         """دالة الإغلاق الآمن لقتل أي عمليات في الخلفية"""
         self.sys_logger.log("🛑 جاري إغلاق النظام...")
+        try:
+            if hasattr(self, "audit"):
+                self.audit.step(screen="startup", step="close", description="إغلاق البرنامج")
+                self.audit.flush(timeout=2.0)  # نكتب آخر السجلات قبل الخروج
+        except Exception:
+            pass
         self.destroy()
         sys.exit(0)  # يغلق كافة الـ Threads المتبقية
 
@@ -761,6 +890,25 @@ class MainWindow(ctk.CTk):
         )
         self._db_last_error = db_instance.last_error
         self._engine_cache = (key, db_instance.engine)
+
+        # 🗄️ ربط السجل المركزي بالمحرك: كل جملة SQL على الشاشات بتتسجل تلقائياً
+        if db_instance.engine is not None:
+            try:
+                self.audit = configure_audit(
+                    engine=db_instance.engine,
+                    audit_settings=(self.effective or {}).get("audit") if hasattr(self, "effective") else None,
+                )
+                self.audit.step(screen=self.audit.current_screen(), step="db_connect",
+                                description=f"اتصال قاعدة البيانات [{parts['database'] or '?'}] ناجح",
+                                status="OK")
+            except Exception as exc:
+                logging.warning("تعذر تجهيز السجل المركزي: %s", exc)
+        else:
+            if hasattr(self, "audit"):
+                self.audit.step(screen=self.audit.current_screen(), step="db_connect",
+                                description="فشل الاتصال بقاعدة البيانات",
+                                status="ERROR", level=LEVEL_ERROR,
+                                detail=self._db_last_error)
         return db_instance.engine
 
     def _date_to_yyyymmdd(self, s: str) -> str:
@@ -1046,42 +1194,58 @@ class MainWindow(ctk.CTk):
         if p: self.folder_path_var.set(p)
 
     def load_config_from_json(self):
-        config_path = get_config_path("config.json")
-    
-        if os.path.exists(config_path):
-            try:
-                with open(config_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-    
-                    if "database" in data:
-                        self.server_val = data["database"].get("server", "")
-                        self.db_val = data["database"].get("db_name", "")
-                        self.user_val = data["database"].get("user", "")
-                        self.pass_val = data["database"].get("password", "")
-    
-                    if "app_settings" in data:
-                        self.folder_path_var.set(data["app_settings"].get("root_folder", ""))
-    
-                # 1️⃣ استكمال تحديث الواجهة بالكامل (بشرط وجود العنصر على شاشة الإعدادات)
-                for ent, val in (("ent_server", getattr(self, 'server_val', '')),
-                                 ("ent_db", getattr(self, 'db_val', '')),
-                                 ("ent_user", getattr(self, 'user_val', '')),
-                                 ("ent_pass", getattr(self, 'pass_val', ''))):
-                    widget = self._ui("config_page", ent)
-                    if widget is not None:
-                        widget.delete(0, "end")
-                        widget.insert(0, val)
-    
-            except Exception as e:
-                print(f"Error loading config: {e}")
+        """
+        تحميل الإعدادات: الكونفج المشترك (قراءة فقط) + إعدادات المستخدم.
+
+        مفيش كتابة في مجلد البرنامج هنا — القراءة بس.
+        """
+        try:
+            self.shared_config = config_store.SharedConfig.load()
+            self.user_settings = config_store.UserSettings.load()
+            self.effective = config_store.effective_settings(self.shared_config, self.user_settings)
+        except Exception as e:
+            print(f"Error loading config: {e}")
+            return
+
+        database = self.effective.get("database", {})
+        self.server_val = database.get("server", "")
+        self.db_val = database.get("db_name", "")
+        self.user_val = database.get("user", "")
+        self.pass_val = database.get("password", "")
+        try:
+            self.folder_path_var.set(self.effective.get("root_folder", ""))
+        except Exception:
+            pass
+
+        # 1️⃣ تحديث الواجهة بالكامل (بشرط وجود العنصر على شاشة الإعدادات)
+        for ent, val in (("ent_server", self.server_val),
+                         ("ent_db", self.db_val),
+                         ("ent_user", self.user_val),
+                         ("ent_pass", self.pass_val)):
+            widget = self._ui("config_page", ent)
+            if widget is not None:
+                try:
+                    widget.delete(0, "end")
+                    widget.insert(0, val)
+                except Exception:
+                    pass
+
+        self._refresh_config_status()
 
     def save_config(self, silent=False):
-        if hasattr(self, 'sys_logger'):
-            self.sys_logger.log(f"💾 تم حفظ إعدادات جديدة -> المسار: {self.folder_path_var.get()}")
-    
-        config_path = get_config_path("config.json")
-    
-        # 2️⃣ الجلب الآمن: لو الخانة موجودة على شاشة الإعدادات خذ منها، وإلا القيمة من المتغير
+        """
+        حفظ الإعدادات — بقاعدتين:
+
+        - بيانات الاتصال في الكونفج المشترك: الأدمن بس هو اللي بيحفظها.
+        - مسار مجلد المصدر (ومفتاح الترخيص لو مفيش مفتاح مشترك): إعدادات المستخدم.
+
+        البرنامج ميكتبش في مجلد التثبيت أبداً، ومبيكسرش لو المستخدم مالوش صلاحية
+        على الـ share — بيقول له بصراحة إيه اللي اتحفظ وإيه اللي محتاج أدمن.
+        """
+        shared = getattr(self, "shared_config", None) or config_store.SharedConfig.load()
+        user = getattr(self, "user_settings", None) or config_store.UserSettings.load()
+        audit = getattr(self, "audit", None)
+
         ent_server = self._ui("config_page", "ent_server")
         ent_db = self._ui("config_page", "ent_db")
         ent_user = self._ui("config_page", "ent_user")
@@ -1090,38 +1254,104 @@ class MainWindow(ctk.CTk):
         db_n = ent_db.get().strip() if ent_db is not None else getattr(self, 'db_val', '')
         usr = ent_user.get().strip() if ent_user is not None else getattr(self, 'user_val', '')
         pwd = ent_pass.get().strip() if ent_pass is not None else getattr(self, 'pass_val', '')
-    
-        # تجميع البيانات
-        data = {
-            "database": {
-                "server": srv,
-                "db_name": db_n,
-                "user": usr,
-                "password": pwd
-            },
-            "app_settings": {
-                "root_folder": self.folder_path_var.get()
-            },
-            "license_info": {
-                "key": self.lic_data.get("key_str", "")
-            }
-        }
-    
         try:
-            with open(config_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=4)
-    
-            # تحديث المتغيرات الداخلية بالقيمة الجديدة
+            root = self.folder_path_var.get().strip()
+        except Exception:
+            root = ""
+
+        action = (audit.action_scope("config_page", "save_settings", "حفظ الإعدادات")
+                  if audit is not None else contextlib.nullcontext())
+        messages = []
+        with action:
+            # 1️⃣ إعدادات المستخدم — بتتحفظ دايماً (مساحة المستخدم قابلة للكتابة)
+            user_values = {"root_folder": root}
+            if not shared.license_key and self.lic_data.get("key_str"):
+                user_values["license_key"] = self.lic_data["key_str"]
+            ok_user, err_user = user.update(user_values)
+            self.user_settings = user
+            if not ok_user:
+                messages.append(f"⚠️ {err_user}")
+            if audit is not None:
+                audit.step(screen="config_page", step="save_user_settings",
+                           description=f"حفظ إعدادات المستخدم في {user.path}",
+                           status="OK" if ok_user else "ERROR",
+                           level=LEVEL_STEP if ok_user else LEVEL_ERROR,
+                           detail=err_user)
+
+            # 2️⃣ بيانات الاتصال — الكونفج المشترك
+            current = shared.database
+            new_database = {"server": srv, "db_name": db_n, "user": usr, "password": pwd}
+            changed = {key: value for key, value in new_database.items() if value != current.get(key)}
+
+            if not changed:
+                messages.append("مفيش تغيير في بيانات الاتصال.")
+            elif shared.writable():
+                data = dict(shared.data or {})
+                merged = dict(current)
+                merged.update(new_database)
+                data["database"] = merged
+                ok, message, backup = config_store.save_shared_config(shared, data)
+                if ok:
+                    self.shared_config = config_store.SharedConfig.load()
+                    messages.append("تم حفظ بيانات الاتصال في الكونفج المشترك.")
+                    if backup:
+                        messages.append(f"نسخة احتياطية: {backup}")
+                else:
+                    messages.append(f"❌ {message}")
+                if audit is not None:
+                    audit.step(screen="config_page", step="save_shared_config",
+                               description=f"حفظ بيانات الاتصال في {shared.source.path}",
+                               status="OK" if ok else "ERROR",
+                               level=LEVEL_STEP if ok else LEVEL_ERROR,
+                               detail=message)
+            else:
+                # مفيش صلاحية على الـ share: التعديل شغال في الجلسة دي بس، مش محفوظ
+                messages.append(
+                    "بيانات الاتصال محتاجة حساب أدمن على الكونفج المشترك "
+                    f"[{shared.source.path or 'مش متحدد'}]. "
+                    "التعديل ده شغال في الجلسة دي بس ومش محفوظ."
+                )
+                if audit is not None:
+                    audit.step(screen="config_page", step="save_shared_config",
+                               description="محاولة حفظ بيانات الاتصال بدون صلاحية أدمن",
+                               status="DENIED", level=LEVEL_WARN,
+                               detail=shared.source.path)
+
             self.server_val, self.db_val = srv, db_n
             self.user_val, self.pass_val = usr, pwd
-            # الاتصال هيتعمل من جديد بالبيانات الجديدة
             self._engine_cache = None
-    
-            if not silent:
-                messagebox.showinfo("Success", "Configuration saved successfully!")
-        except Exception as e:
-            if not silent:
-                messagebox.showerror("Error", f"Failed to save config: {e}")
+            self._refresh_config_status()
+
+        if not silent:
+            text = "\n".join(messages) or "تم."
+            if any(m.startswith("❌") for m in messages):
+                messagebox.showerror("Error", text)
+            else:
+                messagebox.showinfo("Success", text)
+
+    def _refresh_config_status(self):
+        """يعرض مصدر الإعدادات (مشترك / بديل) في السايد بار — بصراحة وبدون رموز."""
+        label = getattr(self, "lbl_config_source", None)
+        if label is None:
+            return
+        shared = getattr(self, "shared_config", None)
+        if shared is None:
+            return
+        source = shared.source
+        if source.kind == "shared":
+            text = "CONFIG: SHARED (READ-ONLY)"
+            color = FIB_GREEN
+        elif source.kind == "fallback":
+            text = "CONFIG: LOCAL FALLBACK"
+            color = "#B45309"
+        else:
+            text = "CONFIG: MISSING"
+            color = COLOR_RED_ALERT
+        try:
+            label.configure(text=text, text_color=color)
+        except Exception:
+            pass
+
 
     def test_conn(self):
         """اختبار الاتصال: بيقول فشل بصراحة لو المحرك مش اتعمل."""
@@ -1183,6 +1413,13 @@ class MainWindow(ctk.CTk):
 
     def run_engine(self):
         """تشغيل الـ ETL أو ترحيل Access، والحالة النهائية بتعكس النتيجة الحقيقية."""
+        audit = getattr(self, "audit", None)
+        action = (audit.action_scope("dashboard", "run_etl", "تشغيل عملية الـ ETL")
+                  if audit is not None else contextlib.nullcontext())
+        with action:
+            return self._run_engine_inner()
+
+    def _run_engine_inner(self):
         try:
             from access_migrator import AccessToSQL
             from etl import ETLOrchestrator
@@ -1296,12 +1533,20 @@ class MainWindow(ctk.CTk):
             tree.insert("", "end", values=(r[0], r[1], r[2], r[3], processed_at))
 
     def export_report_excel(self):
-        path = filedialog.asksaveasfilename(defaultextension=".xlsx",
-                                            filetypes=[("Excel File", "*.xlsx"), ("CSV File", "*.csv")])
+        path = filedialog.asksaveasfilename(
+            defaultextension=".xlsx",
+            initialdir=app_paths.user_export_dir(),
+            filetypes=[("Excel File", "*.xlsx"), ("CSV File", "*.csv")],
+        )
         if not path:
             return
 
+        audit = getattr(self, "audit", None)
+        if audit is not None:
+            audit.step(screen="reports", step="export", description=f"تصدير تقرير إلى {path}")
+
         def _do_export():
+            correlation = audit.current_correlation() if audit is not None else None
             try:
                 engine = self._get_db_connection()
                 if engine is None:
@@ -1330,8 +1575,15 @@ class MainWindow(ctk.CTk):
                             writer.writerows(result.fetchall())
 
                 messagebox.showinfo("Export Success", "Report exported successfully to:\n" + path)
+                if audit is not None:
+                    audit.step(screen="reports", step="export", description=f"تم تصدير التقرير إلى {path}",
+                               status="OK", correlation_id=correlation)
             except Exception as e:
                 messagebox.showerror("Export Error", f"Failed to export: {e}")
+                if audit is not None:
+                    audit.step(screen="reports", step="export", description="فشل تصدير التقرير",
+                               status="ERROR", level=LEVEL_ERROR, detail=str(e),
+                               correlation_id=correlation)
 
         threading.Thread(target=_do_export, daemon=True).start()
 

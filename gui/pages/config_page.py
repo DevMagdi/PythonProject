@@ -29,6 +29,21 @@ class ConfigPage(LegacyInquiryPage):
         ctk.CTkLabel(parent, text="System Configuration", font=("Segoe UI", 24, "bold"), text_color=FIB_GREEN).pack(
             anchor="w", pady=(0, 20))
 
+        # 🗂️ منين الإعدادات؟ وهل المستخدم ده يقدر يعدّل بيانات الاتصال؟
+        shared = getattr(self, "shared_config", None)
+        if shared is not None:
+            source = shared.source
+            color = FIB_GREEN if source.kind == "shared" else ("#B45309" if source.is_fallback else ERROR_RED)
+            ctk.CTkLabel(parent, text=source.describe(), font=("Segoe UI", 11, "bold"),
+                         text_color=color, justify="right", wraplength=900).pack(anchor="e", pady=(0, 6))
+            if not shared.writable():
+                ctk.CTkLabel(
+                    parent,
+                    text=("بيانات الاتصال بيحفظها الأدمن على الكونفج المشترك. "
+                          "أي تعديل هنا شغال في الجلسة دي بس ومش محفوظ."),
+                    font=("Segoe UI", 10), text_color=TEXT_MUTED, justify="right", wraplength=900,
+                ).pack(anchor="e", pady=(0, 10))
+
         # الإطار الأبيض الكبير
         frame = ctk.CTkFrame(parent, fg_color=COLOR_WHITE, corner_radius=10)
         frame.pack(fill="both", expand=True)
@@ -70,6 +85,15 @@ class ConfigPage(LegacyInquiryPage):
         # 4. SQL Password (الجزء اللي كان ناقصك) 🔥
         pass_v = getattr(self, 'pass_val', '')
         self.ent_pass = add_field(6, "SQL Password", pass_v, is_pass=True)
+
+        # غير الأدمن بيشوف القيم زي ما هي لكن ما يقدرش يعدّلها (المصدر مش بتاعه)
+        shared_for_fields = getattr(self, "shared_config", None)
+        if shared_for_fields is not None and not shared_for_fields.writable():
+            for entry in (self.ent_server, self.ent_db, self.ent_user, self.ent_pass):
+                try:
+                    entry.configure(state="readonly")
+                except Exception:
+                    pass
 
         # --- اختيار نوع المصدر ---
         # لاحظ غيرنا رقم الصف لـ 8 عشان وسعنا مكان لليوزر والباسورد
