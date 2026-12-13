@@ -16,6 +16,8 @@ import pandas as pd
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
+from gui.components import DataTable
+from gui.table_model import DATE, MONEY, TEXT, column
 from gui.legacy_page import LegacyInquiryPage
 from utils import qualified_table, strip_qualified_name
 
@@ -23,7 +25,6 @@ from utils import qualified_table, strip_qualified_name
 class CancelledCertsPage(LegacyInquiryPage):
     """شاشة الشهادات الملغاة برقم العميل."""
     LOAD_BRANCHES_ON_SHOW = True
-    PAGE_SIZE = 30
 
     def build(self):
         parent = self
@@ -41,7 +42,6 @@ class CancelledCertsPage(LegacyInquiryPage):
         # صلاحية كاش النتائج: أي إلغاء جديد يظهر من غير ما نقفل البرنامج
         self._cache_ttl_seconds = 300
         self._current_df = pd.DataFrame()
-        self._current_page = 0
 
         # حاوية الشاشة الرئيسية
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
@@ -294,11 +294,6 @@ class CancelledCertsPage(LegacyInquiryPage):
             if token is not None and token != self._search_token:
                 return
             self._current_df = df
-            self._current_page = 0
-            render_page()
-
-        def change_page(delta):
-            self._current_page += delta
             render_page()
 
         def render_page():
@@ -312,108 +307,44 @@ class CancelledCertsPage(LegacyInquiryPage):
                 ).pack(pady=60)
                 return
 
-            total_records = len(self._current_df)
-            total_pages = (total_records + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-            start_idx = self._current_page * self.PAGE_SIZE
-            end_idx = min(start_idx + self.PAGE_SIZE, total_records)
-
-            # شريط ملخص وأزرار صفحات إذا زاد العدد عن 30
-            summary_bar = ctk.CTkFrame(
-                self.canc_results_scroll, fg_color=CARD_BG, corner_radius=10,
-                border_width=1, border_color="#E2E8F0"
-            )
-            summary_bar.pack(fill="x", padx=10, pady=(0, 10))
-
-            ctk.CTkLabel(
-                summary_bar,
-                text=f"إجمالي الشهادات الملغاة: {total_records} (عرض {start_idx + 1} - {end_idx})",
-                font=("Segoe UI", 13, "bold"), text_color=CANCEL_COLOR
-            ).pack(side="right", padx=15, pady=8)
-
-            if total_pages > 1:
-                btns_frame = ctk.CTkFrame(summary_bar, fg_color="transparent")
-                btns_frame.pack(side="left", padx=15, pady=5)
-
-                ctk.CTkButton(
-                    btns_frame, text="التالي ◀", width=80, height=30, font=("Segoe UI", 13, "bold"),
-                    fg_color=FIB_GREEN, state="normal" if self._current_page < total_pages - 1 else "disabled",
-                    command=lambda: change_page(1)
-                ).pack(side="left", padx=4)
-
-                ctk.CTkLabel(
-                    btns_frame, text=f"صفحة {self._current_page + 1} من {total_pages}",
-                    font=("Segoe UI", 13, "bold"), text_color=TEXT_DARK
-                ).pack(side="left", padx=8)
-
-                ctk.CTkButton(
-                    btns_frame, text="▶ السابق", width=80, height=30, font=("Segoe UI", 13, "bold"),
-                    fg_color=FIB_GREEN, state="normal" if self._current_page > 0 else "disabled",
-                    command=lambda: change_page(-1)
-                ).pack(side="left", padx=4)
-
-            # رسم كروت الصفحة الحالية فقط
-            page_df = self._current_df.iloc[start_idx:end_idx]
-
-            for _, row in page_df.iterrows():
+            # قبل كده كان كل شهادة بتتبني كارت من 21 عنصر واجهة، والشاشة بتعرض
+            # 30 شهادة في الصفحة الواحدة. دلوقتي كل الشهادات في جدول واحد.
+            rows = []
+            for _, row in self._current_df.iterrows():
                 ccer_val = str(row['CCER']).replace('.0', '') if pd.notna(row['CCER']) else "غير معروف"
                 cno_val = str(row['CNO']).replace('.0', '') if pd.notna(row['CNO']) else "—"
 
                 try:
-                    camt_val = f"{float(row['CAMT']):,.2f}"
-                except Exception:
-                    camt_val = "0.00"
+                    camt_val = float(row['CAMT']) if pd.notna(row['CAMT']) else 0.0
+                except (TypeError, ValueError):
+                    camt_val = 0.0
 
                 cust_name = fix_arabic_name(row['CNAME']) if pd.notna(row['CNAME']) else "غير مسجل"
                 cdat1_val = str(row['CDAT1']).split()[0] if pd.notna(row['CDAT1']) and str(row['CDAT1']).strip() else "—"
                 cdat10_val = str(row['CDAT10']).split()[0] if pd.notna(row['CDAT10']) and str(row['CDAT10']).strip() else "—"
 
-                card = ctk.CTkFrame(
-                    self.canc_results_scroll, fg_color=CARD_BG, corner_radius=12,
-                    border_width=1, border_color="#E2E8F0"
-                )
-                card.pack(fill="x", padx=10, pady=8)
+                rows.append({
+                    "cert": ccer_val,
+                    "client_no": cno_val,
+                    "customer": cust_name,
+                    "amount": camt_val,
+                    "buy_date": cdat1_val,
+                    "cancel_date": cdat10_val,
+                })
 
-                ctk.CTkFrame(card, fg_color=CANCEL_COLOR, width=5, corner_radius=0).pack(side="right", fill="y", pady=10)
-
-                card_content = ctk.CTkFrame(card, fg_color="transparent")
-                card_content.pack(fill="both", expand=True, padx=20, pady=15)
-
-                header_row = ctk.CTkFrame(card_content, fg_color="transparent")
-                header_row.pack(fill="x", pady=(0, 5))
-
-                ctk.CTkLabel(
-                    header_row, text=f"شهادة رقم : {ccer_val} 📜",
-                    font=("Segoe UI", 18, "bold"), text_color=FIB_GREEN
-                ).pack(side="right")
-                ctk.CTkLabel(
-                    header_row, text=f"القيمة: {camt_val} 💰",
-                    font=("Segoe UI", 15, "bold"), text_color=FIB_GOLD_TEXT
-                ).pack(side="left")
-
-                info_row = ctk.CTkFrame(card_content, fg_color="transparent")
-                info_row.pack(fill="x", pady=(0, 10))
-                ctk.CTkLabel(
-                    info_row, text=f"العميل: {cust_name} 👤",
-                    font=("Segoe UI", 15, "bold"), text_color=TEXT_MUTED
-                ).pack(side="right")
-                ctk.CTkLabel(
-                    info_row, text=f"رقم أمر الشراء: {cno_val}",
-                    font=("Segoe UI", 13, "bold"), text_color=TEXT_MUTED
-                ).pack(side="left")
-
-                ctk.CTkFrame(card_content, fg_color="#F1F5F9", height=2).pack(fill="x", pady=5)
-
-                data_grid = ctk.CTkFrame(card_content, fg_color="transparent")
-                data_grid.pack(fill="x", pady=10)
-                data_grid.grid_columnconfigure((0, 1), weight=1)
-
-                def create_info_box(parent_grid, row_idx, col_idx, title, value, val_color=TEXT_DARK):
-                    box = ctk.CTkFrame(parent_grid, fg_color=BOX_BG, corner_radius=8)
-                    box.grid(row=row_idx, column=col_idx, padx=5, pady=5, sticky="ew")
-                    ctk.CTkLabel(box, text=title, font=("Segoe UI", 12, "bold"), text_color=TEXT_MUTED).pack(
-                        anchor="center", pady=(5, 0))
-                    ctk.CTkLabel(box, text=value, font=("Segoe UI", 15, "bold"), text_color=val_color).pack(
-                        anchor="center", pady=(0, 5))
-
-                create_info_box(data_grid, 0, 1, "تاريخ الشراء", cdat1_val, val_color=FIB_GREEN)
-                create_info_box(data_grid, 0, 0, "تاريخ الإلغاء", cdat10_val, val_color=CANCEL_COLOR)
+            self.cancelled_table = DataTable(
+                self.canc_results_scroll,
+                [
+                    column("cert", "رقم الشهادة", TEXT, 140),
+                    column("client_no", "رقم العميل", TEXT, 130),
+                    column("customer", "اسم العميل", TEXT, 220),
+                    column("amount", "القيمة", MONEY, 140),
+                    column("buy_date", "تاريخ الشراء", DATE, 130),
+                    column("cancel_date", "تاريخ الإلغاء", DATE, 130),
+                ],
+                height=14,
+                empty_text="لا توجد شهادات ملغاة لهذا العميل في هذا الفرع",
+            )
+            self.cancelled_table.pack(fill="x", padx=10, pady=(0, 10))
+            self.cancelled_table.set_rows(rows)
+            self._timing_rows = len(rows)
