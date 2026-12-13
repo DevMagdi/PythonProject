@@ -31,6 +31,10 @@ if ROOT not in sys.path:
 
 PAGES_DIR = os.path.join(ROOT, "gui", "pages")
 
+sys.path.insert(0, ROOT)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ui_display  # noqa: E402  (المساعد في نفس مجلد الاختبارات)
+
 
 class AnyWidget:
     """
@@ -205,7 +209,13 @@ class FakeMainWindow(ctk.CTk):
 def _build(cls):
     """يبني الصفحة بأي شكل من الأشكال اللي الكلاس بيقبله."""
     app = StubApp()
-    root = FakeMainWindow()
+    try:
+        root = FakeMainWindow()
+    except Exception as exc:
+        # أول نافذة: لو Tcl نفسه مش صالح، دي مشكلة الـ runner مش الصفحة
+        if ui_display.is_display_error(exc):
+            raise ui_display.DisplayUnavailable(str(exc))
+        raise
     try:
         try:
             page = cls(root, app=app)
@@ -226,32 +236,9 @@ def _exercise(page):
             method(*args)
 
 
-def _tcl_data_missing(exc):
-    """
-    Tk على الـrunner ناقصه ملفات Tcl (init.tcl) — عيب بيئة، مش عيب في الشاشة.
-
-    حصلت 4 مرات في ليلة واحدة على windows-latest: بايثون بيتثبت من غير مجلد
-    `tcl/tcl8.6`، فأول ما Tk يحاول يقرا init.tcl بيرمي TclError. الفرق مهم:
-    الصفحة نفسها سليمة، والـrunner هو المكسور.
-    """
-    return "init.tcl" in str(exc)
-
-
-def _display_is_available():
-    """لو مفيش شاشة (Windows من غير desktop، أو لينكس من غير Xvfb) الاختبار بيتخطّى."""
-    try:
-        probe = ctk.CTk()
-    except tk.TclError as exc:
-        if _tcl_data_missing(exc):
-            pytest.skip(f"Tk على الـrunner ناقصه ملفات Tcl (init.tcl): {exc}")
-        return False
-    probe.destroy()
-    return True
-
-
 def test_every_page_imports_and_builds(monkeypatch):
-    if not _display_is_available():
-        pytest.skip("مفيش شاشة متاحة، شغّل الاختبار تحت xvfb-run على لينكس")
+    # مفيش شاشة، أو Tcl ناقص على الـ runner: skip برسالة واضحة مش فشل أحمر
+    ui_display.require_display()
 
     _silence_dialogs(monkeypatch)
 
@@ -265,11 +252,9 @@ def test_every_page_imports_and_builds(monkeypatch):
             root, page = _build(cls)
             _exercise(page)
             root.update_idletasks()
-        except tk.TclError as exc:
-            if _tcl_data_missing(exc):
-                # بيئة مكسورة مش صفحة مكسورة: التخطي بسبب واضح، مش فشل
-                pytest.skip(f"Tk على الـrunner ناقصه ملفات Tcl (init.tcl): {exc}")
-            failures.append(f"{module_name}.{class_name}: {type(exc).__name__}: {exc}")
+        except ui_display.DisplayUnavailable as exc:
+            # الشاشة وقعت في نص الطريق: الـ runner مش صالح، مش الصفحة
+            pytest.skip(f"الشاشة/Tcl مش صالحة على الـ runner ده: {exc}")
         except BaseException as exc:  # noqa: BLE001 - عايزين نحصي كل فشل
             failures.append(f"{module_name}.{class_name}: {type(exc).__name__}: {exc}")
         finally:

@@ -31,6 +31,12 @@ import time
 import pytest
 
 tk = pytest.importorskip("tkinter", reason="Tk مش متاح على الجهاز ده")
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ui_display  # noqa: E402  (المساعد في نفس مجلد الاختبارات)
 pytest.importorskip("customtkinter", reason="customtkinter مش متاح على الجهاز ده")
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -80,6 +86,8 @@ def _pump(root, seconds):
 @pytest.fixture(scope="module")
 def app():
     """نافذة حقيقية بقاعدة بيانات بتفشل بسرعة (زي سيرفر مقفول أو باسورد غلط)."""
+    # runner ناقصه Tcl/Tk = skip، مش فشل في البرنامج
+    ui_display.require_display()
     import gui.main_window as main_window
 
     real_create_engine = database.DatabaseEngine._create_engine
