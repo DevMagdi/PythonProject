@@ -186,7 +186,8 @@ class AlphabeticalEmployeesFamiliesPage(LegacyInquiryPage):
                          font=("Segoe UI", 13, "bold"), text_color=FIB_GREEN).pack(side="right")
 
             # عرض الأسماء في كروت مبسطة وأنيقة
-            for index, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, error))
+            for (index, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 raw_name = row.get('Bname', 'غير متوفر')
                 formatted_name = format_arabic_name(raw_name)
 

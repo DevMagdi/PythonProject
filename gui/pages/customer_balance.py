@@ -284,7 +284,8 @@ class CustomerBalancePage(LegacyInquiryPage):
             ).pack(pady=15)
 
             valid_cards = []
-            for _, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, table_used, branch_code, acc_num, error))
+            for (_, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 pgl_code = str(row['PGL']).replace('.0', '') if pd.notna(row['PGL']) else "—"
                 acc_type_name = str(row['AccTypeName']).strip()
 

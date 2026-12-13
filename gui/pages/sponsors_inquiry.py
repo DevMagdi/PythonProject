@@ -320,7 +320,8 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                          text_color=TEXT_MUTED, fg_color=BOX_BG, corner_radius=6).pack(side="right", ipadx=10, ipady=3)
 
             # --- رندر كروت الكفلاء ---
-            for index, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, client_name, cust_no, branch_name, curr_name, error))
+            for (index, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 # تنظيف اسم الكفيل باستخدام الريجيكس
                 raw_name = str(row.get('fnam', '—'))
                 clean_name = clean_arabic_name(raw_name)

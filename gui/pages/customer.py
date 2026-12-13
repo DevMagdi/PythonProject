@@ -327,7 +327,8 @@ class CustomerInquiryPage(LegacyInquiryPage):
                              text_color="#EF4444").pack(pady=40)
                 return
 
-            for _, row in df.iterrows():
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, token))
+            for (_, row) in (df if limit is None else df.iloc[:limit]).iterrows():
                 bclnt = str(row['BCLNT']).replace('.0', '')
                 display_name = row['DISPLAY_NAME']
 
