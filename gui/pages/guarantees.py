@@ -15,6 +15,7 @@ import customtkinter as ctk
 import pandas as pd
 from sqlalchemy import text
 
+import page_errors
 import screen_queries
 
 from gui.constants import *
@@ -202,8 +203,8 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
                     self.after(0, lambda: update_results_ui(df, client_name, cust_no, branch_name, currency_name))
                 except Exception as e:
                     logging.error(f"Error fetching guarantees: {e}")
-                    self.after(0, lambda: update_results_ui(pd.DataFrame(), "", cust_no, branch_name, currency_name,
-                                                            error=str(e)))
+                    page_errors.show_failure(self.after, update_results_ui, e, pd.DataFrame(), "", cust_no,
+                                             branch_name, currency_name)
 
             threading.Thread(target=fetch_data, daemon=True).start()
 
