@@ -188,9 +188,27 @@ class TestScreensUseThePattern:
     PATCHED = [
         "alphabetical_employees_families.py", "client_history.py", "contributing_clients.py",
         "customer.py", "customer_balance.py", "guarantees.py", "leaves_movement.py",
-        "local_recruitment.py", "medical_bills_movement.py", "returned_cheques.py",
+        "local_recruitment.py", "medical_bills_movement.py",
         "sponsors_inquiry.py",
+        # returned_cheques.py اتشال من القايمة: بقى جدول مش كروت، والحماية
+        # انتقلت لـ DataTable (إدخال على دفعات) — شوف الاختبار اللي تحت.
     ]
+
+    def test_table_screen_keeps_the_same_protection(self):
+        """الشاشة اللي بقت جدول لازم تفضل محمية من تجميد الواجهة."""
+        import os
+
+        with open(os.path.join("gui", "pages", "returned_cheques.py"), encoding="utf-8") as handle:
+            source = handle.read()
+        assert "DataTable(" in source
+        assert "self.cheque_table.set_rows(" in source
+        assert "create_stat_box(detail_stats" not in source  # مفيش كارت لكل صف
+
+        # المكوّن بيتستورد tkinter، فبنقرا المصدر بدل استيراده هنا
+        with open(os.path.join("gui", "components", "data_table.py"), encoding="utf-8") as handle:
+            table_source = handle.read()
+        assert "CHUNK_SIZE = " in table_source
+        assert "self.after(1, lambda: self._insert_chunk(" in table_source
 
     def test_every_card_list_screen_guards_its_loop(self):
         import os
