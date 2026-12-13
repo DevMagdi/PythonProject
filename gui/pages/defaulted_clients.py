@@ -107,7 +107,8 @@ class DefaultingClientPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                branch_loader.retry_later(self, 500, load_initial_data)
+                if branch_loader.retry_later(self, 500, load_initial_data) is None:
+                    branch_loader.offer_retry(self, self.cmb_defaulter_branch, load_initial_data)
 
         load_initial_data()
         self.ent_defaulter_cust_no.bind("<Return>", lambda event: execute_search())
