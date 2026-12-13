@@ -17,6 +17,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
 from bidi.algorithm import get_display
 from tksheet import Sheet
 from gui.popup import PremiumSearchPopup
@@ -32,6 +33,7 @@ from reportlab.lib.enums import TA_RIGHT, TA_CENTER, TA_LEFT
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
+from utils import RequestGate, format_money, qualified_table, strip_qualified_name
 
 
 class GLInquiryPage(LegacyInquiryPage):
@@ -41,6 +43,8 @@ class GLInquiryPage(LegacyInquiryPage):
     def build(self):
         """بناء الشاشة — الكود القديم كما هو (parent = الشاشة نفسها)."""
         parent = self
+        # كل بحث بياخد رقم، والنتيجة القديمة بتترمي
+        self._search_gate = RequestGate()
         # =========================
         # Page Wrapper
         # =========================
@@ -1185,8 +1189,41 @@ class GLInquiryPage(LegacyInquiryPage):
             if hasattr(self, 'sys_logger'):
                 self.sys_logger.log(f"❌ فشل تصدير ملف الأستاذ العام: {e}", "ERROR")
 
+    ALL_CURRENCIES = "الكل (All)"
+
+    def _resolve_currency_code(self, engine, currency_name):
+        """
+        كود العملة من اسمها.
+
+        مطابقة تامة الأول، وبعدين بحث جزئي بس لو النتيجة كود واحد.
+        بيرجع None لو مش متأكد — وساعتها الشاشة بتوقف بدل ما تجمع عملات مختلفة.
+        """
+        name = (currency_name or "").strip()
+        if not name:
+            return None
+
+        exact = pd.read_sql(
+            text("SELECT TOP 1 FCUR FROM [dbo].[TBL_Currency] WHERE CNM = :name"),
+            engine, params={"name": name},
+        )
+        if not exact.empty and pd.notna(exact.iloc[0]['FCUR']):
+            return str(exact.iloc[0]['FCUR']).strip()
+
+        for variant in dict.fromkeys([name, name.replace('ي', 'ى'), name.replace('ى', 'ي')]):
+            clean = variant.replace('%', '').replace('_', '').replace('[', '').strip()
+            if not clean:
+                continue
+            partial = pd.read_sql(
+                text("SELECT DISTINCT TOP 3 FCUR FROM [dbo].[TBL_Currency] WHERE CNM LIKE :pat"),
+                engine, params={"pat": f"%{clean}%"},
+            )
+            codes = {str(v).strip() for v in partial['FCUR'].tolist() if pd.notna(v)}
+            if len(codes) == 1:
+                return codes.pop()
+        return None
+
     def gl_search(self):
-        """البحث الديناميكي للحركات وتعبئة الشيت بترتيب محاسبي دقيق وأداء صاروخي"""
+        """البحث الديناميكي للحركات — كل استعلام بـ parameters مربوطة، والرصيد لكل عملة لوحده."""
 
         gl_acc_name = self.combo_gl_acc.get().strip()
         branch_name = self.combo_gl_branch.get().strip()
@@ -1210,6 +1247,8 @@ class GLInquiryPage(LegacyInquiryPage):
         # استخراج اسم الفرع الصافي
         branch_name_only = branch_name.split(" - ")[-1].strip()
 
+        token = self._search_gate.begin()
+
         if hasattr(self, "gl_sheet"):
             loading_row = ["", "", "", "⏳ جاري سحب البيانات...", "", "", "", "", ""]
             self.gl_sheet.set_sheet_data([loading_row], reset_col_positions=False, reset_row_positions=True)
@@ -1217,121 +1256,132 @@ class GLInquiryPage(LegacyInquiryPage):
         def search_task():
             try:
                 engine = self._get_db_connection()
+                if engine is None:
+                    raise RuntimeError(
+                        "مفيش اتصال بقاعدة البيانات: " + str(getattr(self, '_db_last_error', ''))
+                    )
 
-                # 1. تحديد كود العملة (إن وجد)
+                credit_codes = ['1', '4']
+                debit_codes = ['2', '3']
+
+                def _delta(scod, raw_amount):
+                    """تأثير الحركة على الرصيد الجاري: دائن + ومدين − (نفس سلوك الشاشة القديمة)."""
+                    try:
+                        amount = abs(float(raw_amount))
+                    except (TypeError, ValueError):
+                        amount = 0.0
+                    if scod in credit_codes:
+                        return amount
+                    if scod in debit_codes:
+                        return -amount
+                    try:
+                        return amount if float(raw_amount) > 0 else -amount
+                    except (TypeError, ValueError):
+                        return -amount
+
+                # 1. العملة: لازم تتحول لكود معروف، وإلا منكملش
+                all_currencies = (not currency_name) or currency_name == self.ALL_CURRENCIES
                 target_curr_code = None
-                if currency_name and currency_name != "الكل (All)":
-                    curr_query = f"SELECT FCUR FROM [dbo].[TBL_Currency] WHERE CNM LIKE N'%{currency_name}%'"
-                    curr_df = pd.read_sql(curr_query, engine)
-                    if not curr_df.empty:
-                        target_curr_code = str(curr_df.iloc[0]['FCUR']).strip()
-                    else:
-                        alt_curr_name = currency_name.replace('ي', 'ى')
-                        curr_query_alt = f"SELECT FCUR FROM [dbo].[TBL_Currency] WHERE CNM LIKE N'%{alt_curr_name}%'"
-                        curr_df_alt = pd.read_sql(curr_query_alt, engine)
-                        if not curr_df_alt.empty:
-                            target_curr_code = str(curr_df_alt.iloc[0]['FCUR']).strip()
+                if not all_currencies:
+                    target_curr_code = self._resolve_currency_code(engine, currency_name)
+                    if not target_curr_code:
+                        def _unknown_currency():
+                            messagebox.showerror(
+                                "عملة غير معروفة",
+                                f"مش قادر أحدد كود العملة [{currency_name}].\n"
+                                "اختار عملة من القائمة، أو (الكل) لو عايز كل عملة لوحدها.\n"
+                                "مش هنعرض أرقام محتملة غلط.",
+                            )
+                            self.gl_sheet.set_sheet_data([[]])
+                        self.after(0, _unknown_currency)
+                        return
 
-                # 2. الاستعلام عن SGL و SSUBB من جدول الأكواد
-                codes_query = f"SELECT TOP 1 SGL, SSUBB FROM [dbo].[TBL_GL_Codes] WHERE SNMSUBB = N'{gl_acc_name}'"
-                codes_df = pd.read_sql(codes_query, engine)
-
+                # 2. الاستعلام عن SGL و SSUBB من جدول الأكواد (parameter مش لزق)
+                codes_df = pd.read_sql(
+                    text("SELECT TOP 1 SGL, SSUBB FROM [dbo].[TBL_GL_Codes] WHERE SNMSUBB = :name"),
+                    engine, params={"name": gl_acc_name},
+                )
                 if codes_df.empty:
-                    self.after(0,
-                               lambda: messagebox.showerror("خطأ", "لم يتم العثور على أكواد SGL و SSUBB لهذا الاسم."))
-                    self.after(0, lambda: self.gl_sheet.set_sheet_data([[]]))
+                    def _no_codes():
+                        messagebox.showerror("خطأ", "لم يتم العثور على أكواد SGL و SSUBB لهذا الاسم.")
+                        self.gl_sheet.set_sheet_data([[]])
+                    self.after(0, _no_codes)
                     return
 
                 target_sgl = str(codes_df.iloc[0]['SGL']).strip()
                 target_ssubb = str(codes_df.iloc[0]['SSUBB']).strip()
 
-                # 3. تحديد اسم الجدول للحركات بناءً على الفرع
-                branch_query = f"SELECT GL_TableName FROM [dbo].[TBL_Branches] WHERE BranchName LIKE N'{branch_name_only}'"
-                branch_df = pd.read_sql(branch_query, engine)
-
+                # 3. جدول الحركات للفرع — الاسم بيتحقق منه وياخد quote
+                branch_df = pd.read_sql(
+                    text("SELECT TOP 1 GL_TableName FROM [dbo].[TBL_Branches] WHERE BranchName = :name"),
+                    engine, params={"name": branch_name_only},
+                )
                 if branch_df.empty or pd.isna(branch_df.iloc[0]['GL_TableName']):
-                    self.after(0, lambda: messagebox.showerror("خطأ", "لم يتم العثور على جدول (GL_TableName)."))
-                    self.after(0, lambda: self.gl_sheet.set_sheet_data([[]]))
+                    def _no_table():
+                        messagebox.showerror("خطأ", "لم يتم العثور على جدول (GL_TableName).")
+                        self.gl_sheet.set_sheet_data([[]])
+                    self.after(0, _no_table)
                     return
-                target_table = branch_df.iloc[0]['GL_TableName'].strip()
 
-                credit_codes = ['1', '4']
-                debit_codes = ['2', '3']
+                target_table = str(branch_df.iloc[0]['GL_TableName']).strip()
+                table_sql = qualified_table(strip_qualified_name(target_table))
 
-                # 4. حساب الرصيد التراكمي السابق (الافتتاحي)
-                opening_balance = 0.0
+                params = {"sgl": target_sgl, "ssubb": target_ssubb}
+                base_where = "AGL = :sgl AND ASB = :ssubb"
+                if target_curr_code is not None:
+                    base_where += " AND ACUR = :cur"
+                    params["cur"] = target_curr_code
+
+                # 4. الرصيد الافتتاحي لكل عملة
+                opening_by_currency = {}
                 if date_from:
-                    # 📌 أداء: محتاج Index مركّب على جدول الحركة (AGL, ASB, ADATM) — الاستعلام يعيد الشي مش مسح كامل
-                    op_query = f"SELECT AAMT, ACOD1 FROM [dbo].[{target_table}] WHERE AGL = '{target_sgl}' AND ASB = '{target_ssubb}' AND ADATM < '{date_from}'"
-                    if target_curr_code is not None:
-                        op_query += f" AND ACUR = '{target_curr_code}'"
-
-                    op_df = pd.read_sql(op_query, engine)
+                    op_params = dict(params)
+                    op_params["dfrom"] = date_from
+                    op_df = pd.read_sql(
+                        text(f"SELECT AAMT, ACOD1, ACUR FROM {table_sql} "
+                             f"WHERE {base_where} AND ADATM < :dfrom"),
+                        engine, params=op_params,
+                    )
                     for row in op_df.itertuples(index=False):
-                        op_scod = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
-                        try:
-                            op_amt = abs(float(row.AAMT))
-                        except:
-                            op_amt = 0.0
+                        cur = str(row.ACUR).strip() if pd.notna(row.ACUR) else ""
+                        scod = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
+                        opening_by_currency[cur] = opening_by_currency.get(cur, 0.0) + _delta(scod, row.AAMT)
 
-                        if op_scod in credit_codes:
-                            opening_balance += op_amt
-                        elif op_scod in debit_codes:
-                            opening_balance -= op_amt
-                        else:
-                            if float(row.AAMT) > 0:
-                                opening_balance += op_amt
-                            else:
-                                opening_balance -= op_amt
-
-                # =======================================================
-                # 🌟 4.5 حساب رصيد 31-03-2017 المخصص (الإضافة الجديدة) 🌟
-                # =======================================================
-                balance_2017_val = 0.0
+                # 4.5 رصيد 31-03-2017 لكل عملة
+                balance_2017_by_currency = {}
                 try:
-                    bal2017_query = f"SELECT AAMT, ACOD1 FROM [dbo].[{target_table}] WHERE AGL = '{target_sgl}' AND ASB = '{target_ssubb}' AND ADATM <= '20170331'"
-                    if target_curr_code is not None:
-                        bal2017_query += f" AND ACUR = '{target_curr_code}'"
-
-                    bal2017_df = pd.read_sql(bal2017_query, engine)
+                    bal2017_df = pd.read_sql(
+                        text(f"SELECT AAMT, ACOD1, ACUR FROM {table_sql} "
+                             f"WHERE {base_where} AND ADATM <= :cutoff"),
+                        engine, params={**params, "cutoff": "20170331"},
+                    )
                     for row in bal2017_df.itertuples(index=False):
-                        t_scod = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
-                        try:
-                            t_amt = abs(float(row.AAMT))
-                        except:
-                            t_amt = 0.0
-
-                        if t_scod in credit_codes:
-                            balance_2017_val += t_amt
-                        elif t_scod in debit_codes:
-                            balance_2017_val -= t_amt
-                        else:
-                            if float(row.AAMT) > 0:
-                                balance_2017_val += t_amt
-                            else:
-                                balance_2017_val -= t_amt
+                        cur = str(row.ACUR).strip() if pd.notna(row.ACUR) else ""
+                        scod = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
+                        balance_2017_by_currency[cur] = (
+                            balance_2017_by_currency.get(cur, 0.0) + _delta(scod, row.AAMT)
+                        )
                 except Exception as e:
                     if hasattr(self, 'sys_logger'):
                         self.sys_logger.log(f"⚠️ فشل حساب رصيد 2017 للأستاذ العام: {e}", "WARNING")
-                # =======================================================
 
-                # 5. جلب حركات الفترة الحالية
+                # 5. حركات الفترة الحالية
+                main_params = dict(params)
+                main_where = base_where
+                if date_from:
+                    main_where += " AND ADATM >= :dfrom"
+                    main_params["dfrom"] = date_from
+                if date_to:
+                    main_where += " AND ADATM <= :dto"
+                    main_params["dto"] = date_to
+
                 main_query = f"""
                     SELECT ADATM, ABIAN, AAMT, ASEQ, AGL, ASB, ACUR, ACOD1
-                    FROM [dbo].[{target_table}] 
-                    WHERE AGL = '{target_sgl}' AND ASB = '{target_ssubb}'
-                """
-                if target_curr_code is not None:
-                    main_query += f" AND ACUR = '{target_curr_code}'"
-                if date_from:
-                    main_query += f" AND ADATM >= '{date_from}'"
-                if date_to:
-                    main_query += f" AND ADATM <= '{date_to}'"
-
-                main_query += """ 
-                    ORDER BY 
+                    FROM {table_sql}
+                    WHERE {main_where}
+                    ORDER BY
                         ADATM ASC,
-                        CASE 
+                        CASE
                             WHEN ACOD1 IN ('1', '4') THEN 1
                             WHEN ACOD1 IN ('2', '3') THEN 2
                             WHEN AAMT <= 0 THEN 1
@@ -1339,78 +1389,90 @@ class GLInquiryPage(LegacyInquiryPage):
                         END ASC,
                         ABS(AAMT) ASC
                 """
-
-                results_df = pd.read_sql(main_query, engine)
+                results_df = pd.read_sql(text(main_query), engine, params=main_params)
 
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(f"تم سحب {len(results_df)} حركة.")
 
+                # الرصيد الجاري بيتحسب لكل عملة لوحدها — مفيش جمع عملات في رقم واحد
+                running_by_currency = {}
                 formatted_data = []
-                running_balance = opening_balance
 
                 for row in results_df.itertuples(index=False):
                     date_val = str(row.ADATM) if pd.notna(row.ADATM) else ""
                     desc = str(row.ABIAN) if pd.notna(row.ABIAN) else ""
                     scod1_val = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
+                    row_currency = str(row.ACUR).strip() if pd.notna(row.ACUR) else ""
                     full_acc_number = f"{str(row.AGL)}-{str(row.ASB)}"
                     aseq_val = str(row.ASEQ).strip() if pd.notna(row.ASEQ) else ""
+
                     try:
                         raw_amt = float(row.AAMT)
-                        amt = abs(raw_amt)
-                    except:
+                    except (TypeError, ValueError):
                         raw_amt = 0.0
-                        amt = 0.0
-
-                    debit = 0.0
-                    credit = 0.0
+                    amt = abs(raw_amt)
 
                     if scod1_val in credit_codes:
-                        credit = amt
-                        running_balance += amt
+                        debit, credit = 0.0, amt
                     elif scod1_val in debit_codes:
-                        debit = amt
-                        running_balance -= amt
+                        debit, credit = amt, 0.0
+                    elif raw_amt > 0:
+                        debit, credit = amt, 0.0
                     else:
-                        if raw_amt > 0:
-                            debit = amt
-                            running_balance += amt
-                        else:
-                            credit = amt
-                            running_balance -= amt
+                        debit, credit = 0.0, amt
+
+                    if row_currency not in running_by_currency:
+                        running_by_currency[row_currency] = opening_by_currency.get(row_currency, 0.0)
+                    running_by_currency[row_currency] += _delta(scod1_val, raw_amt)
 
                     formatted_data.append([
                         date_val,
                         branch_name_only,
                         full_acc_number,
-                        currency_name if currency_name != "الكل (All)" else str(row.ACUR),
+                        # العملة اللي اتبحث عنها فعلاً
+                        target_curr_code if target_curr_code is not None else (row_currency or "—"),
                         desc,
-                        f"{debit:,.2f}" if debit > 0 else "0.00",
-                        f"{credit:,.2f}" if credit > 0 else "0.00",
-                        f"{running_balance:,.2f}",
+                        format_money(debit) if debit > 0 else "0.00",
+                        format_money(credit) if credit > 0 else "0.00",
+                        format_money(running_by_currency[row_currency]),
                         aseq_val
                     ])
 
                 if not formatted_data:
-                    formatted_data = [["", "", "", "لا توجد حركات مطابقة لشروط البحث", "", "", "", "", ""]]
+                    note = "لا توجد حركات مطابقة لشروط البحث"
+                    if target_curr_code is not None:
+                        note += f" (العملة: {currency_name} / {target_curr_code})"
+                    formatted_data = [["", "", "", note, "", "", "", "", ""]]
+
+                if not self._search_gate.is_current(token):
+                    return  # بحث أحدث بدأ — مش هنرسم نتيجة قديمة
 
                 # عرض البيانات في الشيت
-                self.after(0, lambda: self.gl_sheet.set_sheet_data(formatted_data, reset_col_positions=False,
-                                                                   reset_row_positions=True))
+                self.after(0, lambda data=formatted_data: self.gl_sheet.set_sheet_data(
+                    data, reset_col_positions=False, reset_row_positions=True))
 
-                # 🌟 تحديث واجهة المستخدم برصيد 2017 اللي ضفناه في الخطوة السابقة 🌟
+                # الرصيد في 2017: لكل عملة لو أكتر من عملة
+                total_2017 = sum(balance_2017_by_currency.values())
+                if len(balance_2017_by_currency) <= 1:
+                    balance_2017_text = f"الرصيد في 31-03-2017: {format_money(total_2017)}"
+                else:
+                    parts = [f"{cur or '—'}: {format_money(value)}"
+                             for cur, value in sorted(balance_2017_by_currency.items())]
+                    balance_2017_text = "الرصيد في 31-03-2017 لكل عملة: " + " | ".join(parts)
+
                 if hasattr(self, 'lbl_gl_balance_2017'):
-                    self.after(0, lambda: self.lbl_gl_balance_2017.configure(
-                        text=f"الرصيد في 31-03-2017: {balance_2017_val:,.2f}"))
+                    self.after(0, lambda txt=balance_2017_text:
+                               self.lbl_gl_balance_2017.configure(text=txt))
 
-                # 🌟 حفظ البيانات الخاصة بالتصدير للـ PDF (Meta Data) 🌟
+                opening_total = sum(opening_by_currency.values())
                 self.gl_last_meta = {
                     "gl_acc_name": gl_acc_name,
                     "branch_name": branch_name,
-                    "currency": currency_name,
+                    "currency": target_curr_code if target_curr_code is not None else self.ALL_CURRENCIES,
                     "date_from": date_from,
                     "date_to": date_to,
-                    "opening_balance": f"{opening_balance:,.2f}",
-                    "balance_2017": f"{balance_2017_val:,.2f}"
+                    "opening_balance": format_money(opening_total),
+                    "balance_2017": format_money(total_2017),
                 }
 
                 if hasattr(self, 'sys_logger'):
@@ -1419,8 +1481,11 @@ class GLInquiryPage(LegacyInquiryPage):
             except Exception as e:
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(f"❌ خطأ أثناء البحث: {e}", "ERROR")
-                self.after(0, lambda: messagebox.showerror("خطأ برمجي", f"حدث خطأ أثناء جلب البيانات:\n{e}"))
-                self.after(0, lambda: self.gl_sheet.set_sheet_data([["", "", "", "❌ حدث خطأ", "", "", "", "", ""]]))
+                if self._search_gate.is_current(token):
+                    self.after(0, lambda msg=str(e): messagebox.showerror(
+                        "خطأ برمجي", f"حدث خطأ أثناء جلب البيانات:\n{msg}"))
+                    self.after(0, lambda: self.gl_sheet.set_sheet_data(
+                        [["", "", "", "❌ حدث خطأ", "", "", "", "", ""]]))
 
         threading.Thread(target=search_task, daemon=True).start()
 
