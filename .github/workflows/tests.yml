@@ -73,8 +73,9 @@ jobs:
       # درايفر ODBC الرسمي: msodbcsql18 (قائمة الحزم بتختلف بإصدار أوبونتو)
       - name: تثبيت ODBC Driver 18
         run: |
+          # --batch --yes: على الـ runner مفيش /dev/tty، وgpg بيفشل من غيره
           curl -sSL https://packages.microsoft.com/keys/microsoft.asc \
-            | sudo gpg --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
+            | sudo gpg --batch --yes --dearmor -o /usr/share/keyrings/microsoft-prod.gpg
           ver=$(lsb_release -rs)
           curl -sfSL "https://packages.microsoft.com/config/ubuntu/$ver/prod.list" -o /tmp/prod.list \
             || curl -sfSL "https://packages.microsoft.com/config/ubuntu/22.04/prod.list" -o /tmp/prod.list
