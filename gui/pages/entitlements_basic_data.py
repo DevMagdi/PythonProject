@@ -157,7 +157,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
 
                     if df_data.empty:
                         self.after(0, lambda: update_results_ui(None, file_no,
-                                                                error="لم يتم العثور على بيانات لرقم الملف المدخل."))
+                                                                empty="لم يتم العثور على بيانات لرقم الملف المدخل."))
                         return
 
                     row = df_data.iloc[0]
@@ -214,13 +214,19 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         # =========================================
         # 📑 عرض الواجهة (باستخدام نظام Grid الهندسي الجديد)
         # =========================================
-        def update_results_ui(emp_data, file_no, error=None):
+        def update_results_ui(emp_data, file_no, error=None, empty=None):
             for widget in self.basic_data_results_frame.winfo_children():
                 widget.destroy()
 
             if error:
                 ctk.CTkLabel(self.basic_data_results_frame, text=f"❌ {error}", font=(MAIN_FONT, 14, "bold"),
                              text_color=ERROR_RED).pack(pady=30)
+                return
+
+            if empty:
+                # نتيجة فاضية مش خطأ: نفس الحالة المحايدة اللي باقي الشاشات بتعرضها
+                ctk.CTkLabel(self.basic_data_results_frame, text=f"🔍 {empty}", font=(MAIN_FONT, 18, "bold"),
+                             text_color=TEXT_MUTED).pack(pady=60)
                 return
 
             if not emp_data:
