@@ -43,6 +43,8 @@ STAGING_A = "STG_CONC_A"
 STAGING_B = "STG_CONC_B"
 AUDIT_TABLE = "FGS_APP_LOG_CONC"
 
+AUDIT_TABLE = "FGS_APP_LOG_CONC"
+
 # كل جملة مكتوبة بنصها بالكامل: مفيش تنسيق ولا تجميع في نص SQL (شوف حارس الحقن).
 STAGING_DDL = (
     " (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, SYS_FOLDER NVARCHAR(255) NULL, "
@@ -79,20 +81,24 @@ def _drop(engine, statements):
             conn.execute(text(statement))
 
 
-def _create_staging(engine, create_sql, insert_sql):
-    """جدول staging بنفس شكل اللي البرنامج بيعمله (النص كله + SYS_HASH)."""
-    from sqlalchemy import text
+def _stage_rows(target, staging_table):
+    """
+    بينشئ جدول الـ staging بنفس الكود اللي البرنامج بيستخدمه (SqlTarget.stage).
 
-    with engine.begin() as conn:
-        conn.execute(text(create_sql))
-        rows = [
-            {
-                "cno": f"{index:06d}", "camt": f"{index}.50", "folder": "Data",
-                "file": "a.csv", "created": "2026-12-13 20:00:00", "hash": f"H{index:04d}",
-            }
-            for index in range(ROWS)
-        ]
-        conn.execute(text(insert_sql), rows)
+    مش بنعمل الجدول بإيدينا: الشكل الحقيقي (أعمدة نصية + أعمدة النظام) بيتولد من
+    نفس الدالة، فالاختبار بيثبت المسار الحقيقي مش مسار موازي.
+    """
+    import pandas as pd
+
+    frame = pd.DataFrame([
+        {
+            "CNO": f"{index:06d}", "CAMT": f"{index}.50", "SYS_FOLDER": "Data",
+            "SYS_FILE": "a.csv", "SYS_CREATED": "2026-12-13 20:00:00",
+            "SYS_HASH": f"H{index:04d}",
+        }
+        for index in range(ROWS)
+    ])
+    target.stage(frame, staging_table)
 
 
 def _run_together(workers):
@@ -123,8 +129,8 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
 
     target = SqlTarget(engine)
     target.init_system_tables()
-    _create_staging(engine, CREATE_STAGING_A, INSERT_STAGING_A)
-    _create_staging(engine, CREATE_STAGING_B, INSERT_STAGING_B)
+    _stage_rows(target, STAGING_A)
+    _stage_rows(target, STAGING_B)
 
     # تشخيص واضح لو الـ staging مش موجود وقت النشر: نفشل هنا بالسبب بدل
     # ما نفشل جوه publish برسالة "Invalid object name" مش مفهومة
