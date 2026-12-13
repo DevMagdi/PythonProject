@@ -304,6 +304,23 @@ class MainWindow(ctk.CTk):
                 return _original(contextual_work, on_success)
 
             page.run_async = logged_run_async
+
+        # 🚦 حارس الأداء: أي استعلام داتابيز على خيط الواجهة بيتسجل كتحذير
+        # (ده اللي بيسبب اللاج — بنمنعه وبنكتشفه لو رجع تاني)
+        for method_name in ("_get_db_connection", "get_engine"):
+            original = getattr(page, method_name, None)
+            if not callable(original) or getattr(page, f"_fgs_guard_{method_name}", False):
+                continue
+            setattr(page, f"_fgs_guard_{method_name}", True)
+
+            def guarded(*args, _original=original, _name=method_name, **kwargs):
+                if threading.current_thread() is threading.main_thread():
+                    audit.step(screen=audit.current_screen(), step="db_on_ui_thread",
+                               description=f"نداء {_name} على خيط الواجهة — لازم يتنفذ في run_async",
+                               status="WARN", level=LEVEL_WARN)
+                return _original(*args, **kwargs)
+
+            page.__dict__[method_name] = guarded
         return page
 
     @staticmethod

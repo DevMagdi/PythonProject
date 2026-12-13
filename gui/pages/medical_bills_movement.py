@@ -265,7 +265,8 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                 except:
                     return str(val)
 
-            for index, row in df_bills.iterrows():
+            limit = self.progressive_limit(df_bills, lambda d=df_bills: update_results_ui(emp_info, d, error))
+            for (index, row) in (df_bills if limit is None else df_bills.iloc[:limit]).iterrows():
                 # تلوين تبادلي لراحة العين
                 row_color = BOX_BG if index % 2 == 0 else CARD_BG
 
