@@ -775,6 +775,8 @@ class ETLOrchestrator:
         self._log(f"[{index}/{total}] 📂 {fname}")
 
         file_columns = None
+        # ترتيب التاريخ بيتقرر مرة لكل عمود في الملف، ويفضل ثابت بين الدفعات
+        date_orders = {}
         staging = staging_table_name(self.table_name, self.run_id)
         if staging not in self._staging_tables:
             self._staging_tables.append(staging)
@@ -814,7 +816,7 @@ class ETLOrchestrator:
                 # تنظيف الأسماء العربية زي الأول، وبعده تطبيع التواريخ
                 df_work = aligned.map(self._fix_and_split) if hasattr(aligned, 'map') \
                     else aligned.applymap(self._fix_and_split)
-                df_work = prepare_chunk(df_work, file_columns)
+                df_work = prepare_chunk(df_work, file_columns, resolved=date_orders)
 
                 valid_cols = [c for c in df_work.columns if c in self.global_schema_map]
                 if not valid_cols:
