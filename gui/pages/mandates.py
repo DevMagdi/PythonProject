@@ -57,7 +57,7 @@ class MandatesPage(BaseInquiryPage):
         def work():
             engine = self.get_engine()
             if not engine:
-                raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                raise Exception(DB_UNAVAILABLE_MESSAGE)
 
             clean_branch = str(branch_code).strip()
             clean_cust = str(cust_no).strip()

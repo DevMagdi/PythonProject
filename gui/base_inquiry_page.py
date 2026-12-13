@@ -41,9 +41,9 @@ class BaseInquiryPage(ctk.CTkFrame):
     SHOW_BRANCH: bool = True
     USE_STANDARD_CHROME: bool = True
     LOAD_BRANCHES_ON_SHOW: bool = False
-    LOADING_TEXT: str = "⚡ جاري البحث في قاعدة البيانات..."
-    EMPTY_MESSAGE: str = "🔍 لا توجد نتائج مطابقة"
-    ERROR_TITLE: str = "❌ حدث خطأ أثناء البحث:\n"
+    LOADING_TEXT: str = "جاري البحث في قاعدة البيانات…"
+    EMPTY_MESSAGE: str = "لا توجد نتائج مطابقة"
+    ERROR_TITLE: str = "تعذر إكمال البحث:\n"
 
     # 📊 العرض التدريجي: أول دفعة تظهر فوراً والباقي على دفعات (الواجهة تفضل مستجيبة)
     PROGRESSIVE_FIRST_BATCH: int = 60
@@ -201,7 +201,7 @@ class BaseInquiryPage(ctk.CTkFrame):
     def show_loading(self, text: str | None = None):
         self.clear_results()
         ctk.CTkLabel(self.results_scroll, text=text or self.LOADING_TEXT,
-                     font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD).pack(pady=50)
+                     font=("Segoe UI", 16, "bold"), text_color=FIB_GOLD_TEXT).pack(pady=50)
 
     def show_error(self, error):
         self.clear_results()
@@ -220,7 +220,7 @@ class BaseInquiryPage(ctk.CTkFrame):
     def get_engine(self):
         """إرجاع محرك قاعدة البيانات من النافذة الرئيسية (أو None)."""
         if self.app is None or not hasattr(self.app, "_get_db_connection"):
-            raise RuntimeError("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+            raise RuntimeError(DB_UNAVAILABLE_MESSAGE)
         return self.app._get_db_connection()
 
     def selected_branch(self):

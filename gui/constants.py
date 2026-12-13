@@ -15,9 +15,10 @@ import customtkinter
 customtkinter.set_appearance_mode("Light")
 customtkinter.set_default_color_theme("green")
 
-FIB_GREEN = "#00563B"        # Official Dark Green
+FIB_GREEN = "#005C34"        # الأخضر المعتمد — نفس القيمة في كل الشاشات
 FIB_GREEN_DARK = "#004426"   # Hover / emphasis green
-FIB_GOLD = "#C5A059"         # Gold Accent
+FIB_GOLD = "#C5A059"         # Gold Accent — تعبئة وخطوط فقط، مش نص
+FIB_GOLD_DARK = "#8A6A2F"    # ذهبي للنص أو لخلفية تحتها نص أبيض: تباين 5.02:1
 COLOR_BG = "#F4F6F8"         # Light Gray Background
 COLOR_WHITE = "#FFFFFF"
 COLOR_TEXT_MAIN = "#2D3436"
@@ -25,7 +26,18 @@ COLOR_TEXT_MAIN = "#2D3436"
 # ألوان الوضع الليلي للداتا (Monitor & History)
 COLOR_DARK_BG = "#1A1A1A"    # خلفية قريبة من الأسود عشان الأخضر يبان
 COLOR_TEXT_LITE = "#00FF41"  # أخضر Matrix
-COLOR_RED_ALERT = "#E74C3C"
+
+# أحمر واحد للتطبيق: 4.83:1 على أبيض (القديم E74C3C كان 3.82 و EF4444 كان 3.76)
+ERROR_RED = "#DC2626"
+COLOR_RED_ALERT = ERROR_RED
+# تحذير (شيك موقوف، إعدادات بديلة، متأخرات): 5.02:1 على أبيض
+COLOR_WARNING = "#B45309"
+# نص ثانوي على أبيض: 4.83:1 (كان CCC بـ 1.61)
+COLOR_TEXT_FOOTER = "#6B7280"
+
+# رسالة واحدة لما قاعدة البيانات مش متاحة — مفيش كلام مبرمجين في وش المستخدم
+DB_UNAVAILABLE_MESSAGE = "مش قادر أوصل لبيانات قاعدة البيانات. راجع إعدادات الاتصال أو كلّم الأدمن."
+
 
 # ========================================================
 # 🎨 Premium palette (used by all inquiry screens)
@@ -36,9 +48,8 @@ CARD_BG = "#FFFFFF"
 BOX_BG = "#F1F5F9"
 TEXT_DARK = "#0F172A"
 TEXT_MUTED = "#64748B"
-STOP_COLOR = "#B45309"       # برتقالي/بني مميز للشيكات الموقوفة
-ERROR_RED = "#EF4444"
-SECTION_GREEN = "#005C34"    # الأخضر المعتمد داخل الشاشات الداخلية
+STOP_COLOR = COLOR_WARNING   # نفس توكن التحذير، مستخدم للشيكات الموقوفة
+SECTION_GREEN = FIB_GREEN    # كان #005C34 مكرر — بقى نفس الأخضر المعتمد
 
 
 # محاولة استدعاء pandas لتصدير الإكسل
