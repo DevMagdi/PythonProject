@@ -16,13 +16,26 @@ from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
+from gui.components import DataTable
+from gui.table_model import DATE, TEXT, column
 from gui.legacy_page import LegacyInquiryPage
+
+
+# ألوان كود الإلغاء على صف الجدول (ttk بيلوّن الصف كله، مش خلية واحدة)
+STATUS_STYLE_NAMES = {"الحالة: 1": "cancelled", "الحالة: 0": "active"}
+STATUS_ROW_STYLES = {
+    "cancelled": {"foreground": "#DC2626"},
+    "active": {"foreground": "#005C34"},
+}
+
+
+def status_row_style(row):
+    return STATUS_STYLE_NAMES.get(row.get("status"))
 
 
 class InstructionsPage(LegacyInquiryPage):
     """شاشة الاستفسار عن تعليمات عميل."""
     LOAD_BRANCHES_ON_SHOW = True
-    PAGE_SIZE = 30  # عرض 30 كارت في الصفحة لمنع تهنيج الواجهة مع البيانات الضخمة
 
     def build(self):
         parent = self
@@ -35,7 +48,6 @@ class InstructionsPage(LegacyInquiryPage):
         self._client_name = "غير مسجل"
         self._cust_no = ""
         self._branch_name = ""
-        self._current_page = 0
 
         # حاوية الشاشة الرئيسية
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
@@ -313,11 +325,6 @@ class InstructionsPage(LegacyInquiryPage):
             self._client_name = clean_arabic_name(client_name)
             self._cust_no = cust_no
             self._branch_name = branch_name
-            self._current_page = 0
-            render_page()
-
-        def change_page(delta):
-            self._current_page += delta
             render_page()
 
         def render_page():
@@ -334,12 +341,9 @@ class InstructionsPage(LegacyInquiryPage):
                 return
 
             total_records = len(self._current_df)
-            total_pages = (total_records + self.PAGE_SIZE - 1) // self.PAGE_SIZE
-            start_idx = self._current_page * self.PAGE_SIZE
-            end_idx = min(start_idx + self.PAGE_SIZE, total_records)
 
             # =========================================
-            # 👤 1. كارت بيانات العميل + شريط التنقل
+            # 👤 1. كارت بيانات العميل
             # =========================================
             client_header_card = ctk.CTkFrame(
                 self.instructions_results_scroll,
@@ -369,138 +373,50 @@ class InstructionsPage(LegacyInquiryPage):
                 corner_radius=6
             ).pack(side="left", ipadx=10, ipady=3)
 
-            # أزرار التنقل بين الصفحات إذا زادت النتائج عن 30
-            if total_pages > 1:
-                nav_bar = ctk.CTkFrame(self.instructions_results_scroll, fg_color=CARD_BG, corner_radius=10, border_width=1, border_color="#E2E8F0")
-                nav_bar.pack(fill="x", padx=10, pady=(0, 10))
-
-                ctk.CTkLabel(
-                    nav_bar,
-                    text=f"عرض التعليمات ({start_idx + 1} - {end_idx}) من أصل {total_records}",
-                    font=("Segoe UI", 13, "bold"), text_color=TEXT_DARK
-                ).pack(side="right", padx=15, pady=8)
-
-                btns_frame = ctk.CTkFrame(nav_bar, fg_color="transparent")
-                btns_frame.pack(side="left", padx=15, pady=5)
-
-                ctk.CTkButton(
-                    btns_frame, text="التالي ◀", width=80, height=30, font=("Segoe UI", 13, "bold"),
-                    fg_color=FIB_GREEN, state="normal" if self._current_page < total_pages - 1 else "disabled",
-                    command=lambda: change_page(1)
-                ).pack(side="left", padx=4)
-
-                ctk.CTkLabel(
-                    btns_frame, text=f"صفحة {self._current_page + 1} من {total_pages}",
-                    font=("Segoe UI", 13, "bold"), text_color=TEXT_DARK
-                ).pack(side="left", padx=8)
-
-                ctk.CTkButton(
-                    btns_frame, text="▶ السابق", width=80, height=30, font=("Segoe UI", 13, "bold"),
-                    fg_color=FIB_GREEN, state="normal" if self._current_page > 0 else "disabled",
-                    command=lambda: change_page(-1)
-                ).pack(side="left", padx=4)
-
             # =========================================
-            # 📑 2. إنشاء كارت لكل تعليمات في الصفحة الحالية فقط
+            # 📑 2. جدول التعليمات (بدل كارت لكل تعليمات)
             # =========================================
-            page_df = self._current_df.iloc[start_idx:end_idx]
-
-            for _, row in page_df.iterrows():
+            rows = []
+            for _, row in self._current_df.iterrows():
                 instruction_serial = str(row['tmm']).replace('.0', '') if pd.notna(row['tmm']) else "—"
                 text1 = str(row['tnm1']).strip() if pd.notna(row['tnm1']) else ""
                 text2 = str(row['tnm2']).strip() if pd.notna(row['tnm2']) else ""
                 trans_date = format_date_str(row['tdat'])
 
                 tmh_val = str(row['tmh']).replace('.0', '').strip() if pd.notna(row['tmh']) else ""
-
-                # الرقم لوحده مش معنى للموظف. بنكتب اسم الحالة جنبه،
-                # والكود نفسه بيفضل ظاهر عشان اللي بيطابق مع التقارير.
+                # الكود نفسه بيفضل ظاهر زي ما كان على الكارت
                 if tmh_val == '1':
                     status_text = "الحالة: 1"
-                    status_color = ERROR_RED
-                    status_bg = "#FEE2E2"
                 elif tmh_val == '0':
                     status_text = "الحالة: 0"
-                    status_color = FIB_GREEN
-                    status_bg = "#DCFCE7"
                 else:
                     status_text = f"غير محدد ({tmh_val})" if tmh_val else "غير محدد"
-                    status_color = TEXT_MUTED
-                    status_bg = BOX_BG
 
-                card = ctk.CTkFrame(
-                    self.instructions_results_scroll,
-                    fg_color=CARD_BG,
-                    corner_radius=12,
-                    border_width=1,
-                    border_color="#E2E8F0"
-                )
-                card.pack(fill="x", padx=10, pady=8)
+                instruction_text = " ".join(part for part in (text1, text2) if part)
 
-                stripe_color = status_color if tmh_val in ['0', '1'] else FIB_GOLD
-                ctk.CTkFrame(card, fg_color=stripe_color, width=6, corner_radius=0).pack(side="right", fill="y", pady=10)
+                rows.append({
+                    "serial": instruction_serial,
+                    "status": status_text,
+                    "text": instruction_text,
+                    "date": trans_date,
+                })
 
-                card_content = ctk.CTkFrame(card, fg_color="transparent")
-                card_content.pack(fill="both", expand=True, padx=20, pady=12)
+            self.instructions_table = DataTable(
+                self.instructions_results_scroll,
+                [
+                    column("serial", "مسلسل التعليمات", TEXT, 140),
+                    column("status", "كود الإلغاء", TEXT, 130),
+                    column("text", "التعليمات", TEXT, 420),
+                    column("date", "تاريخ الحركة", DATE, 130),
+                ],
+                height=14,
+                empty_text="لا توجد تعليمات مسجلة لهذا العميل في هذا الفرع",
+                row_style=status_row_style,
+                row_styles=STATUS_ROW_STYLES,
+            )
+            self.instructions_table.pack(fill="x", padx=10, pady=(0, 10))
+            self.instructions_table.set_rows(rows)
+            self._timing_rows = len(rows)
 
-                header_row = ctk.CTkFrame(card_content, fg_color="transparent")
-                header_row.pack(fill="x", pady=(0, 8))
-
-                ctk.CTkLabel(
-                    header_row,
-                    text=f"مسلسل التعليمات: {instruction_serial} 📜",
-                    font=("Segoe UI", 16, "bold"),
-                    text_color=TEXT_DARK
-                ).pack(side="right")
-
-                ctk.CTkLabel(
-                    header_row,
-                    text=f"كود الالغاء: {status_text}",
-                    font=("Segoe UI", 13, "bold"),
-                    text_color=status_color,
-                    fg_color=status_bg,
-                    corner_radius=6
-                ).pack(side="left", ipadx=8, ipady=2)
-
-                text_container = ctk.CTkFrame(
-                    card_content,
-                    fg_color=BOX_BG,
-                    corner_radius=8,
-                    border_width=1,
-                    border_color="#E2E8F0"
-                )
-                text_container.pack(fill="x", pady=8, ipady=6)
-
-                if text1:
-                    ctk.CTkLabel(
-                        text_container,
-                        text=text1,
-                        font=("Segoe UI", 14, "bold"),
-                        text_color=TEXT_DARK,
-                        justify="right",
-                        anchor="e",
-                        wraplength=750
-                    ).pack(fill="x", padx=15, pady=(8, 4))
-
-                if text2:
-                    ctk.CTkLabel(
-                        text_container,
-                        text=text2,
-                        font=("Segoe UI", 13),
-                        text_color="#334155",
-                        justify="right",
-                        anchor="e",
-                        wraplength=750
-                    ).pack(fill="x", padx=15, pady=(2, 8))
-
-                footer_row = ctk.CTkFrame(card_content, fg_color="transparent")
-                footer_row.pack(fill="x", pady=(4, 0))
-
-                ctk.CTkLabel(
-                    footer_row,
-                    text=f"تاريخ الحركة م: {trans_date} 📅",
-                    font=("Segoe UI", 13, "bold"),
-                    text_color=FIB_GREEN,
-                    fg_color=BOX_BG,
-                    corner_radius=6
-                ).pack(side="left", ipadx=10, ipady=2)
+        # الرسم متاح كـmethod عشان الاختبارات والقياس يستدعوه زي باقي الشاشات
+        self._render_page = render_page
