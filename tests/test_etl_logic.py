@@ -5,6 +5,9 @@ import pytest
 
 from etl_logic import (
     FileOutcome,
+    duplicate_cell_text,
+    file_log_message,
+    parse_file_log_message,
     RejectLog,
     RunReport,
     align_columns,
@@ -209,3 +212,86 @@ class TestRunReport:
         text = "\n".join(report.summary_lines())
         assert "f.csv" in text
         assert "FAILED" in text
+
+
+class TestDuplicateReporting:
+    """الصفوف المتطابقة اللي بتتشال: عدّها، وتوضيحها في التقرير والسجل."""
+
+    def _outcome(self, duplicates=0, already=0, rejects=0, error=""):
+        outcome = FileOutcome("statement.csv")
+        outcome.status = FileOutcome.COMPLETED
+        outcome.new_rows = 5
+        outcome.duplicate_rows = duplicates
+        outcome.already_stored = already
+        if rejects:
+            outcome.rejects.add(rejects, "سطر تالف")
+        outcome.error = error
+        return outcome
+
+    def test_file_summary_names_both_numbers(self):
+        text = self._outcome(duplicates=2, already=7).summary()
+        assert "2 مكرر" in text
+        assert "7 موجود بالفعل" in text
+
+    def test_run_report_totals(self):
+        report = RunReport("run1")
+        report.add(self._outcome(duplicates=2, already=7))
+        report.add(self._outcome(duplicates=1, already=0))
+        assert report.total_duplicates == 3
+        assert report.total_already_stored == 7
+
+    def test_summary_lines_say_out_loud_that_rows_were_dropped(self):
+        report = RunReport("run1")
+        report.add(self._outcome(duplicates=2, already=7))
+        text = "\n".join(report.summary_lines())
+
+        assert "مكرر: 2" in text
+        assert "موجود بالفعل: 7" in text
+        # سطر تحذير صريح عن الصفوف اللي مش هتتسجل
+        assert "2 صف مطابق اتشال" in text
+        # وسطر مختلف لإعادة الاستيراد الآمنة
+        assert "إعادة استيراد آمنة" in text
+
+    def test_no_warning_line_when_nothing_was_dropped(self):
+        report = RunReport("run1")
+        report.add(self._outcome())
+        text = "\n".join(report.summary_lines())
+        assert "اتشال" not in text
+        assert "إعادة استيراد" not in text
+
+    def test_log_message_carries_the_numbers_before_the_reason(self):
+        message = file_log_message(self._outcome(duplicates=2, already=7, rejects=1))
+        assert message.startswith("مكرر: 2")
+        assert "موجود بالفعل: 7" in message
+        assert "سطر تالف" in message
+
+    def test_log_message_keeps_the_numbers_even_if_the_column_truncates(self):
+        """عمود MESSAGE قصير (1000 حرف) — الرقم لازم يبقى في أول النص."""
+        long_reason = "س" * 2000
+        outcome = FileOutcome("statement.csv")
+        outcome.duplicate_rows = 4
+        outcome.already_stored = 9
+        outcome.rejects.add(1, long_reason)
+        message = file_log_message(outcome)[:1000]
+        assert "مكرر: 4" in message
+        assert "موجود بالفعل: 9" in message
+
+    def test_message_round_trips_through_the_parser(self):
+        message = file_log_message(self._outcome(duplicates=3, already=12, rejects=1))
+        assert parse_file_log_message(message) == (3, 12)
+
+    def test_old_log_lines_have_no_numbers(self):
+        assert parse_file_log_message("سطر تالف (2)") == (None, None)
+        assert parse_file_log_message("") == (None, None)
+        assert parse_file_log_message(None) == (None, None)
+
+    def test_empty_message_when_nothing_to_say(self):
+        assert file_log_message(self._outcome()) == ""
+
+    def test_dashboard_cell_shows_the_numbers_or_a_dash(self):
+        assert duplicate_cell_text(file_log_message(self._outcome(duplicates=3))) == "3"
+        assert duplicate_cell_text(
+            file_log_message(self._outcome(duplicates=3, already=12))
+        ) == "3 (+12 موجود)"
+        # سطر قديم من قبل الميزة: مفيش رقم متسجل — «-» مش صفر
+        assert duplicate_cell_text("سطر تالف (2)") == "-"

@@ -9,15 +9,19 @@ from etl_logic import staging_table_name
 
 
 class FakeResult:
-    def __init__(self, rowcount=-1, scalar_value=0):
+    def __init__(self, rowcount=-1, scalar_value=0, rows=None):
         self.rowcount = rowcount
         self._scalar = scalar_value
+        self._rows = rows or []
 
     def scalar(self):
         return self._scalar
 
     def fetchall(self):
-        return []
+        return self._rows
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
 
 
 class FlakyConn:
@@ -28,6 +32,9 @@ class FlakyConn:
         self.engine.statements.append((str(statement), params or {}))
         if "INFORMATION_SCHEMA.COLUMNS" in str(statement):
             return FakeResult()
+        if "AS offered" in str(statement):
+            # عد شكل الدفعة: نفس عدد الصفوف، ومفيش صفوف موجودة من قبل
+            return FakeResult(rows=[(self.engine.rowcount, self.engine.rowcount)])
         return FakeResult(rowcount=self.engine.rowcount)
 
 
