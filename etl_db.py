@@ -184,7 +184,7 @@ class SqlTarget:
         """
         ينشر الصفوف الجديدة في جدول الوجهة ويسجلها في الفهرس — ترانزاكشن واحدة.
 
-        يرجّع عدد الصفوف المكتوبة فعلاً.
+        يرجّع عدد الصفوف المكتوبة فعلاً، أو None لو السيرفر مابلّغش بالعدد.
         """
         cols = ", ".join(quote_identifier(c) for c in columns)
         insert_rows = f"""
@@ -203,7 +203,9 @@ class SqlTarget:
             result = conn.execute(text(insert_rows), {"dest": destination})
             conn.execute(text(insert_index), {"dest": destination})
             inserted = result.rowcount
-        return int(inserted if inserted and inserted > 0 else 0)
+        if inserted is None or inserted < 0:
+            return None  # السيرفر مابلّغش بعدد الصفوف
+        return int(inserted)
 
     def drop_table_if_exists(self, table):
         with self.engine.begin() as conn:

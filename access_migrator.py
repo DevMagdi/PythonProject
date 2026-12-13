@@ -301,7 +301,8 @@ class AccessToSQL:
         dest_sql = quote_identifier(dest_name)
 
         dest_exists = conn.execute(text(
-            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_NAME = :t"
+            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES "
+            "WHERE TABLE_SCHEMA = 'dbo' AND TABLE_NAME = :t"
         ), {"t": dest_name}).scalar() or 0
 
         if mode == 'replace' and not force_append:

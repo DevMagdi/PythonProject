@@ -63,6 +63,21 @@ class TestDriverPick:
 
 
 class TestStartupReport:
+    def test_require_tk_is_passed_through(self, monkeypatch):
+        seen = {}
+
+        def fake_collect(require_tk=True):
+            seen["require_tk"] = require_tk
+            return []
+
+        monkeypatch.setattr(runtime_check, "collect_problems", fake_collect)
+        monkeypatch.setattr(runtime_check, "available_sql_drivers",
+                            lambda driver_lister=None: ["ODBC Driver 17 for SQL Server"])
+        monkeypatch.setattr(runtime_check, "optional_missing", lambda importer=None: [])
+
+        runtime_check.startup_report(require_tk=False)
+        assert seen["require_tk"] is False
+
     def test_driver_is_set_for_database_module(self, monkeypatch):
         monkeypatch.delenv("DB_DRIVER", raising=False)
         monkeypatch.setattr(runtime_check, "collect_problems", lambda require_tk=True: [])

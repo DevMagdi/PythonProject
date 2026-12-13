@@ -144,13 +144,13 @@ def describe_environment():
     )
 
 
-def startup_report():
+def startup_report(require_tk=True):
     """
     يرجّع (مشاكل، تحذيرات) للعرض عند بدء البرنامج.
 
     لو فيه درايفر SQL متاح غير الافتراضي، بيحدده في DB_DRIVER تلقائياً.
     """
-    problems = collect_problems()
+    problems = collect_problems(require_tk=require_tk)
     warnings = []
 
     driver, driver_note = pick_sql_driver(available_sql_drivers())

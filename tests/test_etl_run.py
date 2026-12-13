@@ -189,6 +189,28 @@ class TestWriteFailures:
         assert all(orch.run_id in staging for staging in target.staged)
 
 
+class TestUnknownRowCount:
+    def test_unknown_rowcount_falls_back_to_expected_count(self, tmp_path):
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "a.csv", [HEADER, ROW_A, ROW_B])
+
+        target = FakeTarget()
+        original_publish = target.publish
+
+        def publish_returning_none(*args, **kwargs):
+            original_publish(*args, **kwargs)
+            return None  # السيرفر مابلّغش بعدد الصفوف
+
+        target.publish = publish_returning_none
+
+        orch, _ = make_orchestrator(folder, target)
+        report = orch.run()
+
+        assert report.files[0].new_rows == 2
+        assert report.ok
+
+
 class TestEmptyAndUnsupported:
     def test_empty_folder_reports_fatal(self, tmp_path):
         folder = tmp_path / "Empty"
