@@ -22,6 +22,7 @@ import sys
 
 import app_paths
 import config_store
+import secret_store
 
 LEGACY_CONFIG_NAME = "config.json"
 LEGACY_FOLDER_HINTS = ("fgs", "smart etl", "smartetl", "fib", "integrator", "pythonproject")
@@ -398,6 +399,66 @@ def print_summary(plan, report, report_paths):
     print("\n".join(lines))
 
 
+def seal_password(shared_path, password=None, dry_run=False, secret_path=None):
+    """
+    يشفّر باسورد قاعدة البيانات على **الجهاز ده** ويكتبه في ملف السر المحلي.
+
+    ليه على الجهاز مش على الشير: DPAPI بيربط المفتاح بالجهاز، فملف مشفّر على
+    شير مش هيتقرا على أي سيرفر تاني. الخطوة دي بتتنفذ مرة على كل سيرفر
+    تطبيق (سيتركس: كل سيرفر)، وبعدها الباسورد ممكن يتشال من الكونفج المشترك.
+
+    بيرجّع dict فيه ok/steps/error.
+    """
+    steps = []
+    value = password
+    if not value and shared_path and os.path.exists(shared_path):
+        data, error = config_store._read_json_file(shared_path)
+        if error:
+            return {"ok": False, "steps": [f"⚠️ {error}"], "error": error}
+        section = data.get("database") if isinstance(data, dict) else None
+        if isinstance(section, dict):
+            value = section.get("password")
+        steps.append(f"الباسورد اتقرا من: {shared_path}")
+
+    if not value:
+        return {
+            "ok": False,
+            "steps": steps + ["مفيش باسورد يتشفّر. استخدم --db-password أو حط الباسورد في الكونفج المشترك."],
+            "error": "no password",
+        }
+
+    if secret_store.is_protected(value):
+        steps.append("القيمة متشفّرة بالفعل — مفيش حاجة تتعمل.")
+        return {"ok": True, "steps": steps, "error": None}
+
+    target = secret_path or secret_store.machine_secret_path()
+    steps.append(f"ملف السر المحلي: {target}")
+
+    # --dry-run فحص حقيقي: لو التشفير مش هينجح على الجهاز ده، لازم يبان دلوقتي
+    if not secret_store.is_available():
+        steps.append(
+            "❌ Windows DPAPI مش متاح على الجهاز ده — التشفير مش هينجح هنا. "
+            "شغّل الأمر على سيرفر التطبيق (ويندوز)."
+        )
+        return {"ok": False, "steps": steps, "error": "dpapi unavailable"}
+
+    if dry_run:
+        steps.append("--dry-run: مفيش تشفير ولا كتابة اتعملت.")
+        return {"ok": True, "steps": steps, "error": None}
+
+    try:
+        secret_store.write_machine_secret(value, path=target)
+    except secret_store.SecretError as exc:
+        return {"ok": False, "steps": steps + [f"❌ {exc}"], "error": str(exc)}
+
+    steps.append("✅ الباسورد اتشفّر بـ DPAPI (machine scope) واتكتب على الجهاز ده.")
+    steps.append(
+        "بعد ما تعمل الخطوة دي على **كل** سيرفر تطبيق، شيل قيمة password من "
+        "الكونفج المشترك — ساعتها مفيش باسورد على الشير خالص."
+    )
+    return {"ok": True, "steps": steps, "error": None}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="ترقية إعدادات FGS Smart ETL إلى كونفج مشترك")
     parser.add_argument("--legacy", action="append", default=[], help="مجلد التثبيت القديم (ممكن يتكرر)")
@@ -406,7 +467,19 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="اعرض الخطة من غير أي كتابة")
     parser.add_argument("--overwrite", action="store_true", help="استبدال القيم الموجودة في الكونفج المشترك")
     parser.add_argument("--rollback", default=None, help="مسار نسخة احتياطية للرجوع")
+    parser.add_argument("--seal-password", action="store_true",
+                        help="شفّر باسورد قاعدة البيانات على الجهاز ده (DPAPI) واخرج")
+    parser.add_argument("--db-password", default=None,
+                        help="الباسورد المطلوب تشفيره (مع --seal-password)")
+    parser.add_argument("--secret-path", default=None,
+                        help="مسار ملف السر المحلي (افتراضي: %%PROGRAMDATA%%\\FGS_Smart_ETL\\db_secret.dat)")
     args = parser.parse_args(argv)
+
+    if args.seal_password:
+        result = seal_password(args.shared, password=args.db_password,
+                               dry_run=args.dry_run, secret_path=args.secret_path)
+        print("\n".join(result["steps"]))
+        return 0 if result["ok"] else 1
 
     if args.rollback:
         result = rollback(args.shared, args.rollback)

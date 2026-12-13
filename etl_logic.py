@@ -29,9 +29,18 @@ STANDARD_ORDERED_COLS = [
     "CAMT5", "CMCOD", "CCOD9", "CEE", "CDAT10", "CDAT11", "CFLR",
 ]
 
-# صفوف مش بيانات: سطور إعدادات Excel أو ترويسة فارغة أو صفوف تجميع
-GARBAGE_PATTERN = r'^[dD],[fF]|[fF][dD][wW]|^\?+|Code|^0$|^0\.0'
+# صفوف مش بيانات: سطور إعدادات Excel أو ترويسة فارغة.
+#
+# كل النماذج مثبّتة على القيمة الكاملة (^...$). قبل كده "Code" و "0" و "0.0"
+# كانت بتتقري كجزء من النص، فأي صف أول عمود فيه "CustomerCode" أو "CODE123"
+# كان بيتشال كأنه سطر إعدادات — بيانات حقيقية بتضيع من غير ما حد يعرف.
+# واختبار الصفر مابقاش على العمود الأول خالص: صف فيه كود عميل "0" بيانات،
+# والصفوف الفاضية بتتشال بـ blank_row_mask اللي بتشوف الصف كله.
+GARBAGE_PATTERN = r'^(?:d,f(?:,|$)|fdw$|\?+|code$)'
 
+# خلية فاضية وخلية مش موجودة = نفس القيمة بالنسبة للهاش (الاتنين "مفيش قيمة").
+# من غير التوحيد ده، نفس الصف اللي جاي من ملف فيه عمود فاضي وملف تاني العمود
+# نفسه مش موجود بياخد هاشين مختلفين، فالفهرس بيعدّه صف جديد ويتكتب مرتين.
 NULL_SENTINEL = "\x00NULL"
 
 
@@ -85,29 +94,197 @@ def align_columns(df, expected_columns):
 
 
 def garbage_mask(first_column):
-    """ماسك للصفوف اللي مش بيانات (سطور إعدادات Excel وغيرها)."""
+    """
+    ماسك لسطور إعدادات Excel اللي بتطلع في أول عمود.
+
+    المطابقة على القيمة الكاملة بس. أي نص تاني — كود عميل، رقم مستند، "0" —
+    مش سطر إعدادات، ومش من حق الدالة دي تشيله.
+    """
     return first_column.astype(str).str.contains(GARBAGE_PATTERN, case=False, na=False)
 
 
+def blank_row_mask(frame):
+    """
+    ماسك للصفوف اللي كل خلاياها فاضية أو أصفار — دي صفوف فاضية في الشيت.
+
+    بديل اختبار الصفر القديم اللي كان على العمود الأول لوحده: الصف اللي فيه
+    كود عميل "0" وفي باقي الأعمدة بيانات مش صف فاضي، والصف اللي كله فاضي
+    بيتشال. الاتنين بيتعدّوا في filtered_rows، فالشيل بيبان في التقرير.
+    """
+    if frame is None or len(frame) == 0:
+        return pd.Series(dtype=bool)
+    text = frame.astype("string").apply(lambda column: column.str.strip())
+    nothing = text.isna() | text.eq("")
+    zero = text.apply(lambda column: column.str.fullmatch(r"0+(?:\.0+)?", na=False))
+    return (nothing | zero).all(axis=1)
+
+
 def _text_value(value):
-    """تحويل قيمة لتمثيل نصي ثابت للهاش (الفراغ ليه رمز خاص)."""
+    """
+    تحويل قيمة لتمثيل نصي ثابت للهاش.
+
+    الخلية الفاضية ("" أو مسافات) بترجع نفس رمز الخلية الغايبة، عشان الهاش
+    يفضل واحد لنفس الصف مهما كان العمود موجود في الملف ولا لأ.
+    """
     if value is None:
         return NULL_SENTINEL
     if isinstance(value, float) and math.isnan(value):
         return NULL_SENTINEL
     if value is pd.NaT:
         return NULL_SENTINEL
-    return str(value)
+    text = str(value)
+    if not text.strip():
+        return NULL_SENTINEL
+    return text
 
 
-def prepare_chunk(df, columns):
+# ========================================================
+# 🗓️ تواريخ: الترتيب بيتحدد من الملف نفسه
+# ========================================================
+# المشكلة اللي الدالة دي بتعالجها: pd.to_datetime من غير format بتقرا أي تاريخ
+# فيه شرطة مائلة على إنه شهر/يوم (أمريكي). فملف مصري فيه "05/03/2026" (5 مارس)
+# كان بيتحول لـ 2026-05-03، و"13/03/2026" كان بيفضل نص لأنه مستحيل يكون شهر 13،
+# فالعمود يطلع فيه نوعين تاريخ مع بعض. مفيش حد كان بياخد باله.
+#
+# الحل: قبل أي تحويل، بنقرا قيم العمود ونستنتج الترتيب منها:
+#   - أول مكوّن 4 خانات        → سنة أولاً (ISO)، مفيش لبس.
+#   - أي مكوّن تاني > 12       → يوم أولاً (13/03 مستحيل يكون شهر 13).
+#   - أي مكوّن أول > 12        → شهر أولاً (03/13).
+#   - غير كده ملتبس            → يوم أولاً، وده الافتراضي المقصود لملفات البنوك.
+# والقرار بيتثبّت للعمود كله، وكمان بين دفعات نفس الملف (resolved)، فمستحيل
+# عمود واحد يتقري بترتيبين.
+DATE_ORDER_DAY_FIRST = "day-first"
+DATE_ORDER_MONTH_FIRST = "month-first"
+DATE_ORDER_ISO = "iso"
+
+# الحد الأقصى لقيم الملف اللي بتتطبع في رسالة الخطأ — القايمة كلها مش مفيدة
+OFFENDING_VALUES_LIMIT = 5
+
+_DATE_PARTS = r"^\s*(\d{1,4})\s*[/\-.]\s*(\d{1,2})\s*[/\-.]\s*(\d{1,4})"
+
+# الصيغ المطلقة (سنة أولاً) مسموحة مع أي ترتيب: ملف فيه "2024-01-31" و
+# "05/03/2026" مع بعض مقبول، والمهم إن "05/03" تتقري بنفس الترتيب في كل صف.
+_COMMON_DATE_FORMATS = (
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d",
+    "%Y/%m/%d",
+    "%Y%m%d",
+)
+_DAY_FIRST_FORMATS = (
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y",
+    "%d-%m-%Y",
+    "%d.%m.%Y",
+)
+_MONTH_FIRST_FORMATS = (
+    "%m/%d/%Y %H:%M:%S",
+    "%m/%d/%Y %H:%M",
+    "%m/%d/%Y",
+    "%m-%d-%Y",
+    "%m.%d.%Y",
+)
+
+
+class DateFormatError(ValueError):
+    """
+    قيمة في عمود تاريخ ماقرأتش بأي صيغة.
+
+    بنوقف الملف بدل ما نسيب القيمة زي ما هي: عمود فيه تواريخ بنوعين مختلفين
+    أخطر من ملف فشل، لأن حد بيبني عليه قرار وهو مش شايف المشكلة.
+    """
+
+
+def _date_formats_for(order):
+    """ترتيب الصيغ اللي بنجربها للترتيب المتفق عليه."""
+    if order == DATE_ORDER_MONTH_FIRST:
+        return _MONTH_FIRST_FORMATS + _COMMON_DATE_FORMATS
+    return _DAY_FIRST_FORMATS + _COMMON_DATE_FORMATS
+
+
+def detect_date_order(series):
+    """
+    ترتيب تاريخ العمود من قيمه هو، مش من إعداد ثابت في الكود.
+
+    بيرجع واحد من DATE_ORDER_*.
+    """
+    if series is None or len(series) == 0:
+        return DATE_ORDER_ISO
+
+    text = series.astype("string").str.strip()
+    text = text[text.notna() & text.ne("")]
+    if len(text) == 0:
+        return DATE_ORDER_ISO
+
+    parts = text.str.extract(_DATE_PARTS)
+    if parts.empty or parts[0].isna().all():
+        return DATE_ORDER_ISO
+
+    first = pd.to_numeric(parts[0], errors="coerce")
+    second = pd.to_numeric(parts[1], errors="coerce")
+
+    # الصفوف اللي مبداها 4 خانات سنة، مش يوم ولا شهر — ماليهاش لبس
+    ambiguous = first < 1000
+    if not bool(ambiguous.any()):
+        return DATE_ORDER_ISO
+
+    # مكوّن أول أكبر من 12 مستحيل يكون شهر، فهو اليوم → يوم أولاً (13/03)
+    if bool((first[ambiguous] > 12).any()):
+        return DATE_ORDER_DAY_FIRST
+    # مكوّن تاني أكبر من 12 مستحيل يكون شهر، فهو اليوم → شهر أولاً (03/13)
+    if bool((second[ambiguous] > 12).any()):
+        return DATE_ORDER_MONTH_FIRST
+    # كله تحت 13: ملتبس، والافتراضي يوم أولاً
+    return DATE_ORDER_DAY_FIRST
+
+
+def _parse_date_column(series, order, column):
+    """
+    يحوّل عمود تاريخ لتواريخ حقيقية بالترتيب المتفق عليه.
+
+    بيرمي DateFormatError بأول OFFENDING_VALUES_LIMIT قيمة مش مفهومة بدل ما
+    يسيبها نص في عمود تاريخ. الخلية الفاضية مش خطأ — دي "مفيش تاريخ".
+    """
+    text = series.astype("string")
+    parsed = pd.Series(pd.NaT, index=series.index, dtype="datetime64[ns]")
+
+    for date_format in _date_formats_for(order):
+        pending = parsed.isna()
+        if not bool(pending.any()):
+            break
+        try:
+            attempt = pd.to_datetime(text[pending], format=date_format, errors="coerce")
+        except (ValueError, TypeError):
+            continue
+        parsed.loc[pending] = attempt
+
+    filled = text.str.strip().fillna("").ne("")
+    failed = parsed.isna() & filled
+    if bool(failed.any()):
+        offenders = [str(value) for value in series[failed].head(OFFENDING_VALUES_LIMIT).tolist()]
+        raise DateFormatError(
+            f"عمود [{column}]: {int(failed.sum())} قيمة مش تاريخ بأي صيغة معروفة "
+            f"(الترتيب المستنتج: {order}). أمثلة: {offenders}. "
+            "الملف اتوقف بدل ما العمود يطلع فيه أكتر من نوع تاريخ."
+        )
+    return parsed
+
+
+def prepare_chunk(df, columns, resolved=None):
     """
     تطبيع الشيت مع الاحتفاظ بالقيم كما هي.
 
     - كل الأعمدة بتفضل نص زي ما هي: مفيش تخمين أرقام ولا round،
       فأرقام المستندات وأكواد العملاء بتحتفظ بالأصفار البادئة (000123).
-    - أعمدة التاريخ بس بتتوحد على YYYY-MM-DD، والقيمة الأصلية بتفضل
-      زي ما هي لو مش تاريخ صالح.
+    - أعمدة التاريخ بس بتتوحد على YYYY-MM-DD، بترتيب مستنتج من قيم العمود
+      نفسها (شوف detect_date_order)، وبتثبيت الترتيب للعمود كله.
+    - قيمة في عمود تاريخ ماقرأتش: DateFormatError بالقيَم نفسها. مفيش صف
+      بيفضل نص في عمود تاريخ.
+
+    ``resolved``: قاموس اختياري بيتنقل بين دفعات نفس الملف، عشان العمود يتقري
+    بترتيب واحد من أول دفعة لآخرها. الملف اللي مش بيبعته بياخد ترتيب كل دفعة
+    لوحدها — الاختبارات بتستخدم ده.
     """
     if df is None or df.empty:
         return df
@@ -116,14 +293,17 @@ def prepare_chunk(df, columns):
     for col in list(out.columns):
         if not is_date_column(col):
             continue
-        series = out[col]
-        try:
-            parsed = pd.to_datetime(series, errors='coerce')
-        except (ValueError, TypeError):
-            continue
+        order = None
+        if resolved is not None:
+            order = resolved.get(str(col))
+        if order is None:
+            order = detect_date_order(out[col])
+            if resolved is not None:
+                resolved[str(col)] = order
+        parsed = _parse_date_column(out[col], order, col)
         formatted = parsed.dt.strftime('%Y-%m-%d')
-        # بنستبدل بس الصفوف اللي اتقرأت كتاريخ فعلاً
-        out[col] = formatted.where(parsed.notna(), series)
+        # الخلية الفاضية تفضل زي ما هي ("" مش تاريخ ومش خطأ)
+        out[col] = formatted.where(parsed.notna(), out[col])
     return out
 
 
@@ -133,7 +313,7 @@ def frame_field(value):
     return f"{len(text)}:{text}"
 
 
-def compute_row_hashes(df, destination, columns):
+def compute_row_hashes(df, destination, columns, schema=None):
     """
     هاش SHA-256 لكل صف، مبني على:
 
@@ -142,16 +322,33 @@ def compute_row_hashes(df, destination, columns):
 
     التغليف بالطول بيمنع إن قيمتين مختلفتين يطلعوا نفس النص المدموج
     (مثال: ['AB','C'] و ['A','BC'] زمان كانوا بيطلعوا نفس الهاش).
+
+    ``schema``: أعمدة الوجهة الكاملة (مفاتيح الخريطة العامة). لما تتبعت، الهاش
+    بيتحسب على الأعمدة دي كلها، والعمود اللي مش موجود في الملف بيتحسب "مفيش
+    قيمة". ده اللي بيخلي نفس الصف ياخد نفس الهاش مهما كانت مجموعة الأعمدة
+    اللي الملف جابها معاه — قبل كده كان الهاش بيتحسب على أعمدة الملف بس، فنفس
+    الصف من ملفين مختلفين في الهيدر كان بيتكتب مرتين.
+
+    تنبيه تشغيلي: تغيير حساب الهاش معناه إن الهاشات القديمة في SYS_ROW_INDEX
+    مش هتطابق الجديدة. أول استيراد لملف متسجل قبل كده بعد الترقية لازم يكون
+    بعد إعادة بناء الفهرس للوجهة دي (شوف INSTALL.md).
     """
     if df is None or df.empty:
         return []
 
-    cols = [c for c in columns if c in df.columns]
+    if schema is not None:
+        cols = sorted({str(c) for c in schema})
+        missing = [c for c in cols if c not in df.columns]
+        frame = df.reindex(columns=cols) if missing else df[cols]
+    else:
+        cols = [c for c in columns if c in df.columns]
+        frame = df[cols]
+
     dest_part = f"dest={frame_field(destination)}"
     name_parts = "|".join(f"{len(str(c))}:{c}" for c in cols)
 
     hashes = []
-    for row in df[cols].itertuples(index=False, name=None):
+    for row in frame.itertuples(index=False, name=None):
         fields = "|".join(frame_field(v) for v in row)
         payload = f"{dest_part}|cols={name_parts}|{fields}"
         hashes.append(hashlib.sha256(payload.encode('utf-8')).hexdigest())
@@ -309,6 +506,11 @@ class RunReport:
         return sum(f.rejects.count for f in self.files)
 
     @property
+    def total_filtered(self):
+        """صفوف اتشالت كأسطر مش بيانات — لازم تتعدّ عشان الشيل مايبقاش صامت."""
+        return sum(f.filtered_rows for f in self.files)
+
+    @property
     def failed_files(self):
         return [f for f in self.files if f.is_failure]
 
@@ -317,16 +519,35 @@ class RunReport:
         return [f for f in self.files if f.rejects.count]
 
     @property
+    def files_with_filtered(self):
+        return [f for f in self.files if f.filtered_rows]
+
+    @property
     def ok(self):
-        """العملية ناجحة بس لو مفيش ملف فشل ومفيش صفوف مرفوضة."""
-        return not self.fatal_error and not self.stopped and not self.failed_files and not self.files_with_rejects
+        """
+        العملية ناجحة بس لو مفيش ملف فشل، ومفيش صفوف مرفوضة، **ومفيش صفوف
+        اتشالت كأسطر مش بيانات**.
+
+        قبل كده filtered_rows مكانش بيتحسب هنا، فتقرير ممكن يقول JOB DONE
+        وصفوف حقيقية اتشالت في نفس التشغيل.
+        """
+        return (not self.fatal_error
+                and not self.stopped
+                and not self.failed_files
+                and not self.files_with_rejects
+                and not self.files_with_filtered)
 
     def summary_lines(self):
         lines = [
             f"ملفات: {len(self.files)} | صفوف جديدة: {self.total_new} | "
             f"مكرر: {self.total_duplicates} | موجود بالفعل: {self.total_already_stored} | "
-            f"مرفوض: {self.total_rejects}"
+            f"مرفوض: {self.total_rejects} | أسطر مش بيانات: {self.total_filtered}"
         ]
+        if self.total_filtered:
+            lines.append(
+                f"⚠️ {self.total_filtered} سطر اتشال كأنه سطر إعدادات Excel — "
+                "راجع السجل، لو دي بيانات حقيقية لازم تتحول لملف مفهوم."
+            )
         if self.total_duplicates:
             # الصفوف اللي بتضيع: متطابقة بالحرف مع صف تاني في نفس الدفعة
             lines.append(
