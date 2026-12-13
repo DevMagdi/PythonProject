@@ -82,6 +82,7 @@ class TestConfigResolution:
         assert config.source.ok is False
         assert "JSON" in config.source.describe()
 
+    @pytest.mark.skipif(not hasattr(os, "geteuid"), reason="صلاحيات ملفات POSIX فقط")
     def test_unreadable_file_reports_permission_problem(self, install_dir):
         path = install_dir / "config.json"
         write_json(path, {"database": {"server": "X"}})
@@ -195,6 +196,7 @@ class TestSaveSharedConfig:
         assert json.loads(path.read_text(encoding="utf-8"))["database"]["server"] == "NEW"
         assert json.loads(open(backup, encoding="utf-8").read())["database"]["server"] == "OLD"
 
+    @pytest.mark.skipif(not hasattr(os, "geteuid"), reason="صلاحيات ملفات POSIX فقط")
     def test_refuses_when_not_writable(self, install_dir):
         path = install_dir / "config.json"
         write_json(path, {"database": {"server": "OLD"}})
