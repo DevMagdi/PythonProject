@@ -277,11 +277,20 @@ class SqlTarget:
         )
 
     def _count_rows_sql(self, staging_table, columns, lock):
-        """جملة عد الصفوف الجديدة (بصفر أو بقفل على الفهرس)."""
-        cols = ", ".join(quote_identifier(c) for c in columns)
+        """
+        جملة عد الصفوف الجديدة (بصفر أو بقفل على الفهرس).
+
+        ``SYS_HASH`` بيتشال من قائمة الأعمدة قبل ما نضيف ``S.SYS_HASH``: المتصل
+        (``etl.py``) بيبعت أعمدة النشر وفيهم ``SYS_HASH``، فكانت بتتكرر في
+        ``SELECT DISTINCT`` وSQL Server بيرفض بـ 8156 "specified multiple times".
+        الاختبار اللي بيفتح اتصال حقيقي هو اللي كشفها — الاختبار الوهمي مابيشوفش SQL.
+        """
+        business = [c for c in columns if str(c).upper() != "SYS_HASH"]
+        cols = ", ".join(quote_identifier(c) for c in business)
+        prefix = cols + ", " if cols else ""
         return f"""
             SELECT COUNT(*) FROM (
-                SELECT DISTINCT {cols}, S.SYS_HASH
+                SELECT DISTINCT {prefix}S.SYS_HASH
                 FROM {quote_identifier(staging_table)} AS S
                 WHERE {self._new_rows_filter(staging_table, lock=lock)}
             ) AS T
