@@ -154,7 +154,6 @@ class ClientHistoryInquiryPage(LegacyInquiryPage):
                     branch_code_query = """
                                         SELECT branchcode
                                         FROM [dbo].[tbl_branches] \
-                                        WITH (NOLOCK)
                                         WHERE branchname = ? \
                                         """
                     df_branch = pd.read_sql(branch_code_query, engine, params=(branch_name,))
@@ -174,7 +173,6 @@ class ClientHistoryInquiryPage(LegacyInquiryPage):
                                            IAMT19, \
                                            IAMT21
                                     FROM [dbo].[tbl_localrecruitmentprocesses] \
-                                    WITH (NOLOCK)
                                     WHERE IBR = ? AND ICLNT = ? \
                                     """
                     df_history = pd.read_sql(history_query, engine, params=(branch_code, account_no))

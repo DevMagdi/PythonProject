@@ -131,7 +131,6 @@ class MedicalBalancesInquiryPage(LegacyInquiryPage):
                                    PEAMT, \
                                    PEAMTB
                             FROM [dbo].[TBL_medical_treatment] \
-                            WITH (NOLOCK)
                             WHERE PDOC = ? \
                             """
                     df = pd.read_sql(query, engine, params=(file_no,))

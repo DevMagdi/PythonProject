@@ -651,7 +651,7 @@ class NuwairyPage(LegacyInquiryPage):
             try:
                 bal_2017_query = f"""
                             SELECT ncod1, namt
-                            FROM {table_name} WITH (NOLOCK)
+                            FROM {table_name}
                             WHERE NCLNT = :client_no 
                               AND ngl = :acc_code 
                               AND ncur = :curr_code 
@@ -690,7 +690,7 @@ class NuwairyPage(LegacyInquiryPage):
                     # 🔥 تعديل: ضفنا ndatm للـ SELECT و ORDER BY عشان نحسب الرصيد حركة بحركة صح
                     bal_query = f"""
                                     SELECT ncod1, namt, ndatm
-                                    FROM {table_name} WITH (NOLOCK)
+                                    FROM {table_name}
                                     WHERE NCLNT = :client_no 
                                       AND ngl = :acc_code 
                                       AND ncur = :curr_code 
@@ -743,7 +743,7 @@ class NuwairyPage(LegacyInquiryPage):
 
             query = f"""
                 SELECT TOP 5000 ngl, ncur, ndatm, nbian, namt, ncod1, nsb, nseq, ncod2
-                FROM {table_name} WITH (NOLOCK)
+                FROM {table_name}
                 WHERE NCLNT = :client_no 
                   AND ngl = :acc_code 
                   AND ncur = :curr_code

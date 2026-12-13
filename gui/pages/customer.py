@@ -29,7 +29,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
         def preload_branches_metadata():
             try:
                 engine = self._get_db_connection()
-                sql = "SELECT BranchCode, BranchName FROM [dbo].[TBL_Branches] WITH (NOLOCK)"
+                sql = "SELECT BranchCode, BranchName FROM [dbo].[TBL_Branches]"
                 df = pd.read_sql(sql, engine)
                 for _, row in df.iterrows():
                     code = str(row['BranchCode']).replace('.0', '').strip()
@@ -261,7 +261,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
                         sql = f"""
                             SELECT TOP 50
                                 BCLNT, BNAME, BSNO1, BDAT2, BBR, BADRS1, BADRS2, BADRS3, BADRS4
-                            FROM [dbo].[TBL_client_name] WITH (NOLOCK)
+                            FROM [dbo].[TBL_client_name]
                             WHERE BCLNT IN ({placeholders})
                         """
                         df = pd.read_sql(sql, engine, params=tuple(cust_variants))
@@ -287,8 +287,8 @@ class CustomerInquiryPage(LegacyInquiryPage):
                             SELECT TOP 50
                                 orig.BCLNT, orig.BNAME, orig.BSNO1, orig.BDAT2,
                                 orig.BBR, orig.BADRS1, orig.BADRS2, orig.BADRS3, orig.BADRS4
-                            FROM [dbo].[TBL_Search_Names] AS search WITH (NOLOCK)
-                            INNER JOIN [dbo].[TBL_client_name] AS orig WITH (NOLOCK)
+                            FROM [dbo].[TBL_Search_Names] AS search
+                            INNER JOIN [dbo].[TBL_client_name] AS orig
                                 ON search.BCLNT = orig.BCLNT
                             WHERE search.BNAME_SHRINK LIKE ?
                                OR search.BNAME_SHRINK LIKE ?

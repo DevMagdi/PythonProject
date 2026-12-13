@@ -128,11 +128,10 @@ class LeavesMovementPage(LegacyInquiryPage):
                     if not engine:
                         raise Exception("لا يوجد اتصال بقاعدة البيانات.")
 
-                    # 1️⃣ استعلام الموظف (سريع جداً باستخدام TOP 1 مع NOLOCK)
+                    # 1️⃣ استعلام الموظف (سريع جداً باستخدام TOP 1)
                     query_info = """
                                  SELECT TOP 1 PNAME, PBR
                                  FROM [dbo].[TBL_annual_leaves] \
-                                 WITH (NOLOCK)
                                  WHERE PDOC = ? \
                                  """
                     df_info = pd.read_sql(query_info, engine, params=(file_no,))
@@ -152,7 +151,7 @@ class LeavesMovementPage(LegacyInquiryPage):
 
                         pbr = str(first_row.get('PBR', '')).strip()
                         if pbr and pbr != 'nan':
-                            query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WITH (NOLOCK) WHERE branchcode = ?"
+                            query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
                             df_branch = pd.read_sql(query_branch, engine, params=(pbr,))
                             if not df_branch.empty:
                                 branch_name = str(df_branch.iloc[0]['branchname']).strip()
@@ -164,7 +163,10 @@ class LeavesMovementPage(LegacyInquiryPage):
                         'branch': branch_name
                     }
 
-                    # 2️⃣ استعلام الحركات (معتمد على NOLOCK لتجنب الـ Blocking مع الـ 3 مليون ريكورد)
+                    # 2️⃣ استعلام الحركات: ده الجدول الكبير (٣ مليون صف) اللي كان فيه NOLOCK
+                    # لتجنب الـ Blocking. الـ hint اتشال، والبديل المقصود هو
+                    # READ_COMMITTED_SNAPSHOT على الداتابيز (شوف
+                    # deploy/sql/read_committed_snapshot.sql وINSTALL.md).
                     query_leaves = """
                                    SELECT HCOD,
                                           HDAT1,
@@ -173,7 +175,6 @@ class LeavesMovementPage(LegacyInquiryPage):
                                           PTBNO,
                                           HMCOD
                                    FROM [dbo].[TBL_annual_leaves] \
-                                   WITH (NOLOCK)
                                    WHERE HDOC = ?
                                    """
                     df_leaves = pd.read_sql(query_leaves, engine, params=(file_no,))

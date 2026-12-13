@@ -134,7 +134,7 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if engine:
-                        sql = "SELECT fcur, cnm FROM [dbo].[tbl_currency] WITH (NOLOCK) WHERE cnm IS NOT NULL"
+                        sql = "SELECT fcur, cnm FROM [dbo].[tbl_currency] WHERE cnm IS NOT NULL"
                         df = pd.read_sql(sql, engine)
                         curr_list = []
                         self.currency_dict_name_to_code.clear()
