@@ -1,0 +1,49 @@
+name: tests
+
+# بوابة الاختبارات: من غير CI كان فيه ٣٠٠+ اختبار ومحدش بيشغّلها أوتوماتيك.
+# Linux وويندوز، لأن البرنامج بيتشغّل على ويندوز وسيتركس والفرق بينهم حقيقي
+# (مسارات، صلاحيات ملفات، pyodbc).
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+  workflow_dispatch:
+
+jobs:
+  pytest:
+    name: pytest (${{ matrix.os }}, Python ${{ matrix.python-version }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.10", "3.12"]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+
+      # pyodbc محتاج unixODBC، والاختبارات بتستورد customtkinter اللي محتاج Tk
+      - name: تثبيت متطلبات النظام (لينكس)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends unixodbc-dev python3-tk
+
+      - name: تثبيت الحزم
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m pip install pytest
+
+      - name: إصدارات الحزم
+        run: python -m pip freeze
+
+      - name: تشغيل الاختبارات
+        # -W default: التحذيرات تبان في اللوج (اتشالت filterwarnings("ignore") من الكود)
+        run: python -m pytest -q -W default

@@ -21,10 +21,12 @@ audit_log — سجل الخطوات المركزي (كل خطوة في كل شا
 """
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import queue
 import re
+import secrets
 import socket
 import threading
 import time
@@ -40,10 +42,22 @@ LEVEL_SQL = "SQL"
 LEVEL_WARN = "WARNING"
 LEVEL_ERROR = "ERROR"
 
-_MASK_SALT = "FGS_AUDIT_V1"
+# 🔑 مفتاح التقنيع — مفتاح واحد للتثبيت كله، على الشير جنب الكونفج المشترك.
+# بصمة القيمة = HMAC-SHA256 بالمفتاح ده، فمفيش سر ثابت في الكود، ونفس رقم الحساب
+# بيدي نفس البصمة عند كل المستخدمين (وده اللي الدعم محتاجه للمطابقة).
+MASK_KEY_FILENAME = "mask_key.bin"
+_MASK_KEY_BYTES = 32
+_MASK_KEY_MIN_BYTES = 16
+_mask_key_cache = None
+_mask_key_unavailable = False   # مفتاح مش موجود/مش مقروء: مانحاولش كل قيمة
+_mask_key_path_override = None
+_mask_key_warning = ""
+_mask_key_warning_logged = False
 
 _SQL_STRING_LITERAL = re.compile(r"(N?'(?:[^']|'')*')")
-_SQL_NUMBER_LITERAL = re.compile(r"(?<![\w.])(\d{5,})(?![\w.])")
+# كل الأرقام (مش ٥ خانات وأكثر بس) — كود فرع من ٣ أرقام أو سنة أو مبلغ ٤ أرقام
+# كان بيفضل ظاهر في SQL_TEXT زي ما هو.
+_SQL_NUMBER_LITERAL = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
 _SQL_WHITESPACE = re.compile(r"\s+")
 _SQL_PASSWORD = re.compile(r"(?i)(PWD|PASSWORD|UID)\s*=\s*[^;\s\"']*")
 
@@ -51,8 +65,296 @@ _SQL_PASSWORD = re.compile(r"(?i)(PWD|PASSWORD|UID)\s*=\s*[^;\s\"']*")
 # ========================================================
 # 🔒 تقنيع القيم
 # ========================================================
+CONFIG_ENV_VAR = "FGS_CONFIG_PATH"
+
+
+def _env_share_problem():
+    """
+    `FGS_CONFIG_PATH` لو موجود لازم يكون مسار شير مطلق (وعلى ويندوز UNC).
+
+    config_store بيعمل abspath للقيمة قبل ما نوصلها، فمسار نسبي كان بيتحول
+    لمجلد التشغيل والمفتاح بيتعمل هناك. بنفحص القيمة الخام بنفسها.
+    """
+    raw = os.environ.get(CONFIG_ENV_VAR)
+    if raw is None or not str(raw).strip():
+        return None
+    raw = str(raw).strip()
+    if not os.path.isabs(raw):
+        return f"{CONFIG_ENV_VAR} مسار نسبي ({raw}) — لازم مسار شير مطلق"
+    if os.name == "nt" and not raw.startswith("\\\\"):
+        return f"{CONFIG_ENV_VAR} مش مسار UNC ({raw}) — لازم \\\\server\\share\\..."
+    return None
+
+
+def shared_config_dir():
+    """
+    مجلد الكونفج المشترك على الشير — نفس المكان اللي فيه config.json.
+
+    بنسأل config_store عن مصدر الإعدادات الفعلي (مش مسار ثابت في الكود)،
+    ومبنغيّرش حاجة في تصميم الكونفج: قراءة المسار بس.
+
+    مهم: **مش** بنستخدم النسخة المحلية البديلة (جنب البرنامج) كمكان للمفتاح —
+    الكتابة جنب الـ exe ممنوعة على سيتركس، والمفتاح لازم يكون واحد على الشير.
+    لو مفيش شير معروف، بيرجع None والتحذير بيقول للأدمن يعمل المفتاح.
+    """
+    global _mask_key_warning
+    env_problem = _env_share_problem()
+    if env_problem:
+        _mask_key_warning = (
+            f"مسار الكونفج المشترك جاي من متغير بيئة غير صالح: {env_problem}. "
+            "مش هنعمل مفتاح تقنيع في مجلد محلي — الأدمن يظبط المسار ويعمل المفتاح على الشير "
+            "(شوف INSTALL.md). لحد ساعتها البصمات بتتكتب nokey."
+        )
+        return None
+
+    try:
+        import config_store
+        source = config_store.resolve_config_source()
+    except Exception:
+        return None
+
+    if getattr(source, "kind", None) == "shared" and getattr(source, "path", None):
+        # من غير abspath: المسار النسبي يفضل نسبي ويتحسب مش صالح بدل ما يتحول
+        # لمجلد التشغيل الحالي (ودي كانت الثغرة).
+        return os.path.dirname(source.path) or None
+
+    share_path = getattr(source, "requested_share", None)
+    if share_path:
+        return os.path.dirname(share_path) or None
+    return None
+
+
+def _is_share_directory(directory):
+    """
+    المسار ده مسار شبكة/شير حقيقي (مش مسار نسبي بيتحسب من مجلد التشغيل)؟
+
+    مسار نسبي معناه إن المفتاح هيتعمل في مجلد محلي قابل للكتابة — وده اللي حصل
+    فعلًا مرة: `FGS_CONFIG_PATH` بمسار نسبي، فالبرنامج عمل المفتاح جنب الكود.
+    """
+    if not directory:
+        return False
+    if not os.path.isabs(directory):
+        return False
+    if os.name == "nt":
+        # UNC \\server\share\... أو حرف قرص X:\ (شير معمول map)
+        return directory.startswith("\\\\") or re.match(r"^[A-Za-z]:[\\/]", directory) is not None
+    # على لينكس/ماك: لازم يبقى مسار مطلق
+    return True
+
+
+def _install_dir_conflict(directory):
+    """المجلد ده هو مجلد البرنامج نفسه؟ (الكتابة جنبه ممنوعة على سيتركس)"""
+    try:
+        return os.path.realpath(directory) == os.path.realpath(app_paths.install_dir())
+    except Exception:
+        return False
+
+
+def _invalid_share_warning(directory):
+    return (
+        "مسار الكونفج المشترك مش مسار شير صالح، فمش هنعمل مفتاح تقنيع في مجلد محلي "
+        f"({directory or 'مفيش مسار'}). الأدمن يظبط مسار الشير في fgs_config_location.json "
+        "أو FGS_CONFIG_PATH ويعمل المفتاح عليه (شوف INSTALL.md). لحد ساعتها البصمات بتتكتب nokey."
+    )
+
+
+def mask_key_path():
+    """
+    مسار مفتاح التقنيع على الشير (أو None لو مفيش شير صالح).
+
+    مفيش مسار نسبي ومفيش مجلد البرنامج: المفتاح لازم يكون على الشير، ولو المسار
+    مش صالح بنرجّع None وبنحذّر بدل ما نعمل مفتاح في مكان محلي.
+    """
+    global _mask_key_warning
+    if _mask_key_path_override:
+        return _mask_key_path_override
+
+    directory = shared_config_dir()
+    if not directory:
+        return None
+    if not _is_share_directory(directory) or _install_dir_conflict(directory):
+        _mask_key_warning = _invalid_share_warning(directory)
+        return None
+    return os.path.join(directory, MASK_KEY_FILENAME)
+
+
+def _admin_action(path):
+    """رسالة واحدة تقول للمستخدم بالظبط الأدمن لازم يعمل إيه."""
+    where = path or "مجلد الكونفج المشترك (مش معروف من الجهاز ده)"
+    return (
+        "مفتاح تقنيع السجل مش متاح، فالبصمات في FGS_APP_LOG بتتكتب nokey. "
+        "الأدمن يعمل المفتاح مرة واحدة على الشير (خطوة «مفتاح التقنيع» في INSTALL.md): "
+        "ملف ٣٢ بايت عشوائي اسمه " + MASK_KEY_FILENAME + "، مقروء للمستخدمين اللي "
+        "بيشغلوا البرنامج. المسار المتوقع: " + where
+    )
+
+
+def _read_mask_key(path):
+    """قراءة المفتاح من مساره — None لو مش موجود أو مش صالح."""
+    with open(path, "rb") as handle:
+        return handle.read()
+
+
+def _mask_key():
+    """
+    مفتاح التقنيع المشترك — **قراءة فقط**.
+
+    بيرجع None لو المفتاح مش موجود أو مش مقروء، وبيسجّل السبب في
+    ``mask_key_warning()`` مع الخطوة اللي الأدمن لازم يعملها. مش بنولّد مفتاح
+    بديل في مساحة المستخدم: البصمة لازم تبقى واحدة لكل التثبيت.
+    """
+    global _mask_key_cache, _mask_key_warning, _mask_key_unavailable
+    if _mask_key_cache is not None:
+        return _mask_key_cache
+    if _mask_key_unavailable:
+        return None
+
+    path = mask_key_path()
+    if not path:
+        if not _mask_key_warning:
+            _mask_key_warning = _admin_action(None)
+        _mask_key_unavailable = True
+        return None
+    try:
+        key = _read_mask_key(path)
+    except FileNotFoundError:
+        _mask_key_warning = _admin_action(path)
+        _mask_key_unavailable = True
+        return None
+    except OSError as exc:
+        _mask_key_warning = _admin_action(path) + f" (خطأ في القراءة: {exc})"
+        _mask_key_unavailable = True
+        return None
+
+    if len(key) < _MASK_KEY_MIN_BYTES:
+        _mask_key_warning = _admin_action(path) + " (الملف الموجود أصغر من المسموح.)"
+        _mask_key_unavailable = True
+        return None
+
+    _mask_key_cache = key
+    return key
+
+
+def ensure_mask_key(create=False):
+    """
+    يتأكد من مفتاح التقنيع المشترك. بيرجع (المسار، الحالة).
+
+    الحالة واحدة من: ``ok`` / ``created`` / ``missing`` / ``no_shared_config`` /
+    ``unreadable``.
+
+    ``create=True`` بيحاول يعمل المفتاح — وده بيشتغل بس لو الحساب عنده صلاحية
+    كتابة على الشير (يعني الأدمن). المستخدم العادي مش هيقدر، وبيرجع ``missing``
+    مع تحذير واضح بدل ما يتعمل مفتاح تاني في مساحته.
+    """
+    global _mask_key_cache, _mask_key_unavailable
+    path = mask_key_path()
+    if not path:
+        _mask_key()  # بيجهّز التحذير
+        return None, "no_shared_config"
+
+    try:
+        key = _read_mask_key(path)
+        if len(key) >= _MASK_KEY_MIN_BYTES:
+            _mask_key_cache = key
+            _mask_key_unavailable = False
+            return path, "ok"
+        status = "unreadable"
+    except FileNotFoundError:
+        status = "missing"
+    except OSError:
+        status = "unreadable"
+
+    if not create or status == "unreadable":
+        _mask_key()
+        return path, status
+
+    # الأدمن: المفتاح بيتعمل مرة واحدة، مقروء لكل اللي بيشغلوا البرنامج ومش للعالم كله
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temp_path = f"{path}.{os.getpid()}.tmp"
+        with open(temp_path, "wb") as handle:
+            handle.write(secrets.token_bytes(_MASK_KEY_BYTES))
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            os.chmod(temp_path, 0o640)  # المالك يكتب، والمجموعة تقرا
+        except OSError:
+            pass
+        os.replace(temp_path, path)
+        stored = _read_mask_key(path)
+        if len(stored) >= _MASK_KEY_MIN_BYTES:
+            _mask_key_cache = stored
+            _mask_key_unavailable = False
+            return path, "created"
+    except OSError as exc:
+        _mask_key_warning = _admin_action(path) + f" (تعذر إنشاء الملف: {exc})"
+        return path, "missing"
+
+    _mask_key()
+    return path, "missing"
+
+
+def reset_mask_key_cache(path_override=None):
+    """
+    يفضّي المفتاح المحفوظ في الذاكرة — للاختبارات، أو لو المفتاح اتغير على الشير.
+
+    ``path_override`` بيخلي التقنيع يستخدم مسار تاني (مجلد مؤقت في الاختبار).
+    """
+    global _mask_key_cache, _mask_key_path_override, _mask_key_warning, _mask_key_warning_logged
+    global _mask_key_unavailable
+    _mask_key_cache = None
+    _mask_key_unavailable = False
+    _mask_key_path_override = path_override
+    _mask_key_warning = ""
+    _mask_key_warning_logged = False
+
+
+def mask_key_warning():
+    """آخر تحذير عن مفتاح التقنيع (فاضي لو المفتاح موجود ومقروء)."""
+    return _mask_key_warning
+
+
+def report_mask_key_warning(logger=None):
+    """
+    يبلّغ عن مشكلة مفتاح التقنيع في سجل الخطوات مرة واحدة عند بدء التشغيل.
+
+    التحذير من غير ما يتبعت = تحذير مش موجود: البصمات بتتكتب nokey وحد مش عارف
+    ليه. بيرجّع التحذير اللي اتكتب (فاضي لو مفيش مشكلة أو لو اتبلّغ قبل كده).
+    """
+    global _mask_key_warning_logged
+    if _mask_key_warning_logged:
+        return ""
+    path, status = ensure_mask_key(create=True)
+    if status == "created":
+        target = logger if logger is not None else get_step_logger()
+        try:
+            target.step(screen="startup", step="mask_key",
+                        description=f"تم إنشاء مفتاح تقنيع السجل المشترك: {path}",
+                        status="OK", level=LEVEL_STEP)
+        except Exception:
+            pass
+        return ""
+    warning = mask_key_warning()
+    if not warning:
+        return ""
+    _mask_key_warning_logged = True
+    target = logger if logger is not None else get_step_logger()
+    try:
+        target.step(screen="startup", step="mask_key", description=warning,
+                    status="WARNING", level=LEVEL_WARN)
+    except Exception:
+        pass
+    return warning
+
+
 def _token(text):
-    return hashlib.sha256((_MASK_SALT + text).encode("utf-8")).hexdigest()[:8]
+    key = _mask_key()
+    if not key:
+        # مفيش مفتاح: البصمة بتبقى nokey (مفيش قيمة صريحة، ومفيش مفتاح بديل مخترع)
+        return "nokey"
+    return hmac.new(key, text.encode("utf-8"), hashlib.sha256).hexdigest()[:8]
 
 
 def mask_value(value):
@@ -102,6 +404,10 @@ def mask_sql(sql, max_len=4000):
 
     بعض الشاشات بتحط القيم في الـ SQL مباشرة (f-string) مش كـ parameter،
     فلو سجلنا النص زي ما هو هيبقى فيه أسماء عملاء وأرقام حسابات.
+
+    كل الأرقام بتتقنع (١ خانة أو أكثر)، مش ٥ خانات وأكثر بس: كود الفرع من ٣ أرقام
+    والسنة والمبالغ الصغيرة كانت بتفضل ظاهرة. أسماء الجداول والأعمدة اللي فيها
+    أرقام (TBL_clients2, LGAMT1) مش بتتأثر لأن الرقم جزء من الاسم.
     """
     text = str(sql or "")
     text = _SQL_PASSWORD.sub(lambda match: f"{match.group(1)}=***", text)
@@ -209,16 +515,63 @@ class SqlSink:
         "ROW_COUNT", "DURATION_MS", "RUN_ID", "DETAIL",
     ]
 
+    # قاطع الدائرة: قاعدة بيانات ميّتة ما تتعادش كل دفعة (الطابور بيمتلي وبيسقط سجلات)
+    FAILURE_THRESHOLD = 3
+    COOLDOWN_SECONDS = 60
+
     def __init__(self, engine, table=DEFAULT_TABLE):
         self.engine = engine
         self.table = _safe_table_name(table)
         self.last_error = ""
         self.ready = False
+        self.consecutive_failures = 0
+        self.open_until = 0.0
+
+    # ---------------- قاطع الدائرة ----------------
+    def circuit_is_open(self):
+        return time.monotonic() < self.open_until
+
+    def _record_failure(self, error):
+        self.last_error = str(error)
+        self.consecutive_failures += 1
+        if self.consecutive_failures >= self.FAILURE_THRESHOLD:
+            self.open_until = time.monotonic() + self.COOLDOWN_SECONDS
+            self.last_error = (
+                f"{self.last_error} — السجل المركزي مش متاح، هيتوقف عن المحاولة "
+                f"{self.COOLDOWN_SECONDS} ثانية والسجلات بتتكتب في الملف المحلي"
+            )
+
+    def _record_success(self):
+        self.consecutive_failures = 0
+        self.open_until = 0.0
+        self.last_error = ""
+
+    def _table_exists(self):
+        """
+        هل الجدول موجود؟ فحص رخيص قبل أي DDL.
+
+        ليه: حساب التشغيل في الإنتاج ممكن يكون بلا صلاحية CREATE TABLE (الجداول
+        اتعملت من سكربت الأدمن). الفحص ده بيخلي البرنامج ما يبعتش DDL خالص في
+        الحالة دي، بدل ما يعتمد على إن SQL Server مابيصرّحش بجملة جوه IF مش متحققة.
+        """
+        try:
+            from sqlalchemy import text
+            with self.engine.connect() as conn:
+                result = conn.execute(text("SELECT OBJECT_ID(:t, 'U')"), {"t": f"dbo.{self.table}"})
+                return result is not None and result.scalar() is not None
+        except Exception:
+            return False
 
     def ensure_table(self):
         """ينشئ الجدول والفهارس لو مش موجودين (آمن لو اتنفذ من أكتر من مستخدم)."""
         if self.engine is None:
             return False
+        if self.circuit_is_open():
+            return False
+        if self._table_exists():
+            self.ready = True
+            self._record_success()
+            return True
         sql = f"""
             IF OBJECT_ID('{self.table}', 'U') IS NULL
             BEGIN
@@ -253,10 +606,10 @@ class SqlSink:
                 with self.engine.begin() as conn:
                     conn.execute(text(sql))
                 self.ready = True
-                self.last_error = ""
+                self._record_success()
                 return True
             except Exception as exc:
-                self.last_error = str(exc)
+                self._record_failure(exc)
                 return False
 
     def purge(self, retention_days=30):
@@ -264,12 +617,12 @@ class SqlSink:
         if self.engine is None:
             return 0
         days = max(1, int(retention_days))
-        sql = f"DELETE FROM {self.table} WHERE TS < DATEADD(day, -{days}, GETDATE())"
+        sql = f"DELETE FROM {self.table} WHERE TS < DATEADD(day, -:days, GETDATE())"
         with _audit_write_guard():
             try:
                 from sqlalchemy import text
                 with self.engine.begin() as conn:
-                    result = conn.execute(text(sql))
+                    result = conn.execute(text(sql), {"days": days})
                     return int(getattr(result, "rowcount", 0) or 0)
             except Exception as exc:
                 self.last_error = str(exc)
@@ -279,6 +632,9 @@ class SqlSink:
         """إدخال دفعة في جملة واحدة. يرجّع عدد السجلات المكتوبة."""
         if self.engine is None or not records:
             return 0
+        if self.circuit_is_open():
+            # القاطع مفتوح: منحاولش تاني، والطابور بيفضل يكتب في الملف المحلي
+            raise RuntimeError(self.last_error or "السجل المركزي مش متاح مؤقتاً")
         if not self.ready and not self.ensure_table():
             raise RuntimeError(self.last_error or "جدول السجل مش جاهز")
 
@@ -287,9 +643,14 @@ class SqlSink:
         sql = f"INSERT INTO {self.table} ({columns}) VALUES ({placeholders})"
         rows = [{column: record.get(column) for column in self.COLUMNS} for record in records]
         with _audit_write_guard():
-            from sqlalchemy import text
-            with self.engine.begin() as conn:
-                conn.execute(text(sql), rows)
+            try:
+                from sqlalchemy import text
+                with self.engine.begin() as conn:
+                    conn.execute(text(sql), rows)
+            except Exception as exc:
+                self._record_failure(exc)
+                raise
+        self._record_success()
         return len(rows)
 
 
@@ -733,6 +1094,7 @@ def configure(engine=None, audit_settings=None, user=None, background=True):
                 threading.Thread(target=_prepare_sink, name="fgs-audit-sink", daemon=True).start()
             else:
                 _prepare_sink()
+        report_mask_key_warning(_LOGGER)
         return _LOGGER
 
 

@@ -262,7 +262,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                 if pd.isna(val) or str(val).strip() == '': return "—"
                 try:
                     return pd.to_datetime(val).strftime('%Y-%m-%d')
-                except:
+                except Exception:
                     return str(val)
 
             limit = self.progressive_limit(df_bills, lambda d=df_bills: update_results_ui(emp_info, d, error))

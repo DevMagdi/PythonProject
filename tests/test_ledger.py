@@ -104,7 +104,8 @@ class TestSummarize:
 class TestNoBalanceAnywhere:
     def test_ledger_module_has_no_balance_logic(self):
         """قواعد الحركة مفيهاش أي حساب رصيد — ده شرط الشاشة الجديدة."""
-        source = open(ledger.__file__, encoding="utf-8").read()
+        with open(ledger.__file__, encoding="utf-8") as handle:
+            source = handle.read()
         for forbidden in ("running_balance", "opening_balance", "closing_balance", "balance +="):
             assert forbidden not in source, forbidden
 

@@ -17,7 +17,8 @@ PAGES = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def read(name):
-    return open(os.path.join(PAGES, name), encoding="utf-8").read()
+    with open(os.path.join(PAGES, name), encoding="utf-8") as handle:
+        return handle.read()
 
 
 class TestGeneralAccountsHasNoBalance:

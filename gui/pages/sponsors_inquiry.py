@@ -13,6 +13,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
+
+import screen_queries
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -231,14 +234,14 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                     cust_str = cust_no.strip()
                     try:
                         cust_int_str = str(int(cust_str))
-                    except:
+                    except (TypeError, ValueError):
                         cust_int_str = cust_str
 
                     # 1. جلب اسم الجدول للفرع من TBL_Branches
                     target_table = None
                     try:
-                        branch_query = f"SELECT TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = '{branch_code}'"
-                        branch_df = pd.read_sql(branch_query, engine)
+                        branch_query, branch_params = screen_queries.branch_table(branch_code)
+                        branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
                     except Exception as b_err:
@@ -248,12 +251,9 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                     fetched_client_name = "غير مسجل"
                     if target_table:
                         try:
-                            client_query = f"""
-                                SELECT TOP 1 BNAME 
-                                FROM [dbo].[{target_table}] WITH (NOLOCK) 
-                                WHERE BCLNT = '{cust_str}' OR BCLNT = '{cust_int_str}'
-                            """
-                            client_df = pd.read_sql(client_query, engine)
+                            client_query, client_params = screen_queries.client_name(
+                                target_table, cust_str, cust_int_str)
+                            client_df = pd.read_sql(text(client_query), engine, params=client_params)
                             # التعديل هنا: تمرير اسم العميل لدالة التنظيف
                             if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                                 raw_client_name = str(client_df.iloc[0].get('BNAME')).strip()
@@ -262,14 +262,9 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                             logging.warning(f"Could not fetch client name: {cl_err}")
 
                     # 3. جلب الكفلاء من tbl_sponsers (بناءً على fbr, fclnt, fcur) باستخدام الـ Index السريع
-                    sql_sponsors = f"""
-                        SELECT fclntk, fclntm, fnam
-                        FROM [dbo].[tbl_sponsers] WITH (NOLOCK)
-                        WHERE fbr = '{branch_code}'
-                          AND fcur = '{curr_code}'
-                          AND (fclnt = '{cust_str}' OR fclnt = '{cust_int_str}')
-                    """
-                    df_sponsors = pd.read_sql(sql_sponsors, engine)
+                    sql_sponsors, sponsors_params = screen_queries.sponsors_rows(
+                        branch_code, curr_code, cust_str, cust_int_str)
+                    df_sponsors = pd.read_sql(text(sql_sponsors), engine, params=sponsors_params)
 
                     self.after(0, lambda: update_results_ui(df_sponsors, fetched_client_name, cust_no, branch_name,
                                                             curr_name))
