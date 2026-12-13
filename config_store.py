@@ -37,6 +37,17 @@ DEFAULT_AUDIT = {
 }
 
 
+def _as_bool(value, default=False):
+    """قيمة بوليانية جاية من JSON: بنقبل true/false و"true"/"false" و1/0."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "on")
+    return default
+
+
 class ConfigSource:
     """منين جت الإعدادات، وهل إحنا شغالين على البديل المحلي."""
 
@@ -242,6 +253,20 @@ class SharedConfig:
     @property
     def root_folder(self):
         return str(self.section("app_settings").get("root_folder", "") or "")
+
+    @property
+    def archive_processed_files(self):
+        """
+        أرشفة الملفات بعد المعالجة: نقلها لفولدر ``Processed`` — **مقفولة**.
+
+        الخيار في الكونفج المشترك تحت ``app_settings``::
+
+            "app_settings": { "root_folder": "...", "archive_processed_files": true }
+
+        الافتراضي مقفول بقصد: نقل ملفات العميل من مكانها تغيير في سلوك التشغيل،
+        ولازم يبقى قرار الأدمن مكتوب في الكونفج، مش استنتاج من الكود.
+        """
+        return _as_bool(self.section("app_settings").get("archive_processed_files", False))
 
     @property
     def license_key(self):
