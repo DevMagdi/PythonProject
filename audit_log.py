@@ -21,10 +21,12 @@ audit_log — سجل الخطوات المركزي (كل خطوة في كل شا
 """
 import datetime
 import hashlib
+import hmac
 import json
 import os
 import queue
 import re
+import secrets
 import socket
 import threading
 import time
@@ -40,10 +42,19 @@ LEVEL_SQL = "SQL"
 LEVEL_WARN = "WARNING"
 LEVEL_ERROR = "ERROR"
 
-_MASK_SALT = "FGS_AUDIT_V1"
+# 🔑 مفتاح التقنيع — سر خاص بكل تثبيت، بيتولد أول تشغيل وبيفضل في مساحة المستخدم.
+# مفيش أي سر ثابت في الكود: البصمة HMAC بمفتاح مش موجود في الريبو، فمفيش طريقة
+# ترجع القيمة الأصلية من البصمة حتى لو القيمة قصيرة (رقم حساب ٥ أرقام مثلاً).
+MASK_KEY_FILENAME = "mask_key.bin"
+_MASK_KEY_BYTES = 32
+_mask_key_cache = None
+_mask_key_path_override = None
+_mask_key_warning = ""
 
 _SQL_STRING_LITERAL = re.compile(r"(N?'(?:[^']|'')*')")
-_SQL_NUMBER_LITERAL = re.compile(r"(?<![\w.])(\d{5,})(?![\w.])")
+# كل الأرقام (مش ٥ خانات وأكثر بس) — كود فرع من ٣ أرقام أو سنة أو مبلغ ٤ أرقام
+# كان بيفضل ظاهر في SQL_TEXT زي ما هو.
+_SQL_NUMBER_LITERAL = re.compile(r"(?<![\w.])\d+(?:\.\d+)?(?![\w.])")
 _SQL_WHITESPACE = re.compile(r"\s+")
 _SQL_PASSWORD = re.compile(r"(?i)(PWD|PASSWORD|UID)\s*=\s*[^;\s\"']*")
 
@@ -51,8 +62,82 @@ _SQL_PASSWORD = re.compile(r"(?i)(PWD|PASSWORD|UID)\s*=\s*[^;\s\"']*")
 # ========================================================
 # 🔒 تقنيع القيم
 # ========================================================
+def mask_key_path():
+    """مسار مفتاح التقنيع (سر التثبيت) — خارج الكود وخارج الكونفج المشترك."""
+    if _mask_key_path_override:
+        return _mask_key_path_override
+    return os.path.join(app_paths.user_data_dir(), MASK_KEY_FILENAME)
+
+
+def _mask_key():
+    """يرجّع مفتاح التقنيع، ويولّده أول مرة (كتابة ذرّية، صلاحية للمالك فقط)."""
+    global _mask_key_cache, _mask_key_warning
+    if _mask_key_cache is not None:
+        return _mask_key_cache
+
+    path = mask_key_path()
+    try:
+        with open(path, "rb") as fh:
+            key = fh.read()
+        if len(key) >= 16:
+            _mask_key_cache = key
+            return key
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        _mask_key_warning = f"تعذر قراءة مفتاح التقنيع: {exc}"
+    else:
+        _mask_key_warning = "مفتاح التقنيع الموجود غير صالح — تم توليد مفتاح جديد."
+
+    key = secrets.token_bytes(_MASK_KEY_BYTES)
+    try:
+        directory = os.path.dirname(path)
+        if directory:
+            os.makedirs(directory, exist_ok=True)
+        temp_path = f"{path}.{os.getpid()}.tmp"
+        with open(temp_path, "wb") as fh:
+            fh.write(key)
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.chmod(temp_path, 0o600)
+        except OSError:
+            pass
+        os.replace(temp_path, path)
+        # ممكن مستخدم تاني كتب المفتاح في نفس اللحظة — نقرأ اللي استقر على القرص
+        with open(path, "rb") as fh:
+            stored = fh.read()
+        if len(stored) >= 16:
+            key = stored
+    except OSError as exc:
+        # مفيش مساحة كتابة: مفتاح عشوائي للجلسة. التقنيع شغال، بس البصمات مش
+        # هتتطابق بين الجلسات — أحسن من الرجوع لسر ثابت في الكود.
+        _mask_key_warning = f"تعذر حفظ مفتاح التقنيع ({exc}) — بصمات هذه الجلسة مؤقتة."
+
+    _mask_key_cache = key
+    return key
+
+
+def reset_mask_key_cache(path_override=None):
+    """
+    يفضّي المفتاح المحفوظ في الذاكرة — للاختبارات، أو لو المفتاح اتغير على القرص.
+
+    ``path_override`` بيخلي التقنيع يستخدم مسار تاني (مجلد مؤقت في الاختبار).
+    """
+    global _mask_key_cache, _mask_key_path_override, _mask_key_warning
+    _mask_key_cache = None
+    _mask_key_path_override = path_override
+    _mask_key_warning = ""
+
+
+def mask_key_warning():
+    """آخر تحذير عن مفتاح التقنيع (فاضي لو كله تمام)."""
+    return _mask_key_warning
+
+
 def _token(text):
-    return hashlib.sha256((_MASK_SALT + text).encode("utf-8")).hexdigest()[:8]
+    key = _mask_key()
+    return hmac.new(key, text.encode("utf-8"), hashlib.sha256).hexdigest()[:8]
 
 
 def mask_value(value):
@@ -102,6 +187,10 @@ def mask_sql(sql, max_len=4000):
 
     بعض الشاشات بتحط القيم في الـ SQL مباشرة (f-string) مش كـ parameter،
     فلو سجلنا النص زي ما هو هيبقى فيه أسماء عملاء وأرقام حسابات.
+
+    كل الأرقام بتتقنع (١ خانة أو أكثر)، مش ٥ خانات وأكثر بس: كود الفرع من ٣ أرقام
+    والسنة والمبالغ الصغيرة كانت بتفضل ظاهرة. أسماء الجداول والأعمدة اللي فيها
+    أرقام (TBL_clients2, LGAMT1) مش بتتأثر لأن الرقم جزء من الاسم.
     """
     text = str(sql or "")
     text = _SQL_PASSWORD.sub(lambda match: f"{match.group(1)}=***", text)
