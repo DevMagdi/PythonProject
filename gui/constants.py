@@ -19,6 +19,7 @@ FIB_GREEN = "#005C34"        # الأخضر المعتمد — نفس القيم
 FIB_GREEN_DARK = "#004426"   # Hover / emphasis green
 FIB_GOLD = "#C5A059"         # Gold Accent — تعبئة وخطوط فقط، مش نص
 FIB_GOLD_DARK = "#8A6A2F"    # ذهبي للنص أو لخلفية تحتها نص أبيض: تباين 5.02:1
+FIB_GOLD_TEXT = FIB_GOLD_DARK  # الاسم اللي الشاشات بتستخدمه للنص الذهبي
 COLOR_BG = "#F4F6F8"         # Light Gray Background
 COLOR_WHITE = "#FFFFFF"
 COLOR_TEXT_MAIN = "#2D3436"
