@@ -135,7 +135,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                     if not engine:
                         raise Exception("لا يوجد اتصال بقاعدة البيانات.")
 
-                    # الاستعلام مبني على TOP 1 و NOLOCK للسرعة القصوى
+                    # الاستعلام مبني على TOP 1 للسرعة القصوى
                     query = """
                             SELECT TOP 1 
                             PNAME, PBR, \
@@ -156,7 +156,6 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                                    PCOD4, \
                                    PDAY
                             FROM [dbo].[TBL_Entitlements] \
-                            WITH (NOLOCK)
                             WHERE PDOC = ? \
                             """
                     df_data = pd.read_sql(query, engine, params=(file_no,))
@@ -183,7 +182,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                     pbr = str(row.get('PBR', '')).strip()
                     branch_name = pbr
                     if pbr and pbr.lower() not in ['nan', 'none', '']:
-                        query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WITH (NOLOCK) WHERE branchcode = ?"
+                        query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
                         df_branch = pd.read_sql(query_branch, engine, params=(pbr,))
                         if not df_branch.empty:
                             branch_name = str(df_branch.iloc[0]['branchname']).strip()

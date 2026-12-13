@@ -256,7 +256,7 @@ class InstructionsPage(LegacyInquiryPage):
                         target_table = getattr(self.app, "branch_table_mapping", {}).get(clean_branch)
 
                     if not target_table:
-                        branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = ?"
+                        branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?"
                         branch_df = pd.read_sql(branch_query, engine, params=(clean_branch,))
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
@@ -270,7 +270,7 @@ class InstructionsPage(LegacyInquiryPage):
 
                             client_query = f"""
                                 SELECT TOP 1 BNAME 
-                                FROM {clean_tbl} WITH (NOLOCK) 
+                                FROM {clean_tbl}
                                 WHERE BCLNT IN ({c_placeholders_tbl})
                                   AND BNAME IS NOT NULL 
                                   AND BNAME <> ''
@@ -287,7 +287,7 @@ class InstructionsPage(LegacyInquiryPage):
 
                     sql = f"""
                         SELECT tmm, tnm1, tnm2, tdat, tmh
-                        FROM [dbo].[tbl_instructionsBankAccounts] WITH (NOLOCK)
+                        FROM [dbo].[tbl_instructionsBankAccounts]
                         WHERE tclnt IN ({c_placeholders})
                           AND tbr IN ({b_placeholders})
                     """

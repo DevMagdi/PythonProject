@@ -149,7 +149,7 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                         raise Exception("لا يوجد اتصال بقاعدة البيانات.")
 
                     # 1. جلب رقم الفرع (branchcode) واسم الجدول (tablename) من tbl_branches
-                    branch_query = "SELECT branchcode, tablename FROM [dbo].[tbl_branches] WITH (NOLOCK) WHERE branchname = ?"
+                    branch_query = "SELECT branchcode, tablename FROM [dbo].[tbl_branches] WHERE branchname = ?"
                     df_branch = pd.read_sql(branch_query, engine, params=(branch_name,))
 
                     if df_branch.empty:
@@ -183,7 +183,6 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                                        GSTP, \
                                        GNM1
                                 FROM [dbo].[TBL_customer_Collaterals] \
-                                WITH (NOLOCK)
                                 WHERE GBR = ? AND GCLNT = ? \
                                 """
                     df_collaterals = pd.read_sql(col_query, engine, params=(branch_code, account_no))
