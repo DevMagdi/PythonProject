@@ -1,0 +1,14 @@
+{
+  "database": {
+    "server": "",
+    "db_name": "",
+    "user": "",
+    "password": ""
+  },
+  "app_settings": {
+    "root_folder": ""
+  },
+  "license_info": {
+    "key": ""
+  }
+}
