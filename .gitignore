@@ -6,3 +6,4 @@ __pycache__/
 *.py[cod]
 smoke_venv/
 test_harness/
+.pytest_cache/
