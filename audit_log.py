@@ -65,6 +65,27 @@ _SQL_PASSWORD = re.compile(r"(?i)(PWD|PASSWORD|UID)\s*=\s*[^;\s\"']*")
 # ========================================================
 # 🔒 تقنيع القيم
 # ========================================================
+CONFIG_ENV_VAR = "FGS_CONFIG_PATH"
+
+
+def _env_share_problem():
+    """
+    `FGS_CONFIG_PATH` لو موجود لازم يكون مسار شير مطلق (وعلى ويندوز UNC).
+
+    config_store بيعمل abspath للقيمة قبل ما نوصلها، فمسار نسبي كان بيتحول
+    لمجلد التشغيل والمفتاح بيتعمل هناك. بنفحص القيمة الخام بنفسها.
+    """
+    raw = os.environ.get(CONFIG_ENV_VAR)
+    if raw is None or not str(raw).strip():
+        return None
+    raw = str(raw).strip()
+    if not os.path.isabs(raw):
+        return f"{CONFIG_ENV_VAR} مسار نسبي ({raw}) — لازم مسار شير مطلق"
+    if os.name == "nt" and not raw.startswith("\\\\"):
+        return f"{CONFIG_ENV_VAR} مش مسار UNC ({raw}) — لازم \\\\server\\share\\..."
+    return None
+
+
 def shared_config_dir():
     """
     مجلد الكونفج المشترك على الشير — نفس المكان اللي فيه config.json.
@@ -76,6 +97,16 @@ def shared_config_dir():
     الكتابة جنب الـ exe ممنوعة على سيتركس، والمفتاح لازم يكون واحد على الشير.
     لو مفيش شير معروف، بيرجع None والتحذير بيقول للأدمن يعمل المفتاح.
     """
+    global _mask_key_warning
+    env_problem = _env_share_problem()
+    if env_problem:
+        _mask_key_warning = (
+            f"مسار الكونفج المشترك جاي من متغير بيئة غير صالح: {env_problem}. "
+            "مش هنعمل مفتاح تقنيع في مجلد محلي — الأدمن يظبط المسار ويعمل المفتاح على الشير "
+            "(شوف INSTALL.md). لحد ساعتها البصمات بتتكتب nokey."
+        )
+        return None
+
     try:
         import config_store
         source = config_store.resolve_config_source()

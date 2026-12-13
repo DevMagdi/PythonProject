@@ -291,3 +291,30 @@ def test_the_startup_report_says_the_share_path_is_wrong(monkeypatch, tmp_path):
     assert logger.steps and logger.steps[0]["status"] == "WARNING"
     assert not (tmp_path / audit_log.MASK_KEY_FILENAME).exists()
     audit_log.reset_mask_key_cache(None)
+
+
+def test_a_relative_config_env_path_is_rejected_before_it_is_absolutised(monkeypatch):
+    """
+    config_store بيعمل abspath للقيمة، فلو FGS_CONFIG_PATH نسبي كان بيتحول
+    لمجلد التشغيل. لازم نرفض القيمة الخام نفسها.
+    """
+    monkeypatch.setenv(audit_log.CONFIG_ENV_VAR, "share/FGS/config.json")
+    audit_log.reset_mask_key_cache(None)
+
+    assert audit_log.mask_key_path() is None
+    assert audit_log.CONFIG_ENV_VAR in audit_log.mask_key_warning()
+    assert audit_log.ensure_mask_key(create=True) == (None, "no_shared_config")
+    audit_log.reset_mask_key_cache(None)
+
+
+def test_an_absolute_config_env_path_is_accepted(monkeypatch, tmp_path):
+    share = tmp_path / "share"
+    share.mkdir()
+    monkeypatch.setenv(audit_log.CONFIG_ENV_VAR, str(share / "config.json"))
+    audit_log.reset_mask_key_cache(None)
+
+    path, status = audit_log.ensure_mask_key(create=True)
+
+    assert path == str(share / audit_log.MASK_KEY_FILENAME)
+    assert status == "created"
+    audit_log.reset_mask_key_cache(None)

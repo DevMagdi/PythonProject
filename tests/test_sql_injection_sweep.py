@@ -259,17 +259,21 @@ def _analyze_scopes(tree):
             context |= function_safe[function_id]
             function_safe[function_id] = _resolve(assignments, context, last_wins=True)
 
-    # كل دالة بتورّث أسماء الدوال اللي جواها (closure) — الحساب النهائي لكل نطاق
+    # كل دالة بتورّث أسماء الدوال اللي جواها (closure) — بس أي اسم الابن بيعيّنه
+    # بنفسه (حتى لو بقيمة مستخدم) بيتشال من الموروث: مش بنثق في نسخة الأب.
     effective = {}
-    for function_id in function_assignments:
-        names = set(function_safe[function_id])
+    assigned = {}
+    for function_id, assignments in function_assignments.items():
+        own = {key for key in (_scope_key(target) for target, _ in assignments) if key}
+        inherited = set()
         parent = function_parent.get(function_id)
         while parent is not None:
-            names |= function_safe.get(parent, set())
+            inherited |= function_safe.get(parent, set())
             parent = function_parent.get(parent)
-        effective[function_id] = names
+        effective[function_id] = set(function_safe[function_id]) | (inherited - own)
+        assigned[function_id] = own
 
-    return module_safe, class_safe, effective, enclosing
+    return module_safe, class_safe, effective, enclosing, assigned
 
 
 def _literal_of(node):
@@ -299,7 +303,7 @@ def find_problems(source, filename="<source>"):
     """كل تعبير مش متحقق منه جوه f-string شكله SQL + أي SQL متبني بـ +."""
     tree = ast.parse(source, filename=filename)
     lines = source.splitlines()
-    module_safe, class_safe, function_safe, enclosing = _analyze_scopes(tree)
+    module_safe, class_safe, function_safe, enclosing, assigned = _analyze_scopes(tree)
     problems = []
 
     for node in ast.walk(tree):
@@ -307,9 +311,10 @@ def find_problems(source, filename="<source>"):
             if _has_reasoned_escape(lines, node):
                 continue
             class_id, function_id = enclosing.get(id(node), (None, None))
-            context = set(module_safe)
+            own = assigned.get(function_id, set()) if function_id else set()
+            context = set(module_safe) - own
             if class_id:
-                context |= class_safe.get(class_id, set())
+                context |= class_safe.get(class_id, set()) - own
             if function_id:
                 context |= function_safe.get(function_id, set())
             for part in node.values:
@@ -370,6 +375,9 @@ def test_no_unsafe_interpolation_inside_sql_f_strings():
     'frag = "SELECT"\nfrag += user_input\nquery = f"SELECT * FROM {frag}"',
     # S5: اسم شكله placeholders بس محتواه قيمة مستخدم
     'placeholders = user_input\nquery = f"SELECT * FROM T WHERE A IN ({placeholders})"',
+    # S7: اسم آمن في الدالة الأم، والابن بيعيد تعيينه بقيمة مستخدم
+    'def outer():\n    t = safe_table(x)\n    def inner():\n        t = user_input\n'
+    '        return f"SELECT * FROM {t}"\n    return inner',
     # S6: self.X آمن في دالة واتعاد تعيينه في دالة تانية
     'class C:\n    def __init__(self):\n        self.t = safe_table(x)\n    def bad(self):\n'
     '        self.t = user_input\n    def q(self):\n        return f"SELECT * FROM {self.t}"',
