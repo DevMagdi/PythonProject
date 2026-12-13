@@ -127,4 +127,7 @@ jobs:
         env:
           # كلمة السر فيها ! فبتتحوّل لـ %21 في الـ URL
           FGS_SQLSERVER_DSN: "mssql+pyodbc://sa:Fgs%21CiTest2026@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
-        run: python -m pytest tests/test_sqlserver_concurrency.py -v -W default
+        # اختبار تحليل الاستعلامات المسقوفة بيحتاج نفس الـDSN، فبيتشغّل هنا مش في وظيفة الـpytest
+        run: |
+          python -m pytest tests/test_sqlserver_concurrency.py -v -W default
+          python -m pytest tests/test_capped_queries_parse_on_sqlserver.py -v -W default
