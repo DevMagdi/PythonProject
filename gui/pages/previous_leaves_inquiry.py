@@ -137,7 +137,7 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
 
                     if df_leaves.empty:
                         self.after(0, lambda: update_results_ui(None, file_no,
-                                                                error="لم يتم العثور على بيانات إجازات لرقم الملف المدخل."))
+                                                                empty="لم يتم العثور على بيانات إجازات لرقم الملف المدخل."))
                         return
 
                     row = df_leaves.iloc[0]
@@ -183,13 +183,19 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
         # =========================================
         # 📑 عرض الواجهة الإحصائية للنتائج (بدون سكرول)
         # =========================================
-        def update_results_ui(emp_data, file_no, error=None):
+        def update_results_ui(emp_data, file_no, error=None, empty=None):
             for widget in self.leave_results_frame.winfo_children():
                 widget.destroy()
 
             if error:
                 ctk.CTkLabel(self.leave_results_frame, text=f"❌ {error}", font=(MAIN_FONT, 16, "bold"),
                              text_color=ERROR_RED).pack(pady=50)
+                return
+
+            if empty:
+                # نتيجة فاضية مش خطأ: نفس الحالة المحايدة اللي باقي الشاشات بتعرضها
+                ctk.CTkLabel(self.leave_results_frame, text=f"🔍 {empty}", font=(MAIN_FONT, 18, "bold"),
+                             text_color=TEXT_MUTED).pack(pady=60)
                 return
 
             if not emp_data:
