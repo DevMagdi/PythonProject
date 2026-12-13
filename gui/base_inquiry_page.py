@@ -26,6 +26,7 @@ from gui.constants import (
     BG_MAIN, CARD_BG, BOX_BG, TEXT_DARK, TEXT_MUTED, FIB_GOLD, FIB_GREEN,
     FIB_GREEN_DARK, ERROR_RED,
 )
+from gui.render_progress import ProgressivePlan
 
 
 
@@ -43,6 +44,10 @@ class BaseInquiryPage(ctk.CTkFrame):
     LOADING_TEXT: str = "⚡ جاري البحث في قاعدة البيانات..."
     EMPTY_MESSAGE: str = "🔍 لا توجد نتائج مطابقة"
     ERROR_TITLE: str = "❌ حدث خطأ أثناء البحث:\n"
+
+    # 📊 العرض التدريجي: أول دفعة تظهر فوراً والباقي على دفعات (الواجهة تفضل مستجيبة)
+    PROGRESSIVE_FIRST_BATCH: int = 60
+    PROGRESSIVE_DELAY_MS: int = 1
 
     def __init__(self, master, app=None, **kwargs):
         super().__init__(master, fg_color="transparent", **kwargs)
@@ -243,6 +248,55 @@ class BaseInquiryPage(ctk.CTkFrame):
             messagebox.showerror("خطأ", "برجاء اختيار فرع صحيح")
             return None
         return code, name
+
+    # =========================================================
+    # 📊 4.b العرض التدريجي للنتائج الكبيرة
+    # =========================================================
+    def progressive_limit(self, items, rerender):
+        """
+        يحدد عدد الصفوف اللي تتعرض في الدورة دي، ويجدول دفعة أكبر بعدها.
+
+        الاستخدام داخل حلقة العرض:
+
+            limit = self.progressive_limit(df, lambda d=df: update_results_ui(d, ...))
+            for _, row in (df if limit is None else df.iloc[:limit]).iterrows():
+
+        بيرجع None لو النتيجة صغيرة (تتعرض كلها فوراً زي الأول) — يعني
+        الشاشات العادية مش بيتغير سلوكها خالص.
+        """
+        try:
+            total = len(items)
+        except TypeError:
+            return None
+
+        plan = getattr(self, "_progressive_plan", None)
+        if plan is None:
+            plan = ProgressivePlan(first_batch=self.PROGRESSIVE_FIRST_BATCH)
+            self._progressive_plan = plan
+
+        limit = plan.decide(total, key=(id(items), total))
+        if limit is None:
+            return None
+
+        try:
+            self.after(self.PROGRESSIVE_DELAY_MS, rerender)
+        except Exception:
+            return None  # مفيش جدولة (الشاشة بتتقفل) — اعرض الكل
+
+        self._log_render_batch(limit, total)
+        return limit
+
+    def _log_render_batch(self, shown, total):
+        """تسجيل دفعة العرض في السجل المركزي (قياس حقيقي للسرعة)."""
+        try:
+            from audit_log import get_step_logger
+            get_step_logger().step(
+                screen=None, step="render_batch",
+                description=f"عرض تدريجي: {shown} من {total} صف",
+                detail=f"screen={type(self).__name__}",
+            )
+        except Exception:
+            pass
 
     def run_async(self, work, on_success):
         """
