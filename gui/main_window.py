@@ -29,7 +29,7 @@ from PIL import Image
 from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS, resource_path, ...
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
 from utils import EnterpriseLogger, safe_table
-from database import DatabaseEngine
+from database import DatabaseEngine, DatabaseUnavailable, engine_or_raise
 from version import version_label
 
 import app_paths
@@ -987,7 +987,7 @@ class MainWindow(ctk.CTk):
                 combo_gl.set(current)
     
         try:
-            engine = self._get_db_connection()
+            engine = engine_or_raise(self._get_db_connection(), DB_UNAVAILABLE_MESSAGE)
     
             query = """
                     SELECT BranchCode, BranchName, TableName
@@ -1045,6 +1045,16 @@ class MainWindow(ctk.CTk):
                 self.branch_mapping = {}
                 self.branch_table_mapping = {}
     
+        except DatabaseUnavailable as db_err:
+            # قاعدة البيانات مش متاحة: رسالة عربية واحدة واضحة، مش NoneType.cursor
+            _nuwairy_set(["- مش قادر أوصل للداتا -"], "- مش قادر أوصل للداتا -")
+            _gl_set(["- مش قادر أوصل للداتا -"], "- مش قادر أوصل للداتا -")
+            self.branch_mapping = {}
+            self.branch_table_mapping = {}
+            if hasattr(self, 'sys_logger'):
+                self.sys_logger.log(f"❌ {db_err}", "ERROR")
+            messagebox.showerror("قاعدة البيانات", str(db_err))
+
         except Exception as e:
             # رسالة أوضح للمستخدم
             err = str(e)

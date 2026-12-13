@@ -11,6 +11,22 @@ DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
 CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
 
 
+class DatabaseUnavailable(RuntimeError):
+    """قاعدة البيانات مش متاحة — الرسالة جاهزة للعرض للمستخدم زي ما هي."""
+
+
+def engine_or_raise(engine, message):
+    """
+    يرجّع المحرك لو موجود، ويرمي `DatabaseUnavailable` بالرسالة العربية لو None.
+
+    من غير ده الشاشات كانت بتبعت None لـpd.read_sql، والمستخدم كان بيشوف
+    «NoneType object has no attribute cursor» بدل ما يشوف سبب المشكلة.
+    """
+    if engine is None:
+        raise DatabaseUnavailable(message or "مش قادر أوصل لبيانات قاعدة البيانات.")
+    return engine
+
+
 class DatabaseEngine:
     """
     محرك اتصال SQL Server.
