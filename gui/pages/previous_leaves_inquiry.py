@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -133,7 +134,7 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
                                    FROM [dbo].[TBL_annual_leaves] \
                                    WHERE PDOC = ? \
                                    """
-                    df_leaves = pd.read_sql(query_leaves, engine, params=(file_no,))
+                    df_leaves = query_cap.read_sql(query_leaves, engine, params=(file_no,), notice=self.leave_results_frame)
 
                     if df_leaves.empty:
                         self.after(0, lambda: update_results_ui(None, file_no,
@@ -157,7 +158,7 @@ class PreviousLeavesInquiryPage(LegacyInquiryPage):
                     branch_name = pbr
                     if pbr and pbr != 'nan':
                         query_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
-                        df_branch = pd.read_sql(query_branch, engine, params=(pbr,))
+                        df_branch = query_cap.read_sql(query_branch, engine, params=(pbr,), notice=self.leave_results_frame)
                         if not df_branch.empty:
                             branch_name = str(df_branch.iloc[0]['branchname']).strip()
 

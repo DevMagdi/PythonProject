@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -139,7 +140,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
 
                     # 1️⃣ جلب بيانات الموظف (الاسم، الفرع، رقم الحساب، تاريخ التعيين) من TBL_medical_treatment
                     q_info = "SELECT Pname, pclnt, PBr, PDATM FROM [dbo].[TBL_medical_treatment] WHERE PDOC = ?"
-                    df_info = pd.read_sql(q_info, engine, params=(file_no,))
+                    df_info = query_cap.read_sql(q_info, engine, params=(file_no,), notice=self.bills_results_scroll)
 
                     if df_info.empty:
                         self.after(0, lambda: update_results_ui(None, None,
@@ -153,7 +154,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
 
                     # 2️⃣ مطابقة PBr مع جدول الفروع لجلب اسم الفرع
                     q_branch = "SELECT branchname FROM [dbo].[tbl_branches] WHERE branchcode = ?"
-                    df_branch = pd.read_sql(q_branch, engine, params=(pbr,))
+                    df_branch = query_cap.read_sql(q_branch, engine, params=(pbr,), notice=self.bills_results_scroll)
                     branch_name = str(df_branch.iloc[0]['branchname']).strip() if not df_branch.empty else pbr
 
                     emp_info = {
@@ -169,7 +170,7 @@ class MedicalBillsMovementPage(LegacyInquiryPage):
                               FROM [dbo].[TBL_medical_treatment] \
                               WHERE FDOC = ? AND FKND2 = ? \
                               """
-                    df_bills = pd.read_sql(q_bills, engine, params=(file_no, type_val))
+                    df_bills = query_cap.read_sql(q_bills, engine, params=(file_no, type_val), notice=self.bills_results_scroll)
 
                     self.after(0, lambda: update_results_ui(emp_info, df_bills))
                 except Exception as e:
