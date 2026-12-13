@@ -85,8 +85,11 @@ class TestHappyPath:
         second = orch2.run()
 
         assert second.total_new == 0
-        assert second.total_duplicates == 2
+        # إعادة الاستيراد: الصفوف موجودة بالفعل — مش تكرار جديد، ومفيش داتا ضاعت
+        assert second.total_already_stored == 2
+        assert second.total_duplicates == 0
         assert len(target.data_rows("TBL_Data")) == 2
+        assert "موجود بالفعل: 2" in target.files[-1]["message"]
 
     def test_same_rows_in_two_destinations_are_both_kept(self, tmp_path):
         """فهرس التكرار بقى لكل جدول على حدة — مش واحد للكل."""
@@ -123,6 +126,76 @@ class TestHappyPath:
 
         assert report.ok
         assert "CDAT11" in target.tables["TBL_Data"]["columns"]
+
+
+class TestDuplicateRowsAreReported:
+    """
+    صفوف متطابقة بالحرف بتتشال وقت النشر (عشان إعادة الاستيراد آمنة)، بس
+    لازم تتعد وتظهر للمستخدم — مش تختفي من غير رقم.
+    """
+
+    def test_two_identical_rows_in_one_file_are_counted(self, tmp_path):
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        # إيداعين متطابقين في نفس الكشف
+        write_csv(folder, "statement.csv", [HEADER, ROW_A, ROW_A])
+
+        target = FakeTarget()
+        orch, messages = make_orchestrator(folder, target)
+        report = orch.run()
+
+        assert report.total_new == 1
+        assert report.total_duplicates == 1, "الصف المتطابق لازم يتعد"
+        assert len(target.data_rows("TBL_Data")) == 1
+        # الرقم اتسجل في سجل الملفات
+        assert "مكرر: 1" in target.files[-1]["message"]
+        # والتقرير بيقوله للمستخدم مش بيسكت عنه
+        lines = report.summary_lines()
+        assert any("مكرر: 1" in line for line in lines)
+        assert any("صف مطابق اتشال" in line for line in lines)
+
+    def test_clean_run_says_nothing_about_duplicates(self, tmp_path):
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "a.csv", [HEADER, ROW_A, ROW_B])
+
+        target = FakeTarget()
+        orch, _ = make_orchestrator(folder, target)
+        report = orch.run()
+
+        assert report.total_duplicates == 0
+        assert not any("صف مطابق اتشال" in line for line in report.summary_lines())
+        assert target.files[-1]["message"] == ""
+
+    def test_same_row_in_two_files_of_one_run_is_counted_as_already_stored(self, tmp_path):
+        """نفس الحركة في ملفين في نفس التشغيل: واحدة تتسجل، والتانية تتعد."""
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "a.csv", [HEADER, ROW_A])
+        write_csv(folder, "b.csv", [HEADER, ROW_A])
+
+        target = FakeTarget()
+        orch, _ = make_orchestrator(folder, target)
+        report = orch.run()
+
+        assert report.total_new == 1
+        assert report.total_duplicates == 0
+        assert report.total_already_stored == 1
+        assert len(target.data_rows("TBL_Data")) == 1
+        # الصف اللي في الملف التاني ليه رقم متسجل
+        assert any("موجود بالفعل: 1" in f["message"] for f in target.files)
+
+    def test_the_run_summary_in_the_runs_table_carries_the_duplicate_count(self, tmp_path):
+        folder = tmp_path / "Data"
+        folder.mkdir()
+        write_csv(folder, "a.csv", [HEADER, ROW_A, ROW_A])
+
+        target = FakeTarget()
+        orch, _ = make_orchestrator(folder, target)
+        orch.run()
+
+        summary = target.runs[orch.run_id]["summary"]
+        assert "مكرر: 1" in summary
 
 
 class TestMalformedData:

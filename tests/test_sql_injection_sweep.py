@@ -487,11 +487,19 @@ def test_every_sql_safe_escape_hatch_has_a_reason():
     assert not problems, "استثناءات من غير سبب:\n" + "\n".join(problems)
 
 
-def test_escape_markers_are_exactly_three_and_all_in_etl_db():
+def test_escape_markers_are_exactly_four_and_all_in_etl_db():
     """
-    كل استثناء من الحارس محسوب: تلاتة بس، كلهم في etl_db.
+    كل استثناء من الحارس محسوب: أربعة بس، كلهم في etl_db.
 
-    (الاستثناء الرابع لازم يتناقش مع المراجع، مش يتضاف بصمت.)
+    الأربعة كلهم نفس الحالة: نص SQL ثابت، وأسماء الجداول بتعدي على
+    ``quote_identifier``، والقيم كلها parameters مربوطة:
+    1. عد الصفوف الجديدة (``_count_rows_sql``).
+    2. INSERT في جدول الوجهة (``insert_rows``).
+    3. INSERT في فهرس التكرار (``insert_index``).
+    4. عد شكل الدفعة: offered/candidates (``_batch_shape_sql``) — اللي بيخلي
+       عدد الصفوف اللي اتشالت معروف بدل ما يتشال بصمت.
+
+    أي استثناء خامس لازم يتناقش مع المراجع، مش يتضاف بصمت.
     """
     markers = []
     for path in _python_files():
@@ -502,5 +510,5 @@ def test_escape_markers_are_exactly_three_and_all_in_etl_db():
                 if NOQA.search(line):
                     markers.append((os.path.relpath(path, ROOT), number))
 
-    assert len(markers) == 3, markers
+    assert len(markers) == 4, markers
     assert {name for name, _ in markers} == {"etl_db.py"}, markers
