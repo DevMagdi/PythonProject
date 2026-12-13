@@ -23,7 +23,7 @@ import customtkinter as ctk
 from gui.constants import BOX_BG, CARD_BG, TEXT_DARK, TEXT_MUTED
 from gui.table_model import (
     DATE, MONEY, TEXT, SortState, cell_text, copy_text, filter_rows,
-    rtl_columns, totals_display,
+    rtl_columns, row_tags, totals_display,
 )
 
 STYLE_NAME = "Shared.Treeview"
@@ -63,7 +63,7 @@ class DataTable(ctk.CTkFrame):
     """جدول بيانات مشترك: أعمدة، ترتيب، نسخ، إجماليات."""
 
     def __init__(self, master, columns, height=12, show_totals=True, show_copy=True,
-                 empty_text="لا توجد نتائج", **kwargs):
+                 empty_text="لا توجد نتائج", row_style=None, row_styles=None, **kwargs):
         super().__init__(master, fg_color="transparent", **kwargs)
         if not columns:
             raise ValueError("الجدول محتاج عمود واحد على الأقل")
@@ -72,6 +72,7 @@ class DataTable(ctk.CTkFrame):
         self.display_columns = rtl_columns(self.columns)
         self.show_totals = show_totals
         self.empty_text = empty_text
+        self.row_style = row_style
 
         self._rows = []
         self._sort = SortState()
@@ -114,6 +115,9 @@ class DataTable(ctk.CTkFrame):
                 command=lambda key=col.key: self.sort_by(key),
             )
             self.tree.column(col.key, width=col.width, anchor="e", stretch=True)
+
+        for style_name, style_options in (row_styles or {}).items():
+            self.tree.tag_configure(style_name, **style_options)
 
         self.tree.tag_configure("odd", background="#FAFBFC")
         self.tree.tag_configure("totals", background=BOX_BG, font=("Segoe UI", 11, "bold"))
@@ -187,7 +191,7 @@ class DataTable(ctk.CTkFrame):
             self.tree.insert(
                 "", "end",
                 values=tuple(cell_text(row.get(col.key), col.kind) for col in self.display_columns),
-                tags=("odd",) if index % 2 else (),
+                tags=row_tags(row, self.row_style, index),
             )
         if end < len(rows):
             self.after(1, lambda: self._insert_chunk(rows, end, token))

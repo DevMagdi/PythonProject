@@ -163,6 +163,24 @@ def totals_display(rows, columns):
     return cells, count
 
 
+def row_tags(row, row_style=None, index=0):
+    """
+    وسوم الصف في الجدول: ستايل الصف (لو فيه) + تظليل الصفوف المتبادلة.
+
+    `row_style` دالة بترجع اسم ستايل أو None. الاسم بيتحوّل لوسم على الصف،
+    والجدول بيربط الاسم بالألوان. ttk مابيدعمش لون لخلية واحدة، فاللون
+    بيكون للصف كله.
+    """
+    tags = []
+    if row_style is not None:
+        style = row_style(row)
+        if style:
+            tags.append(str(style))
+    if index % 2:
+        tags.append("odd")
+    return tuple(tags)
+
+
 def copy_text(rows, columns, separator="\t"):
     """الصفوف كنص للنسخ: عنوان، وبعده صف لكل سجل، مفصولين بتاب."""
     lines = [separator.join(col.label for col in columns)]
