@@ -15,6 +15,7 @@ import customtkinter as ctk
 import pandas as pd
 from sqlalchemy import text
 
+import page_errors
 import screen_queries
 
 from gui.constants import *
@@ -265,8 +266,8 @@ class SponsorsInquiryPage(LegacyInquiryPage):
                                                             curr_name))
                 except Exception as e:
                     logging.error(f"Error fetching sponsors: {e}")
-                    self.after(0, lambda: update_results_ui(pd.DataFrame(), "غير مسجل", cust_no, branch_name, curr_name,
-                                                            error=str(e)))
+                    page_errors.show_failure(self.after, update_results_ui, e, pd.DataFrame(), "غير مسجل", cust_no,
+                                             branch_name, curr_name)
 
             threading.Thread(target=fetch_data, daemon=True).start()
 
