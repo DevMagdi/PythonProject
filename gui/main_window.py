@@ -85,6 +85,13 @@ MENU_STRUCTURE = [
 ]
 
 
+BRANCHES_QUERY = """
+    SELECT BranchCode, BranchName, TableName
+    FROM [dbo].[TBL_Branches]
+    WHERE BranchName IS NOT NULL
+"""
+
+
 class MainWindow(ctk.CTk):
     """النافذة الرئيسية للتطبيق — السايد بار + منطقة المحتوى + التنقل."""
 
@@ -1000,106 +1007,69 @@ class MainWindow(ctk.CTk):
         return True
 
     def nuwairy_load_branches(self):
-        """تحميل الفروع + ربط كل فرع باسم جدول الحركات بتاعه ديناميكيًا من dbo.TBL_Branches"""
-    
+        """
+        تحميل الفروع + ربط كل فرع باسم جدول الحركات بتاعه من dbo.TBL_Branches.
+
+        القراءة من الداتابيز بتحصل في خيط منفصل، وتطبيق النتيجة على القوائم
+        بيحصل على خيط الواجهة بـ`after(0, ...)` — نفس اللي
+        `BaseInquiryPage.run_async` بيعمله. قبل كده كان `read_sql` متزامن أثناء
+        بناء الشاشة، فسيرفر ميّت كان بيجمّد البرنامج كله لمهلة الاتصال (5 ثواني)
+        في كل شاشة تتفتح.
+        """
+        if getattr(self, "_branches_loading", False):
+            return
+        self._branches_loading = True
+
+        def worker():
+            df, error = None, None
+            try:
+                engine = engine_or_raise(self._get_db_connection(), DB_UNAVAILABLE_MESSAGE)
+                df = pd.read_sql(BRANCHES_QUERY, engine)
+            except Exception as exc:      # noqa: BLE001 - السبب بيتمرّر للواجهة زي ما هو
+                error = exc
+            finally:
+                self._branches_loading = False
+                try:
+                    self.after(0, lambda: self._apply_branches(df, error))
+                except Exception:
+                    pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _apply_branches(self, df, error):
+        """تطبيق نتيجة تحميل الفروع على الواجهة — بيتنادى على خيط الواجهة بس."""
         # مع Lazy Loading أصبحت قوائم الفروع ملكاً لشاشاتها عند إنشائها —
         # الوصول إليها يتم بأمان عبر _page_attr (يرجع None لو الشاشة لم تُنشأ بعد).
         cmb_nuwairy = self._page_attr("nuwairy", "cmb_branch")
         combo_gl = self._page_attr("gl_inquiry", "combo_gl_branch")
-    
+
         def _nuwairy_set(values, current):
             if cmb_nuwairy is not None:
                 cmb_nuwairy.configure(values=values)
                 cmb_nuwairy.set(current)
-    
+
         def _gl_set(values, current):
             if combo_gl is not None:
                 combo_gl.configure(values=values)
                 combo_gl.set(current)
-    
-        try:
-            engine = engine_or_raise(self._get_db_connection(), DB_UNAVAILABLE_MESSAGE)
-    
-            query = """
-                    SELECT BranchCode, BranchName, TableName
-                    FROM [dbo].[TBL_Branches]
-                    WHERE BranchName IS NOT NULL
-                    """
-            df = pd.read_sql(query, engine)
-    
-            if df.empty:
-                _nuwairy_set(["- لا توجد فروع -"], "- لا توجد فروع -")
-    
-                # تحديث حقل الأستاذ العام في حالة عدم وجود بيانات
-                _gl_set(["- لا توجد فروع -"], "- لا توجد فروع -")
-    
-                self.branch_mapping = {}
-                self.branch_table_mapping = {}
-                return
-    
-            # 🔥 التعديل الأول: استخدام fillna("") لتحويل أي NULL إلى نص فارغ قبل الـ astype
-            df["BranchCode"] = df["BranchCode"].fillna("").astype(str).str.strip()
-            df["BranchName"] = df["BranchName"].fillna("").astype(str).str.strip()
-            df["TableName"] = df["TableName"].fillna("").astype(str).str.strip()
-    
-            self.branch_mapping = dict(zip(df["BranchName"], df["BranchCode"]))
-    
-            self.branch_table_mapping = {}
-            for _, row in df.iterrows():
-                code = row["BranchCode"]
-                tname = row["TableName"]
-    
-                # 🔥 التعديل الثاني: استخدام str() وتوسيع الفلتر ليشمل nan
-                if not tname or str(tname).lower() in ["null", "nan", ""]:
-                    continue
-    
-                # اسم الجدول جاي من الداتابيز: safe_table بترفض أي اسم فيه محاولة حقن
-                try:
-                    self.branch_table_mapping[code] = safe_table(tname)
-                except ValueError as table_err:
-                    self.sys_logger.log(
-                        f"⚠️ اسم جدول غير صالح للفرع {code}: {table_err}", "WARNING")
-                    continue
-    
-            branches_list = list(self.branch_mapping.keys())
-            if branches_list:
-                _nuwairy_set(branches_list, branches_list[0])
-    
-                # تحديث حقل الأستاذ العام بالبيانات الصحيحة
-                _gl_set(branches_list, branches_list[0])
-            else:
-                _nuwairy_set(["- لا توجد فروع -"], "- لا توجد فروع -")
-    
-                # تحديث حقل الأستاذ العام لو القائمة فاضية
-                _gl_set(["- لا توجد فروع -"], "- لا توجد فروع -")
-    
-                self.branch_mapping = {}
-                self.branch_table_mapping = {}
-    
-        except DatabaseUnavailable as db_err:
-            # قاعدة البيانات مش متاحة: رسالة عربية واحدة واضحة، مش NoneType.cursor
-            _nuwairy_set(["- مش قادر أوصل للداتا -"], "- مش قادر أوصل للداتا -")
-            _gl_set(["- مش قادر أوصل للداتا -"], "- مش قادر أوصل للداتا -")
-            self.branch_mapping = {}
-            self.branch_table_mapping = {}
-            if hasattr(self, 'sys_logger'):
-                self.sys_logger.log(f"❌ {db_err}", "ERROR")
-            self._show_db_error_once("قاعدة البيانات", str(db_err))
 
-        except Exception as e:
-            # رسالة أوضح للمستخدم
-            err = str(e)
-            _nuwairy_set(["- خطأ في الاتصال بالداتا -"], "- خطأ في الاتصال بالداتا -")
-    
-            # إظهار الخطأ في حقل الأستاذ العام
-            _gl_set(["- خطأ في الاتصال -"], "- خطأ في الاتصال -")
-    
+        def _give_up(combo_text, log_message):
+            _nuwairy_set([combo_text], combo_text)
+            _gl_set([combo_text], combo_text)
             self.branch_mapping = {}
             self.branch_table_mapping = {}
-    
             if hasattr(self, 'sys_logger'):
-                self.sys_logger.log(f"❌ خطأ أثناء تحميل الفروع من قاعدة البيانات: {e}", "ERROR")
-    
+                self.sys_logger.log(log_message, "ERROR")
+
+        if isinstance(error, DatabaseUnavailable):
+            # قاعدة البيانات مش متاحة: رسالة عربية واحدة واضحة، مش NoneType.cursor
+            _give_up("- مش قادر أوصل للداتا -", f"❌ {error}")
+            self._show_db_error_once("قاعدة البيانات", str(error))
+            return
+
+        if error is not None:
+            err = str(error)
+            _give_up("- خطأ في الاتصال بالداتا -", f"❌ خطأ أثناء تحميل الفروع من قاعدة البيانات: {error}")
             if "08001" in err or "Login timeout expired" in err or "could not open a connection" in err.lower():
                 self._show_db_error_once(
                     "خطأ اتصال",
@@ -1111,6 +1081,48 @@ class MainWindow(ctk.CTk):
                 )
             else:
                 self._show_db_error_once("خطأ", f"حدث خطأ أثناء تحميل الفروع:\n{err}")
+            return
+
+        if df is None or df.empty:
+            _nuwairy_set(["- لا توجد فروع -"], "- لا توجد فروع -")
+            _gl_set(["- لا توجد فروع -"], "- لا توجد فروع -")
+            self.branch_mapping = {}
+            self.branch_table_mapping = {}
+            return
+
+        # 🔥 استخدام fillna("") لتحويل أي NULL إلى نص فارغ قبل الـ astype
+        df["BranchCode"] = df["BranchCode"].fillna("").astype(str).str.strip()
+        df["BranchName"] = df["BranchName"].fillna("").astype(str).str.strip()
+        df["TableName"] = df["TableName"].fillna("").astype(str).str.strip()
+
+        self.branch_mapping = dict(zip(df["BranchName"], df["BranchCode"]))
+
+        self.branch_table_mapping = {}
+        for _, row in df.iterrows():
+            code = row["BranchCode"]
+            tname = row["TableName"]
+
+            if not tname or str(tname).lower() in ["null", "nan", ""]:
+                continue
+
+            # اسم الجدول جاي من الداتابيز: safe_table بترفض أي اسم فيه محاولة حقن
+            try:
+                self.branch_table_mapping[code] = safe_table(tname)
+            except ValueError as table_err:
+                if hasattr(self, 'sys_logger'):
+                    self.sys_logger.log(
+                        f"⚠️ اسم جدول غير صالح للفرع {code}: {table_err}", "WARNING")
+                continue
+
+        branches_list = list(self.branch_mapping.keys())
+        if branches_list:
+            _nuwairy_set(branches_list, branches_list[0])
+            _gl_set(branches_list, branches_list[0])
+        else:
+            _nuwairy_set(["- لا توجد فروع -"], "- لا توجد فروع -")
+            _gl_set(["- لا توجد فروع -"], "- لا توجد فروع -")
+            self.branch_mapping = {}
+            self.branch_table_mapping = {}
 
     def start_security_monitor(self):
         """
