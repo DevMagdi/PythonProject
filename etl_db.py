@@ -12,6 +12,7 @@ etl_db — كل تعامل مع SQL Server الخاص بالـ ETL في مكان
 - الكتابة في الجدول الأساسي وفي الفهرس بتحصل في ترانزاكشن واحدة.
 - أي فشل بيرمي استثناء، ومفيش مكان بيكتم الخطأ ويسجل نجاح.
 """
+import datetime
 import time
 
 from sqlalchemy import text
@@ -63,6 +64,8 @@ class SqlTarget:
     INDEX_TABLE = "SYS_ROW_INDEX"
     FILES_LOG_TABLE = "SYS_FILES_LOG"
     RUNS_TABLE = "SYS_RUNS"
+    REJECTS_TABLE = "SYS_REJECTED_ROWS"
+    LABELS_TABLE = "SYS_COLUMN_LABELS"
 
     def __init__(self, engine):
         self.engine = engine
@@ -381,6 +384,112 @@ class SqlTarget:
                 "run_id": run_id, "file": str(file_name)[:255], "rows": int(row_count),
                 "rejects": int(reject_count), "status": str(status)[:50], "message": str(message)[:1000],
             })
+
+    @property
+    def _rejects_ddl(self):
+        return f"""
+            IF OBJECT_ID('{self.REJECTS_TABLE}', 'U') IS NULL
+            BEGIN
+                CREATE TABLE {self.REJECTS_TABLE} (
+                    REJECT_ID BIGINT IDENTITY(1,1) PRIMARY KEY,
+                    RUN_ID NVARCHAR(50) NOT NULL,
+                    DESTINATION NVARCHAR(255) NOT NULL,
+                    FILE_NAME NVARCHAR(255) NOT NULL,
+                    REASON NVARCHAR(400) NOT NULL,
+                    ROW_DATA NVARCHAR(MAX) NULL,
+                    TS DATETIME2(3) NOT NULL
+                );
+                CREATE INDEX IX_{self.REJECTS_TABLE}_RUN ON {self.REJECTS_TABLE} (RUN_ID);
+            END
+        """
+
+    @property
+    def _labels_ddl(self):
+        return f"""
+            IF OBJECT_ID('{self.LABELS_TABLE}', 'U') IS NULL
+            BEGIN
+                CREATE TABLE {self.LABELS_TABLE} (
+                    DESTINATION NVARCHAR(255) NOT NULL,
+                    COLUMN_NAME NVARCHAR(255) NOT NULL,
+                    LABEL_AR NVARCHAR(400) NULL,
+                    UPDATED_AT DATETIME2(3) NOT NULL,
+                    CONSTRAINT PK_{self.LABELS_TABLE} PRIMARY KEY (DESTINATION, COLUMN_NAME)
+                );
+            END
+        """
+
+    def _ensure_extra_table(self, ddl):
+        """
+        إنشاء جدول إضافي عند أول استخدام (مرة واحدة، آمن لو موجود).
+
+        مش في ``_init_system_tables_once`` بقصد: الجداول التلاتة الأساسية هي اللي
+        بتحدد إن الحساب عنده DDL، والجدولين الجداد إضافيين — فلو الحساب مالوش
+        صلاحية إنشاء، الكتابة بتفشل ويتكتب تحذير، والتشغيل بيكمل زي الأول.
+        """
+        with self.engine.begin() as conn:
+            conn.execute(text(ddl))
+
+    def record_rejects(self, run_id, destination, file_name, samples):
+        """
+        كتابة الصفوف المرفوضة نفسها (مش العدد بس) في ``SYS_REJECTED_ROWS``.
+
+        بنكتب أول عيّنة لكل ملف (حدها في ``RejectLog.SAMPLE_LIMIT``) عشان الجدول
+        ما يكبرش مع ملف فيه ملايين السطور التالفة، والعدد الكامل بيفضل في
+        ``SYS_FILES_LOG``. بيرجّع عدد الصفوف اللي اتكتبت.
+        """
+        rows = list(samples or [])
+        if not rows:
+            return 0
+        self._ensure_extra_table(self._rejects_ddl)
+        now = datetime.datetime.now()
+        with self.engine.begin() as conn:
+            for sample in rows:
+                conn.execute(text(f"""
+                    INSERT INTO {self.REJECTS_TABLE}
+                        (RUN_ID, DESTINATION, FILE_NAME, REASON, ROW_DATA, TS)
+                    VALUES (:run_id, :destination, :file, :reason, :row_data, :ts)
+                """), {
+                    "run_id": str(run_id)[:50],
+                    "destination": str(destination)[:255],
+                    "file": str(file_name)[:255],
+                    "reason": str(sample.get("reason", ""))[:400],
+                    "row_data": str(sample.get("row", ""))[:2000],
+                    "ts": now,
+                })
+        return len(rows)
+
+    def record_column_labels(self, table, labels):
+        """
+        تسميات الأعمدة العربية في ``SYS_COLUMN_LABELS`` بدل صف ترويسة مزروع في
+        جدول البيانات نفسه.
+
+        تحديث/إضافة بدون MERGE (متاح في كل النسخ)، وبيرجّع عدد التسميات.
+        """
+        items = [(str(name), str(label or "")) for name, label in (labels or {}).items()]
+        if not items:
+            return 0
+        self._ensure_extra_table(self._labels_ddl)
+        now = datetime.datetime.now()
+        with self.engine.begin() as conn:
+            for column, label in items:
+                params = {
+                    "destination": str(table)[:255],
+                    "column": column[:255],
+                    "label": label[:400],
+                    "ts": now,
+                }
+                updated = conn.execute(text(f"""
+                    UPDATE {self.LABELS_TABLE}
+                       SET LABEL_AR = :label, UPDATED_AT = :ts
+                     WHERE DESTINATION = :destination AND COLUMN_NAME = :column
+                """), params).rowcount
+                if not updated:
+                    conn.execute(text(f"""
+                        INSERT INTO {self.LABELS_TABLE}
+                            (DESTINATION, COLUMN_NAME, LABEL_AR, UPDATED_AT)
+                        VALUES (:destination, :column, :label, :ts)
+                    """), params)
+        return len(items)
 
     def completed_file_exists(self, file_name):
         """هل الملف ده اتستورد بنجاح قبل كده؟ (بيستخدمه check_if_file_processed)."""

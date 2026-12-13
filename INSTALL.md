@@ -161,7 +161,7 @@
 
 | الملف | إيه اللي بيعمله | مين بيشغّله |
 | --- | --- | --- |
-| `deploy/sql/create_system_tables.sql` | يعمل `FGS_APP_LOG` و`SYS_ROW_INDEX` و`SYS_FILES_LOG` و`SYS_RUNS` والفهارس | الأدمن، مرة واحدة لكل قاعدة بيانات |
+| `deploy/sql/create_system_tables.sql` | يعمل `FGS_APP_LOG` و`SYS_ROW_INDEX` و`SYS_FILES_LOG` و`SYS_RUNS` و`SYS_REJECTED_ROWS` و`SYS_COLUMN_LABELS` والفهارس | الأدمن، مرة واحدة لكل قاعدة بيانات |
 | `deploy/sql/least_privilege.sql` | يعمل login + دور `FGS_RUNTIME` (كتابة/قراءة/تنضيف السجل، وقراءة/كتابة جداول النظام) + دور `FGS_SUPPORT_READER` لقراءة السجل | الأدمن |
 
 ```bat
@@ -227,6 +227,26 @@ sqlcmd -S SQL-SERVER\INSTANCE -d master -i deploy\sql\read_committed_snapshot.sq
   جديد بيتقرا عادي، فمفيش خطر إن شهر جديد يتفوّت.
 - النقل بيحصل جوه مجلد المصدر، فمحتاج صلاحية كتابة عليه للحساب اللي بيشغّل الـ ETL.
   من غير الصلاحية، التحذير بيتكتب في اللوج والملف بيفضل مكانه.
+
+---
+
+## 3.4 ترحيل مطلوب: صف الترويسة القديم في جداول موجودة
+
+قبل كده البرنامج كان بيزرع صف ترويسة عربي جوه جدول البيانات نفسه
+(`SYS_HASH = 'HEADER_DECOR_ARABIC_ONLY'`). الإصدار ده بقى يكتب التسميات في
+`SYS_COLUMN_LABELS` ومبقاش بيزرع الصف.
+
+**الجداول اللي اتزرع فيها الصف قبل كده لسه فيه الصف**، ومحتاجة قرار أدمن منفصل:
+
+```sql
+-- راجع الأول: الصف المزروع في كل جدول
+SELECT 'TBL_X' AS DESTINATION, COUNT(*) FROM dbo.TBL_X WHERE SYS_HASH = 'HEADER_DECOR_ARABIC_ONLY';
+
+-- وبعدين امسحه بقرار مكتوب (بيانات، مش سكربت بيتشغّل تلقائي)
+-- DELETE FROM dbo.TBL_X WHERE SYS_HASH = 'HEADER_DECOR_ARABIC_ONLY';
+```
+
+ده **مش** جزء من الكود: مسح صف من جدول إنتاج قرار بيانات، مش إصلاح.
 
 ---
 
