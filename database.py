@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import urllib
@@ -61,8 +62,9 @@ class DatabaseEngine:
             try:
                 from audit_log import install_sql_logging
                 install_sql_logging(engine)
-            except Exception:
-                pass
+            except Exception as exc:
+                # السجل المركزي مش متاح: الاتصال يكمل، بس السبب يتكتب
+                logging.getLogger(__name__).warning("تعذر تركيب سجل الخطوات على المحرك: %s", exc)
 
             # اختبار سريع للاتصال
             with engine.connect() as conn:

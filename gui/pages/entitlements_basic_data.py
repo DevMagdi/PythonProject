@@ -100,7 +100,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
             try:
                 if float(val).is_integer():
                     return str(int(float(val)))
-            except:
+            except Exception:
                 pass
             return val_str
 
@@ -110,7 +110,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
             if val_str.lower() in ['', 'nan', 'none', 'nat']: return "—"
             try:
                 return pd.to_datetime(val).strftime('%Y-%m-%d')
-            except:
+            except Exception:
                 return val_str
 
         # =========================================

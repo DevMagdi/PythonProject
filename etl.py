@@ -313,7 +313,7 @@ class ETLOrchestrator:
             if ext in ['xlsx', 'xls']:
                 return pd.read_excel(file_path, nrows=nrows, header=None, dtype=str)
             return pd.read_csv(file_path, nrows=nrows, header=None, dtype=str, encoding='utf-8-sig')
-        except:
+        except Exception:
             return pd.DataFrame()
 
         # ---------------------------------------------------------
@@ -522,7 +522,7 @@ class ETLOrchestrator:
             try:
                 try:
                     raw_bytes = original_text.encode('latin1')
-                except:
+                except Exception:
                     raw_bytes = original_text.encode('cp1252')
 
                 candidate = raw_bytes.decode('cp1256')
@@ -530,7 +530,7 @@ class ETLOrchestrator:
                 # لو فك التشفير طلع عربي، اعتمد النتيجة الجديدة
                 if re.search(r'[\u0600-\u06FF]', candidate):
                     decoded_text = candidate
-            except:
+            except Exception:
                 pass
 
             # 3. لو النتيجة النهائية (سواء الأصلية أو المفكوكة) فيها عربي، طبق المقص

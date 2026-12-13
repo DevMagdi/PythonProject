@@ -160,7 +160,7 @@ class GLInquiryPage(LegacyInquiryPage):
                 self.btn_gl_acc_select.configure(text=f"🔽 {selected_val}")
                 self.selected_gl_acc = selected_val
             else:
-                print("تنبيه: زرار الأستاذ العام غير مسجل في الـ self")
+                logging.warning("زرار الأستاذ العام غير مسجل في الـ self")
 
         def open_gl_acc_popup_cmd():
             data = getattr(self, 'all_gl_codes', [])
@@ -480,7 +480,7 @@ class GLInquiryPage(LegacyInquiryPage):
             try:
                 empty_row = ["", "", "", "", ""]
                 self.gl_sheet.set_sheet_data([empty_row], reset_col_positions=False, reset_row_positions=True)
-            except:
+            except Exception:
                 pass
 
         if hasattr(self, 'sys_logger'):

@@ -257,7 +257,7 @@ class LeavesMovementPage(LegacyInquiryPage):
                 if pd.isna(val) or str(val).strip() == '': return "—"
                 try:
                     return pd.to_datetime(val).strftime('%Y-%m-%d')
-                except:
+                except Exception:
                     return str(val)
 
             limit = self.progressive_limit(df_leaves, lambda d=df_leaves: update_results_ui(emp_info, d, file_no, error))
