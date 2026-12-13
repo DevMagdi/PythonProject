@@ -163,6 +163,19 @@ def totals_display(rows, columns):
     return cells, count
 
 
+def negative_row_style(row, key="balance"):
+    """
+    ستايل الصف لما قيمة رقمية تبقى أقل من صفر، وإلا None.
+
+    ده اللي بيلوّن صف الشيك المرفوض لما رصيد الحساب يبقى سالب: إشارة حقيقية
+    موجودة في الشاشة، مش زينة. أي قيمة مش رقم بترجع None بدل ما توقع.
+    """
+    try:
+        return "negative" if float(row.get(key) or 0) < 0 else None
+    except (TypeError, ValueError):
+        return None
+
+
 def row_tags(row, row_style=None, index=0):
     """
     وسوم الصف في الجدول: ستايل الصف (لو فيه) + تظليل الصفوف المتبادلة.
