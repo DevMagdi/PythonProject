@@ -21,6 +21,7 @@ from tkinter import ttk
 import customtkinter as ctk
 
 from gui.constants import BOX_BG, CARD_BG, TEXT_DARK, TEXT_MUTED
+from gui.query_cap import count_line
 from gui.table_model import (
     DATE, MONEY, TEXT, SortState, cell_text, copy_text, filter_rows,
     rtl_columns, row_tags, totals_display,
@@ -130,9 +131,11 @@ class DataTable(ctk.CTkFrame):
     # ------------------------------------------------------------------
     # البيانات
     # ------------------------------------------------------------------
-    def set_rows(self, rows):
+    def set_rows(self, rows, total=None, more=False):
         """بيستقبل قائمة dicts بمفاتيح الأعمدة، ويعرضها بالترتيب الحالي."""
         self._rows = list(rows or [])
+        self._total = total
+        self._more = more
         self.refresh()
 
     def sort_by(self, key):
@@ -174,10 +177,10 @@ class DataTable(ctk.CTkFrame):
         # الجداول الكبيرة بتتحط على دفعات (كل دفعة في دورة أحداث لوحدها)
         self._insert_chunk(rows, 0, token)
 
+        text = count_line(len(rows), total=self._total, more=self._more)
         if filtered:
-            self.lbl_count.configure(text=f"معروض {len(rows):,} صف (فلتر)")
-        else:
-            self.lbl_count.configure(text=f"{len(rows):,} صف")
+            text += " (فلتر)"
+        self.lbl_count.configure(text=text)
 
         if self.show_totals:
             self._append_totals(rows)
