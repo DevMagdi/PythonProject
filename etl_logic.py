@@ -158,12 +158,31 @@ def compute_row_hashes(df, destination, columns):
     return hashes
 
 
+STAGING_MAX_LEN = 120
+
+
 def staging_table_name(destination, run_id):
-    """اسم جدول staging خاص بكل تشغيل (مش جدول واحد مشترك للكل)."""
+    """
+    اسم جدول staging خاص بكل تشغيل (مش جدول واحد مشترك للكل).
+
+    القص بيحصل على اسم الوجهة بس، ورقم التشغيل بيفضل في الآخر كامل (أو ببصمة
+    منه لو رقم التشغيل نفسه طويل): قبل كده القص على الطول الكلي كان بياكل رقم
+    التشغيل مع الأسماء الطويلة، فيبقى تشغيلين على نفس جدول staging.
+    """
     dest = re.sub(r'[^\w]+', '_', str(destination or "TBL")).strip('_') or "TBL"
     run = re.sub(r'[^\w]+', '_', str(run_id or "RUN")).strip('_') or "RUN"
-    name = f"STG_{dest}_{run}"
-    return name[:120]
+
+    # رقم التشغيل: بنسيب منه اللي يجي في حدود ثلث الاسم، والباقي بصمة قصيرة منه
+    run_budget = max(8, STAGING_MAX_LEN // 3)
+    if len(run) > run_budget:
+        digest = hashlib.sha256(run.encode("utf-8")).hexdigest()[:8]
+        run = f"{run[:run_budget - 9]}_{digest}"
+
+    dest_budget = STAGING_MAX_LEN - len("STG_") - len(run) - 1
+    if len(dest) > dest_budget:
+        dest = dest[:dest_budget]
+
+    return f"STG_{dest}_{run}"
 
 
 class RejectLog:

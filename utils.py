@@ -66,10 +66,10 @@ class EnterpriseLogger:
             except Exception:
                 pass
 
-        # 3. 📝 تسجيل في الملف الخاص بالمستخدم في LOCALAPPDATA
+        # 3. 📝 تسجيل في الملف الخاص بالمستخدم في LOCALAPPDATA (بحجم محدود ودوران)
         try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(full_msg + "\n")
+            from log_rotation import append_line
+            append_line(self.log_file, full_msg)
         except Exception:
             pass
 

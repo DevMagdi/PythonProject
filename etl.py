@@ -26,7 +26,6 @@ from etl_logic import (
     staging_table_name,
 )
 
-warnings.filterwarnings("ignore")
 
 
 class ETLConnectionError(RuntimeError):
@@ -77,9 +76,9 @@ class ETLOrchestrator:
             # نجيب الوقت الحالي
             timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-            # نفتح الملف ونضيف فيه السطر الجديد (a = append)
-            with open(log_path, "a", encoding="utf-8") as f:
-                f.write(f"[{timestamp}] [{level}] {msg}\n")
+            # سطر واحد بحجم محدود ودوران (الملف ميكبرش بلا نهاية)
+            from log_rotation import append_line
+            append_line(log_path, f"[{timestamp}] [{level}] {msg}")
         except Exception:
             pass  # نتجاهل الخطأ لو مقدرش يكتب عشان ميوقفش البرنامج
 
@@ -229,10 +228,14 @@ class ETLOrchestrator:
         self.logger.log("🔍 PHASE 1: Global Scan (Reading schema from ALL files)...")
 
         all_files = []
-        for root, dirs, files in os.walk(self.root_folder):
-            for f in files:
-                if f.lower().endswith(('.xlsx', '.xls', '.csv')) and not f.startswith('~$'):
-                    all_files.append(os.path.join(root, f))
+        try:
+            for root, dirs, files in self._walk_source():
+                for f in files:
+                    if f.lower().endswith(('.xlsx', '.xls', '.csv')) and not f.startswith('~$'):
+                        all_files.append(os.path.join(root, f))
+        except ETLConnectionError as exc:
+            self.logger.log(f"❌ {exc}", "ERROR")
+            return False
 
         if not all_files:
             self.logger.log("❌ No files found!", "ERROR")
@@ -570,10 +573,56 @@ class ETLOrchestrator:
     # =====================================================
     # 🧩 خطوات التشغيل (قابلة للاختبار لوحدها)
     # =====================================================
+    # عدد محاولات الوصول للشير والانتظار بينهم
+    SOURCE_ATTEMPTS = 3
+    SOURCE_RETRY_DELAY = 2.0
+
+    def _check_source_available(self):
+        """
+        فحص سريع قبل أي شغل: مجلد المصدر موجود ومقروء؟
+
+        من غير الفحص ده، شير بيقطع بيتحول لفشل لكل ملف على حدة.
+        """
+        folder = str(self.root_folder or "").strip()
+        if not folder:
+            raise ETLConnectionError("مسار مجلد المصدر فاضي — اختار الفولدر الأول.")
+        if not os.path.isdir(folder):
+            raise ETLConnectionError(f"مجلد المصدر مش موجود أو الشير مش متاح: {folder}")
+        if not os.access(folder, os.R_OK):
+            raise ETLConnectionError(f"مفيش صلاحية قراءة على مجلد المصدر: {folder}")
+        return folder
+
+    def _walk_source(self):
+        """
+        كل ملفات البيانات تحت مجلد المصدر — بمحاولات متكررة.
+
+        os.walk بيسكت عن أخطاء القراءة افتراضياً، فشير بيقطع بيطلع "مفيش ملفات"
+        أو نص القايمة بدل ما يقول إن فيه مشكلة. هنا بنجمع الأخطاء ونعيد المحاولة.
+        """
+        folder = self._check_source_available()
+        last_error = None
+        for attempt in range(1, self.SOURCE_ATTEMPTS + 1):
+            errors = []
+            try:
+                entries = list(os.walk(folder, onerror=errors.append))
+            except OSError as exc:  # نادر، لكن مش مستحيل
+                entries, errors = [], errors + [exc]
+            if not errors:
+                return entries
+            last_error = errors[0]
+            if attempt < self.SOURCE_ATTEMPTS:
+                self.logger.log(
+                    f"⚠️ تعذر قراءة مجلد المصدر (محاولة {attempt}/{self.SOURCE_ATTEMPTS}): "
+                    f"{last_error} — إعادة المحاولة بعد {self.SOURCE_RETRY_DELAY:g} ثانية",
+                    "WARNING",
+                )
+                time.sleep(self.SOURCE_RETRY_DELAY)
+        raise ETLConnectionError(f"تعذر الوصول لمجلد المصدر بعد {self.SOURCE_ATTEMPTS} محاولات: {last_error}")
+
     def _collect_files(self):
         """كل ملفات البيانات في الفولدر (بما فيها الفولدرات الفرعية)."""
         all_files = []
-        for root, dirs, files in os.walk(self.root_folder):
+        for root, dirs, files in self._walk_source():
             for f in sorted(files):
                 if f.lower().endswith(('.xlsx', '.xls', '.csv')) and not f.startswith('~$'):
                     all_files.append(os.path.join(root, f))

@@ -133,7 +133,6 @@ try:
 except ImportError:
     LicenseGuard = None
 
-warnings.filterwarnings("ignore")
 
 if __name__ == "__main__":
 
