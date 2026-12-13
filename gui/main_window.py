@@ -1635,10 +1635,9 @@ class MainWindow(ctk.CTk):
             try:
                 engine = self._get_db_connection()
                 if engine is None:
-                    messagebox.showerror(
-                        "Export Error",
-                        "مفيش اتصال بقاعدة البيانات:\n" + str(getattr(self, '_db_last_error', '')),
-                    )
+                    # من خيط التصدير: المودال بيتنادى على خيط الواجهة
+                    error_text = "مفيش اتصال بقاعدة البيانات:\n" + str(getattr(self, '_db_last_error', ''))
+                    self.after(0, lambda: messagebox.showerror("Export Error", error_text))
                     return
 
                 query = "SELECT * FROM SYS_FILES_LOG ORDER BY ID DESC"
@@ -1659,12 +1658,14 @@ class MainWindow(ctk.CTk):
                             writer.writerow(result.keys())
                             writer.writerows(result.fetchall())
 
-                messagebox.showinfo("Export Success", "Report exported successfully to:\n" + path)
+                self.after(0, lambda: messagebox.showinfo(
+                    "Export Success", "Report exported successfully to:\n" + path))
                 if audit is not None:
                     audit.step(screen="reports", step="export", description=f"تم تصدير التقرير إلى {path}",
                                status="OK", correlation_id=correlation)
             except Exception as e:
-                messagebox.showerror("Export Error", f"Failed to export: {e}")
+                failure_text = f"Failed to export: {e}"
+                self.after(0, lambda: messagebox.showerror("Export Error", failure_text))
                 if audit is not None:
                     audit.step(screen="reports", step="export", description="فشل تصدير التقرير",
                                status="ERROR", level=LEVEL_ERROR, detail=str(e),
