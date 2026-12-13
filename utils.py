@@ -142,6 +142,16 @@ def qualified_table(table, schema="dbo"):
     return f"{quote_identifier(schema)}.{quote_identifier(table)}"
 
 
+def safe_table(value):
+    """
+    اسم جدول جاي من الداتابيز (metadata) جاهز للاستخدام في SQL.
+
+    يشيل `dbo.` والأقواس، ويتحقق من الاسم بـ quote_identifier، ويرجّع `[dbo].[Name]`.
+    أي اسم فيه `'` أو `]` أو `;` بيترفض بـ ValueError بدل ما يتنفذ.
+    """
+    return qualified_table(strip_qualified_name(value))
+
+
 def strip_qualified_name(value):
     """يشيل [dbo]. و dbo. والأقواس من اسم جدول جاي من الداتابيز."""
     text = str(value if value is not None else "").strip()

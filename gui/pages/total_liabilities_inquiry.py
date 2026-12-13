@@ -13,6 +13,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
+
+import screen_queries
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -159,8 +162,9 @@ class TotalLiabilitiesInquiryPage(LegacyInquiryPage):
                         raise Exception("اسم جدول العملاء (tablename) غير مسجل لهذا الفرع.")
 
                     # 2. جلب اسم العميل ديناميكياً من الجدول المستخرج
-                    client_query = f"SELECT Bname FROM [dbo].[{client_table_name}] WITH (NOLOCK) WHERE bclnt = ?"
-                    df_client = pd.read_sql(client_query, engine, params=(account_no,))
+                    client_query, client_params = screen_queries.collaterals_client_name(
+                        client_table_name, account_no)
+                    df_client = pd.read_sql(text(client_query), engine, params=client_params)
                     client_name = str(df_client.iloc[0]['Bname']).strip() if not df_client.empty else "غير مدرج بالجدول"
 
                     # 3. جدول العمليات (tbl_localrecruitmentprocesses) - رصيد المدين

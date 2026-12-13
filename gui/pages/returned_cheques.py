@@ -13,6 +13,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
+
+import screen_queries
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -190,8 +193,8 @@ class ReturnedChequesPage(LegacyInquiryPage):
                     # 1. جلب اسم العميل
                     target_table = None
                     try:
-                        branch_query = f"SELECT TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = '{branch_code}'"
-                        branch_df = pd.read_sql(branch_query, engine)
+                        branch_query, branch_params = screen_queries.branch_table(branch_code)
+                        branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
                     except Exception:
@@ -200,26 +203,18 @@ class ReturnedChequesPage(LegacyInquiryPage):
                     fetched_client_name = "غير مسجل"
                     if target_table:
                         try:
-                            client_query = f"""
-                                SELECT TOP 1 BNAME 
-                                FROM [dbo].[{target_table}] WITH (NOLOCK) 
-                                WHERE BCLNT = '{cust_str}' OR BCLNT = '{cust_int_str}'
-                            """
-                            client_df = pd.read_sql(client_query, engine)
+                            client_query, client_params = screen_queries.client_name(
+                                target_table, cust_str, cust_int_str)
+                            client_df = pd.read_sql(text(client_query), engine, params=client_params)
                             if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                                 fetched_client_name = clean_arabic_name(str(client_df.iloc[0].get('BNAME')).strip())
                         except Exception:
                             pass
 
-                    # 2. الاستعلام عن الشيكات المرتدة (تم إلغاء التصفية بحالة الشيك)
-                            # 2. الاستعلام عن الشيكات المرتدة (تم التعديل لاستخدام العمود المُفهرس)
-                        sql_cheques = f"""
-                                    SELECT ccur, camt1, camt9, camt7, camt8, cchno, cdat1, csub, cgl
-                                    FROM [dbo].[tbl_refferedcheques] WITH (NOLOCK)
-                                    WHERE cbr = '{branch_code}'
-                                      AND (cclnt_indexed = '{cust_str}' OR cclnt_indexed = '{cust_int_str}')
-                                """
-                    df = pd.read_sql(sql_cheques, engine)
+                    # 2. الاستعلام عن الشيكات المرتدة (العمود المُفهرس، وكل القيم parameters)
+                    sql_cheques, cheque_params = screen_queries.returned_cheques_rows(
+                        branch_code, cust_str, cust_int_str)
+                    df = pd.read_sql(text(sql_cheques), engine, params=cheque_params)
 
                     # 3. المعالجة والتجميع باستخدام Pandas
                     if not df.empty:

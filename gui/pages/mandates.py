@@ -5,6 +5,7 @@
 
 import customtkinter as ctk
 import pandas as pd
+from utils import safe_table
 from tkinter import messagebox
 
 from gui.base_inquiry_page import BaseInquiryPage
@@ -79,8 +80,7 @@ class MandatesPage(BaseInquiryPage):
                         target_table = branch_df.iloc[0].get('TableName')
 
                 if target_table and pd.notna(target_table):
-                    target_table = str(target_table).strip()
-                    clean_table = target_table if "[" in target_table else f"[dbo].[{target_table}]"
+                    clean_table = safe_table(target_table)
 
                     c_placeholders_tbl = ",".join(["?"] * len(cust_variants))
                     client_query = f"""

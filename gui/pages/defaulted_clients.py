@@ -13,6 +13,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
+
+import screen_queries
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -155,23 +158,18 @@ class DefaultingClientPage(LegacyInquiryPage):
 
                     # 1. جلب اسم الجدول الديناميكي من جدول الفروع
                     target_table = None
-                    branch_query = f"SELECT TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = '{branch_code}'"
-                    branch_df = pd.read_sql(branch_query, engine)
+                    branch_query, branch_params = screen_queries.branch_table(branch_code)
+                    branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
 
                     if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                         target_table = str(branch_df.iloc[0]['TableName']).strip()
                     else:
                         raise Exception("لم يتم العثور على جدول البيانات المربوط بهذا الفرع.")
 
-                    # 2. الاستعلام من الجدول الهدف
-                    client_query = f"""
-                        SELECT Dcur, ddat, Dname, dcod, dtel1, dtel2, ddat1, ddat2, 
-                               dno, damt1, damt2, damt3, damt4, damt5, damt6, damt7, damt8, damt9, damt10, dclntm
-                        FROM [dbo].[tbl_defaulted_customers] WITH (NOLOCK)
-                        WHERE DBR = '{branch_code}' 
-                          AND (Dclnt = '{cust_str}' OR Dclnt = '{cust_int_str}')
-                    """
-                    df = pd.read_sql(client_query, engine)
+                    # 2. الاستعلام من الجدول الهدف — كل القيم parameters
+                    client_query, client_params = screen_queries.defaulted_clients_rows(
+                        branch_code, cust_str, cust_int_str)
+                    df = pd.read_sql(text(client_query), engine, params=client_params)
 
                     self.after(0, lambda: update_results_ui(df, cust_no, branch_name))
                 except Exception as e:
@@ -201,14 +199,14 @@ class DefaultingClientPage(LegacyInquiryPage):
             def format_money(val):
                 try:
                     return "{:,.2f}".format(float(val))
-                except:
+                except Exception:
                     return "0.00"
 
             def format_date(val):
                 if pd.isna(val): return "—"
                 try:
                     return pd.to_datetime(val).strftime('%Y-%m-%d')
-                except:
+                except Exception:
                     return str(val)
 
             def create_stat_box(parent_frame, title, value, v_color, bg_color=BOX_BG):
