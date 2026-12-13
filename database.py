@@ -1,47 +1,99 @@
+import os
 import urllib
-from sqlalchemy import create_engine
+
+from sqlalchemy import create_engine, text
+
+
+DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
+
 
 class DatabaseEngine:
-    # خلينا المتغيرات (user, password, logger) اختيارية بقيم افتراضية None
-    def __init__(self, server, database, user=None, password=None, logger=None):
+    """
+    محرك اتصال SQL Server.
+
+    - لو السيرفر فاضي أو الاتصال فشل، `engine` بتبقى None و`last_error` فيه السبب،
+      فالواجهة تقدر تقول للمستخدم إن الاتصال فشل بدل ما تقول Success.
+    - `test_connection()` بيرجع (نجح؟، رسالة) ويستخدمها زر Test Connection.
+    """
+
+    def __init__(self, server, database, user=None, password=None, logger=None, driver=None):
         self.server = server
         self.database = database
         self.user = user
         self.password = password
         self.logger = logger
+        self.driver = driver or DEFAULT_DRIVER
+        self.last_error = ""
         self.engine = self._create_engine()
+
+    def _log(self, message, level="INFO"):
+        if self.logger is not None:
+            try:
+                self.logger.log(message, level)
+                return
+            except Exception:
+                pass
+        print(message)
+
+    def build_connection_string(self):
+        """ODBC connection string — SQL Auth لو فيه يوزر وباسورد، وإلا Windows Auth."""
+        if self.user and self.password:
+            auth = f"UID={self.user};PWD={self.password};"
+        else:
+            auth = "Trusted_Connection=yes;"
+        params = urllib.parse.quote_plus(
+            f"DRIVER={{{self.driver}}};SERVER={self.server};DATABASE={self.database};{auth}"
+        )
+        return f"mssql+pyodbc:///?odbc_connect={params}"
 
     def _create_engine(self):
         try:
-            # ⛔ منع الاتصال لو البيانات لسه متسجلتش (عشان نلغي السطر اللي بيضايقك)
-            if not self.server or self.server.strip() == "":
+            # ⛔ منع الاتصال لو البيانات لسه متسجلتش
+            if not self.server or str(self.server).strip() == "":
+                self.last_error = "اسم السيرفر فاضي — اكتب Server Host Address أولاً."
                 return None
 
-            driver = 'ODBC Driver 17 for SQL Server'
-            log_func = self.logger.log if self.logger else print
-
-            # ✅ التحقق: لو فيه يوزر وباسورد، استخدم SQL Auth علطول
-            if self.user and self.password:
-                params = urllib.parse.quote_plus(
-                    f"DRIVER={{{driver}}};SERVER={self.server};DATABASE={self.database};UID={self.user};PWD={self.password};"
-                )
-                #log_func(f"🔌 Connecting to {self.server} (SQL Auth)...")
-            else:
-                # لو مفيش، استخدم Windows Auth (كحل أخير فقط)
-                params = urllib.parse.quote_plus(
-                    f"DRIVER={{{driver}}};SERVER={self.server};DATABASE={self.database};Trusted_Connection=yes;"
-                )
-                #log_func(f"🔌 Connecting to {self.server} (Windows Auth)...")
-
-            conn_str = f"mssql+pyodbc:///?odbc_connect={params}"
-            engine = create_engine(conn_str, fast_executemany=True)
+            engine = create_engine(self.build_connection_string(), fast_executemany=True, pool_pre_ping=True)
 
             # اختبار سريع للاتصال
             with engine.connect() as conn:
-                pass
+                conn.execute(text("SELECT 1"))
+            self.last_error = ""
             return engine
 
         except Exception as e:
-            if self.logger:
-                self.logger.log(f"❌ Database Connection Error: {e}", "ERROR")
+            self.last_error = self._friendly_error(e)
+            self._log(f"❌ Database Connection Error: {self.last_error}", "ERROR")
             return None
+
+    def _friendly_error(self, error):
+        message = str(error).strip()
+        if "Data source name not found" in message or "IM002" in message:
+            return (
+                f"مفيش ODBC Driver بالاسم [{self.driver}]. "
+                "ثبّت Microsoft ODBC Driver for SQL Server أو حدد اسم الدرايفر المتاح."
+            )
+        return message or "فشل الاتصال بقاعدة البيانات."
+
+    def test_connection(self):
+        """
+        اختبار اتصال حقيقي.
+
+        يرجّع (True, رسالة نجاح) أو (False, رسالة فشل) — مفيش نجاح كاذب.
+        """
+        if self.engine is None:
+            return False, self.last_error or "فشل إنشاء الاتصال بقاعدة البيانات."
+        try:
+            with self.engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return True, f"Connected to [{self.database}] Successfully! ✅"
+        except Exception as e:
+            self.last_error = self._friendly_error(e)
+            return False, self.last_error
+
+    def dispose(self):
+        if self.engine is not None:
+            try:
+                self.engine.dispose()
+            except Exception:
+                pass
