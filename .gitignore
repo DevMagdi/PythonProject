@@ -19,3 +19,8 @@ sys_grace.dat
 # مخرجات بناء Nuitka (build/build.py)
 main.dist/
 main.build/
+
+# 🔐 أسرار حقيقية: الكونفج المحلي وملف الـ env — ممنوع يتكمّتوا
+# الإعدادات بتيجي من الشير أو من FGS_CONFIG_PATH أو من نسخة محلية
+config.json
+.env
