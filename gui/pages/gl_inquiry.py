@@ -33,6 +33,8 @@ from reportlab.lib.enums import TA_RIGHT, TA_CENTER, TA_LEFT
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
+from gl_report import prepare_report
+from ledger import build_movement_rows, summarize
 from utils import RequestGate, format_money, qualified_table, strip_qualified_name
 
 
@@ -45,6 +47,9 @@ class GLInquiryPage(LegacyInquiryPage):
         parent = self
         # كل بحث بياخد رقم، والنتيجة القديمة بتترمي
         self._search_gate = RequestGate()
+        # آخر نتيجة بشكل منظم — التصدير بيقرا منها بدل ما يقرا نص الشيت
+        self.gl_last_rows = []
+        self.gl_last_meta = {}
         # =========================
         # Page Wrapper
         # =========================
@@ -275,16 +280,8 @@ class GLInquiryPage(LegacyInquiryPage):
         )
         self.lbl_gl_info.pack(anchor="e", pady=(6, 0))  # التعديل هنا: anchor="e"
 
-        # 👇👇 الإضافة الجديدة: مكان مخصص لعرض رصيد 31-03-2017
-        self.lbl_gl_balance_2017 = ctk.CTkLabel(
-            info_inner,
-            text="الرصيد في 31-03-2017: 0.00",
-            font=("Segoe UI", 13, "bold"),
-            text_color="#10B981",  # لون أخضر مميز
-            justify="right",
-            anchor="e"
-        )
-        self.lbl_gl_balance_2017.pack(anchor="e", pady=(4, 0))
+        # الشاشة دي مفيش فيها أي رصيد (لا افتتاحي ولا ختامي ولا جاري) بقرار العميل،
+        # فمكان "رصيد 31-03-2017" اتشال خلاص مع باقي الأرصدة.
         # =========================
         # Results (Excel-like Sheet) + Toolbar
         # =========================
@@ -428,24 +425,18 @@ class GLInquiryPage(LegacyInquiryPage):
             selected_cells_fg="#111827",
         )
 
+        # نفس ترتيب شاشة النظام القديمة: التاريخ | النمارة | البيان | نوع الحركة | مبلغ الحركة
+        # مفيش أي عمود رصيد على الشاشة دي.
         headers = [
             "التاريخ",
-            "الفرع",
-            "رقم الحساب",
-            "العملة",
+            "رقم النمارة",
             "البيان",
-            "مدين",
-            "دائن",
-            "الرصيد",
-            "رقم النمارة"
+            "نوع الحركة",
+            "مبلغ الحركة",
         ]
         self.gl_sheet.headers(headers)
 
-        # زودنا مساحة للعمود الأخير (100)
-        self.gl_sheet.set_column_widths([100, 120, 130, 90, 420, 120, 120, 130, 100])
-
-        # السطر السحري: إخفاء العمود التاسع (الاندكس بتاعه 8)
-        self.gl_sheet.hide_columns([8])
+        self.gl_sheet.set_column_widths([110, 110, 520, 110, 140])
 
         self.gl_sheet.pack(fill="both", expand=True)
 
@@ -487,7 +478,7 @@ class GLInquiryPage(LegacyInquiryPage):
         # 7. مسح الشيت (مع الحفاظ على 8 أعمدة عشان الشكل ميبوظش)
         if hasattr(self, "gl_sheet"):
             try:
-                empty_row = ["", "", "", "", "", "", "", ""]
+                empty_row = ["", "", "", "", ""]
                 self.gl_sheet.set_sheet_data([empty_row], reset_col_positions=False, reset_row_positions=True)
             except:
                 pass
@@ -496,77 +487,42 @@ class GLInquiryPage(LegacyInquiryPage):
             self.sys_logger.log("🧹 المستخدم قام بمسح فلاتر بحث الأستاذ العام وإفراغ الجدول.")
 
     def gl_export_excel(self):
-        # ==========================================
-        # 1. التأكد من وجود بيانات صالحة للتصدير
-        # ==========================================
-        if not hasattr(self, "gl_sheet"):
-            messagebox.showwarning("تنبيه", "لا توجد بيانات للتصدير.")
-            return
+        """
+        تصدير حركات الأستاذ العام إلى Excel.
 
-        rows = self.gl_sheet.get_sheet_data()
-
-        # التحقق من أن الشيت لا يحتوي على رسالة التحميل أو فارغ
-        if not rows or (len(rows) == 1 and ("جاري" in str(rows[0]) or "لا توجد" in str(rows[0]))):
+        مفيش أي رصيد (لا افتتاحي ولا ختامي ولا جاري) — كل صف حركة بنوعها
+        (إضافة/خصم) ومبلغها، زي الشاشة بالظبط.
+        """
+        rows = list(getattr(self, "gl_last_rows", []) or [])
+        if not rows:
             messagebox.showwarning("تنبيه", "لا توجد بيانات حقيقية للتصدير. قم بالبحث أولاً.")
             return
 
         file_path = filedialog.asksaveasfilename(
             defaultextension=".xlsx",
             filetypes=[("Excel Files", "*.xlsx")],
-            title="تصدير إكسيل - الأستاذ العام"
+            title="تصدير إكسيل - الأستاذ العام",
         )
         if not file_path:
             return
         if hasattr(self, 'sys_logger'):
-            self.sys_logger.log(f"📥 بدء عملية تصدير الأستاذ العام إلى إكسيل.. مسار الحفظ المختار: [{file_path}]")
-
-        # ==========================================
-        # 2. الدوال المساعدة (Helpers)
-        # ==========================================
-        def money_to_float(v):
-            if v is None:
-                return 0.0
-            s = str(v).strip()
-            if not s:
-                return 0.0
-            s = s.replace(",", "").replace(" ", "")
-            s = re.sub(r"[^0-9\.\-]", "", s)
-            try:
-                return float(s) if s else 0.0
-            except Exception:
-                return 0.0
-
-        def parse_date_safe(s):
-            s = (s or "").strip()
-            for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y%m%d", "%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S"):
-                try:
-                    return datetime.strptime(s, fmt).date()
-                except ValueError:
-                    continue
-            return None
-
-        def safe_txt(x):
-            return "" if x is None else str(x).strip()
+            self.sys_logger.log(f"📥 بدء تصدير الأستاذ العام إلى إكسيل: [{file_path}]")
 
         def resource_try(*names):
-            """لجلب مسار اللوجو سواء في بيئة التطوير أو بعد الـ Build"""
-            for n in names:
+            """مسار اللوجو في التطوير وبعد الـ build."""
+            for name in names:
                 try:
                     if getattr(sys, 'frozen', False) or '__compiled__' in globals():
-                        p = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), n)
+                        path = os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), name)
                     else:
-                        p = os.path.join(os.path.dirname(os.path.abspath(__file__)), n)
-                    if os.path.exists(p):
-                        return p
+                        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), name)
+                    if os.path.exists(path):
+                        return path
                 except Exception:
                     pass
             return None
 
-        # ==========================================
-        # 3. إعداد البيانات والتنسيقات (Data Prep)
-        # ==========================================
         try:
-            # --- ألوان الهوية البصرية ---
             GREEN = "#0B5C3A"
             GOLD = "#B08D2D"
             GRID = "#E6EAEE"
@@ -574,80 +530,25 @@ class GLInquiryPage(LegacyInquiryPage):
             TEXT = "#111827"
             MUTED = "#4B5563"
             SOFT = "#F9F3E6"
-            OPEN_BG = "#FFF1D6"
-            CLOSE_BG = "#FFF5DB"
 
-            # --- جلب الفلاتر الأساسية ---
-            gl_acc_name = self.combo_gl_acc.get().strip() if hasattr(self, 'combo_gl_acc') else "—"
-            branch = self.combo_gl_branch.get().strip() if hasattr(self, 'combo_gl_branch') else "—"
-            date_from = self.ent_gl_date_from.get().strip() if hasattr(self, 'ent_gl_date_from') else ""
-            date_to = self.ent_gl_date_to.get().strip() if hasattr(self, 'ent_gl_date_to') else ""
-
-            table_rows = []
-            total_credit = 0.0
-            total_debit = 0.0
-            closing_balance = 0.0
-            opening_balance = 0.0
-            is_first_row = True
-
-            # معالجة الصفوف القادمة من الواجهة
-            # الترتيب في الواجهة: [التاريخ, الفرع, رقم الحساب, العملة, البيان, مدين, دائن, الرصيد, رقم النمارة]
-            for r in rows:
-                if len(r) < 8:
-                    continue
-
-                d = safe_txt(r[0])
-                acc_no = safe_txt(r[2])
-                curr = safe_txt(r[3])
-                desc = safe_txt(r[4])
-                debit = money_to_float(r[5])
-                credit = money_to_float(r[6])
-                bal = money_to_float(r[7])
-
-                # 🌟 قراءة النمارة من العمود المخفي 🌟
-                aseq = safe_txt(r[8]) if len(r) > 8 else ""
-
-                if is_first_row:
-                    opening_balance = bal - credit + debit
-                    is_first_row = False
-
-                total_credit += credit
-                total_debit += debit
-                closing_balance = bal
-
-                # 🌟 إضافة aseq لمصفوفة البيانات 🌟
-                table_rows.append((d, desc, aseq, acc_no, curr, debit, credit, bal))
-
-            if (not date_from or not date_to) and table_rows:
-                ds = [parse_date_safe(x[0]) for x in table_rows]
-                ds = [dx for dx in ds if dx]
-                if ds:
-                    mn, mx = min(ds), max(ds)
-                    date_from = date_from or mn.strftime("%Y-%m-%d")
-                    date_to = date_to or mx.strftime("%Y-%m-%d")
+            # نفس تجهيز التقرير المستخدم في الـ PDF وفي اختبارات المنطق
+            report = prepare_report(rows, getattr(self, "gl_last_meta", {}) or {})
+            table_rows = report["rows"]
+            totals = report["totals"]
+            daily = report["daily"]
+            daily_days = report["daily_days"]
+            top_additions = report["top_additions"]
+            top_deductions = report["top_deductions"]
+            gl_acc_name = report["account"]
+            branch = report["branch"]
+            currency = report["currency"]
+            date_from = report["date_from"]
+            date_to = report["date_to"]
 
             printed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
 
-            # 🌟 تعديل المتغيرات المستخرجة عشان توافق العدد الجديد 🌟
-            credits_only = [(d, desc, c) for (d, desc, aseq, acc, cur, deb, c, bal) in table_rows if c > 0]
-            debits_only = [(d, desc, deb) for (d, desc, aseq, acc, cur, deb, c, bal) in table_rows if deb > 0]
-            top_credits = sorted(credits_only, key=lambda x: x[2], reverse=True)[:5]
-            top_debits = sorted(debits_only, key=lambda x: x[2], reverse=True)[:5]
-
-            daily = {}
-            for d, desc, aseq, acc, cur, deb, c, bal in table_rows:
-                daily.setdefault(d, {"credit": 0.0, "debit": 0.0})
-                daily[d]["credit"] += c
-                daily[d]["debit"] += deb
-
-            daily_days = sorted(daily.keys(), key=lambda x: (parse_date_safe(x) or datetime.max.date(), x))
-
-            # ==========================================
-            # 4. بناء ملف الإكسيل
-            # ==========================================
             wb = xlsxwriter.Workbook(file_path)
 
-            # --- إعداد تنسيقات الخلايا ---
             fmt_title = wb.add_format(
                 {"bold": True, "font_size": 18, "font_color": "white", "align": "center", "valign": "vcenter",
                  "bg_color": GREEN})
@@ -659,18 +560,11 @@ class GLInquiryPage(LegacyInquiryPage):
             fmt_card_outer = wb.add_format({"border": 2, "border_color": GOLD, "bg_color": "white"})
             fmt_kpi_box = wb.add_format(
                 {"border": 1, "border_color": GRID, "align": "center", "valign": "vcenter", "text_wrap": True})
-            fmt_kpi_open = wb.add_format(
-                {"border": 1, "border_color": GRID, "align": "center", "valign": "vcenter", "text_wrap": True,
-                 "bg_color": OPEN_BG})
-            fmt_kpi_close = wb.add_format(
-                {"border": 1, "border_color": GRID, "align": "center", "valign": "vcenter", "text_wrap": True,
-                 "bg_color": CLOSE_BG})
             fmt_kpi_head = wb.add_format({"border": 2, "border_color": GOLD})
             fmt_header = wb.add_format(
                 {"bold": True, "font_color": "white", "bg_color": GREEN, "align": "center", "valign": "vcenter",
                  "border": 1, "border_color": GRID})
             fmt_footer = wb.add_format({"font_size": 9, "font_color": MUTED})
-
             fmt_mon = wb.add_format(
                 {"font_size": 10, "align": "center", "valign": "vcenter", "border": 1, "border_color": GRID,
                  "num_format": "#,##0.00"})
@@ -688,7 +582,6 @@ class GLInquiryPage(LegacyInquiryPage):
             fmt_txt_z = wb.add_format(
                 {"font_size": 10, "align": "right", "valign": "vcenter", "border": 1, "border_color": GRID,
                  "text_wrap": True, "bg_color": ZEBRA})
-
             fmt_summary_h = wb.add_format(
                 {"bold": True, "font_color": "white", "bg_color": GREEN, "align": "center", "valign": "vcenter",
                  "border": 1, "border_color": GRID})
@@ -707,13 +600,11 @@ class GLInquiryPage(LegacyInquiryPage):
             ws.right_to_left()
             ws.hide_gridlines(2)
 
-            # 🌟 تعديل مساحات الأعمدة عشان توافق 8 أعمدة بدل 7 🌟
-            ws.set_column("A:A", 14)  # التاريخ
-            ws.set_column("B:B", 40)  # البيان
-            ws.set_column("C:C", 14)  # النمارة (العمود الجديد)
-            ws.set_column("D:D", 18)  # رقم الحساب
-            ws.set_column("E:E", 10)  # العملة
-            ws.set_column("F:H", 16)  # مدين، دائن، الرصيد
+            ws.set_column("A:A", 14)   # التاريخ
+            ws.set_column("B:B", 14)   # رقم النمارة
+            ws.set_column("C:C", 52)   # البيان
+            ws.set_column("D:D", 14)   # نوع الحركة
+            ws.set_column("E:E", 18)   # مبلغ الحركة
 
             ws.set_row(0, 50)
             ws.set_row(1, 30)
@@ -721,15 +612,12 @@ class GLInquiryPage(LegacyInquiryPage):
 
             branch_title = branch.split(" - ")[-1] if branch else "—"
 
-            # 🌟 تمديد الدمج لعمود H 🌟
-            ws.merge_range("A1:G2", f"كشف حساب أستاذ عام  |  الفرع: {branch_title}", fmt_title)
-            ws.write("H1", "", fmt_title)
-            ws.write("H2", "", fmt_title)
-            ws.merge_range("A3:H3", "", fmt_gold_line)
+            ws.merge_range("A1:D2", f"كشف حركة أستاذ عام  |  الفرع: {branch_title}", fmt_title)
+            ws.merge_range("A3:E3", "", fmt_gold_line)
 
             logo_path = resource_try("logo.png", "logo.jpeg", "logo.jpg")
             if logo_path:
-                ws.insert_image("H1", logo_path, {
+                ws.insert_image("E1", logo_path, {
                     "x_scale": 0.14, "y_scale": 0.14,
                     "x_offset": 20, "y_offset": 8,
                     "object_position": 2
@@ -737,7 +625,7 @@ class GLInquiryPage(LegacyInquiryPage):
 
             # --- كارت بيانات الحساب ---
             r1, r2 = 4, 6
-            c1, c2 = 0, 7  # 🌟 تمديد الكارت لـ 7 بدل 6 🌟
+            c1, c2 = 0, 4
             for r in range(r1, r2 + 1):
                 for c in range(c1, c2 + 1):
                     ws.write_blank(r, c, None, fmt_card_cell)
@@ -753,48 +641,45 @@ class GLInquiryPage(LegacyInquiryPage):
             ws.set_row(5, 25)
             ws.set_row(6, 25)
 
-            ws.write("D5", "اسم الحساب:", fmt_label)
-            ws.merge_range("A5:C5", gl_acc_name, fmt_value)
+            # RTL: العمود A هو أقصى اليمين، فالعنوان الأول ثم القيمة على شماله
+            ws.write("A5", "اسم الحساب:", fmt_label)
+            ws.merge_range("B5:C5", gl_acc_name, fmt_value)
+            ws.write("D5", "العملة:", fmt_label)
+            ws.write("E5", currency, fmt_value)
 
-            ws.write("H5", "الفرع المختار:", fmt_label)
-            ws.merge_range("E5:G5", branch, fmt_value)
+            ws.write("A6", "الفرع المختار:", fmt_label)
+            ws.merge_range("B6:C6", branch, fmt_value)
+            ws.write("D6", "تاريخ البحث:", fmt_label)
+            ws.write("E6", f"{date_from} إلى {date_to}", fmt_muted)
 
-            ws.write("H6", "تاريخ البحث:", fmt_label)
-            ws.merge_range("E6:G6", f"{date_from} إلى {date_to}", fmt_muted)
-
-            # --- أرقام الـ KPI ---
+            # --- أرقام الحركة (مش أرصدة) ---
             kpi_row = 8
             ws.set_row(kpi_row, 44)
-            for c in range(0, 8):
+            for c in range(0, 5):
                 ws.write_blank(kpi_row, c, None, fmt_kpi_head)
 
-            ws.write(kpi_row, 0, f"عدد الحركات\n{len(table_rows)}", fmt_kpi_box)
-            ws.merge_range(kpi_row, 1, kpi_row, 2, f"الرصيد الختامي\n{closing_balance:,.2f}", fmt_kpi_close)
-            ws.write(kpi_row, 3, f"إجمالي مدين\n{total_debit:,.2f}", fmt_kpi_box)
-            ws.write(kpi_row, 4, f"إجمالي دائن\n{total_credit:,.2f}", fmt_kpi_box)
-            ws.merge_range(kpi_row, 5, kpi_row, 7, f"الرصيد الافتتاحي\n{opening_balance:,.2f}", fmt_kpi_open)
+            ws.write(kpi_row, 0, f"عدد الحركات\n{totals['count']}", fmt_kpi_box)
+            ws.write(kpi_row, 1, f"إجمالي إضافة\n{totals['additions']:,.2f}", fmt_kpi_box)
+            ws.write(kpi_row, 2, f"إجمالي خصم\n{totals['deductions']:,.2f}", fmt_kpi_box)
+            ws.write(kpi_row, 3, "بدون رصيد\n—", fmt_kpi_box)
+            ws.write(kpi_row, 4, "بدون رصيد\n—", fmt_kpi_box)
 
-            # --- جدول الحركات الأساسي ---
+            # --- جدول الحركات ---
             table_start = 10
             ws.set_row(table_start, 22)
 
-            # 🌟 إضافة رقم النمارة كعمود ثالث في الجدول 🌟
-            headers = ["التاريخ", "البيان", "رقم النمارة", "رقم الحساب الفرعي", "العملة", "مدين", "دائن", "الرصيد"]
+            headers = ["التاريخ", "رقم النمارة", "البيان", "نوع الحركة", "مبلغ الحركة"]
             for col, head in enumerate(headers):
                 ws.write(table_start, col, head, fmt_header)
 
-            # 🌟 إضافة aseq في اللوب الخاص بكتابة الصفوف 🌟
-            for i, (d, desc, aseq, acc, cur, deb, cred, bal) in enumerate(table_rows):
+            for i, (date_text, nseq, desc, movement, amount) in enumerate(table_rows):
                 rr = table_start + 1 + i
                 zebra = (i % 2 == 1)
-                ws.write(rr, 0, d, fmt_dat_z if zebra else fmt_dat)
-                ws.write(rr, 1, desc if desc else "—", fmt_txt_z if zebra else fmt_txt)
-                ws.write(rr, 2, aseq if aseq else "—", fmt_dat_z if zebra else fmt_dat)
-                ws.write(rr, 3, acc, fmt_dat_z if zebra else fmt_dat)
-                ws.write(rr, 4, cur, fmt_dat_z if zebra else fmt_dat)
-                ws.write_number(rr, 5, deb, fmt_mon_z if zebra else fmt_mon)
-                ws.write_number(rr, 6, cred, fmt_mon_z if zebra else fmt_mon)
-                ws.write_number(rr, 7, bal, fmt_mon_z if zebra else fmt_mon)
+                ws.write(rr, 0, date_text, fmt_dat_z if zebra else fmt_dat)
+                ws.write(rr, 1, nseq if nseq else "—", fmt_dat_z if zebra else fmt_dat)
+                ws.write(rr, 2, desc if desc else "—", fmt_txt_z if zebra else fmt_txt)
+                ws.write(rr, 3, movement, fmt_dat_z if zebra else fmt_dat)
+                ws.write_number(rr, 4, amount, fmt_mon_z if zebra else fmt_mon)
 
             last_row = table_start + len(table_rows)
 
@@ -804,7 +689,7 @@ class GLInquiryPage(LegacyInquiryPage):
             ws.write(last_row + 2, 0, f"تاريخ الطباعة: {printed_at}", fmt_footer)
 
             # ==========================================
-            # Sheet 2: ملخص وإحصائيات
+            # Sheet 2: ملخص الحركة (بدون أي رصيد)
             # ==========================================
             ws2 = wb.add_worksheet("ملخص وإحصائيات")
             ws2.right_to_left()
@@ -817,7 +702,7 @@ class GLInquiryPage(LegacyInquiryPage):
             ws2.set_column("B:B", 40)
             ws2.set_column("C:E", 18)
 
-            ws2.merge_range("A1:D2", "ملخص الأستاذ العام", fmt_title)
+            ws2.merge_range("A1:D2", "ملخص حركة الأستاذ العام", fmt_title)
             ws2.write("E1", "", fmt_title)
             ws2.write("E2", "", fmt_title)
             ws2.merge_range("A3:E3", "", fmt_gold_line)
@@ -832,71 +717,61 @@ class GLInquiryPage(LegacyInquiryPage):
             ws2.write("E5", "اسم الحساب:", fmt_label)
             ws2.merge_range("A5:D5", gl_acc_name, fmt_value)
 
-            ws2.write("E7", "رصيد الافتتاح", fmt_kpi_label)
-            ws2.write_number("D7", opening_balance, wb.add_format(
-                {"border": 1, "border_color": GRID, "bg_color": OPEN_BG, "num_format": "#,##0.00", "align": "center"}))
-            ws2.write("C7", "الرصيد الختامي", fmt_kpi_label)
-            ws2.write_number("B7", closing_balance, wb.add_format(
-                {"border": 1, "border_color": GRID, "bg_color": CLOSE_BG, "num_format": "#,##0.00", "align": "center"}))
-
-            ws2.write("E8", "إجمالي دائن", fmt_kpi_label)
-            ws2.write_number("D8", total_credit, wb.add_format(
+            ws2.write("E7", "إجمالي إضافة", fmt_kpi_label)
+            ws2.write_number("D7", totals["additions"], wb.add_format(
                 {"border": 1, "border_color": GRID, "num_format": "#,##0.00", "align": "center"}))
-            ws2.write("C8", "إجمالي مدين", fmt_kpi_label)
-            ws2.write_number("B8", total_debit, wb.add_format(
+            ws2.write("C7", "إجمالي خصم", fmt_kpi_label)
+            ws2.write_number("B7", totals["deductions"], wb.add_format(
                 {"border": 1, "border_color": GRID, "num_format": "#,##0.00", "align": "center"}))
-            ws2.write("A8", f"عدد الحركات: {len(table_rows)}",
+            ws2.write("A7", f"عدد الحركات: {totals['count']}",
                       wb.add_format({"border": 1, "border_color": GRID, "bg_color": SOFT, "align": "center"}))
 
-            # --- أكبر 5 حركات دائنة ---
-            ws2.write("E11", "أكبر 5 حركات دائنة", wb.add_format({"bold": True, "font_size": 12, "font_color": GREEN}))
+            ws2.write("E11", "أكبر 5 حركات إضافة", wb.add_format({"bold": True, "font_size": 12, "font_color": GREEN}))
             ws2.write_row("A12", ["القيمة", "البيان", "التاريخ"], fmt_summary_h)
-            for i, (d, desc, val) in enumerate(top_credits):
+            for i, (_d, _seq, desc, _mv, value) in enumerate(top_additions):
                 rr = 12 + 1 + i
-                ws2.write_number(rr, 0, val, fmt_summary_money)
+                ws2.write_number(rr, 0, value, fmt_summary_money)
                 ws2.write(rr, 1, desc if desc else "—", fmt_summary_text)
-                ws2.write(rr, 2, d, fmt_dat)
+                ws2.write(rr, 2, _d, fmt_dat)
 
-            # --- أكبر 5 حركات مدينة ---
-            ws2.write("E19", "أكبر 5 حركات مدينة", wb.add_format({"bold": True, "font_size": 12, "font_color": GREEN}))
+            ws2.write("E19", "أكبر 5 حركات خصم", wb.add_format({"bold": True, "font_size": 12, "font_color": GREEN}))
             ws2.write_row("A20", ["القيمة", "البيان", "التاريخ"], fmt_summary_h)
-            for i, (d, desc, val) in enumerate(top_debits):
+            for i, (_d, _seq, desc, _mv, value) in enumerate(top_deductions):
                 rr = 20 + 1 + i
-                ws2.write_number(rr, 0, val, fmt_summary_money)
+                ws2.write_number(rr, 0, value, fmt_summary_money)
                 ws2.write(rr, 1, desc if desc else "—", fmt_summary_text)
-                ws2.write(rr, 2, d, fmt_dat)
+                ws2.write(rr, 2, _d, fmt_dat)
 
-            # --- ملخص المخطط اليومي (Chart) ---
+            # --- ملخص يومي للمخطط ---
             ws2.write("E27", "ملخص يومي (للمخطط)", wb.add_format({"bold": True, "font_size": 12, "font_color": GREEN}))
-            ws2.write_row("A28", ["إجمالي مدين", "إجمالي دائن", "التاريخ"], fmt_summary_h)
+            ws2.write_row("A28", ["إجمالي خصم", "إجمالي إضافة", "التاريخ"], fmt_summary_h)
 
             base_r = 28
-            for i, d in enumerate(daily_days):
+            for i, day in enumerate(daily_days):
                 rr = base_r + 1 + i
-                ws2.write_number(rr, 0, daily[d]["debit"], fmt_summary_money)
-                ws2.write_number(rr, 1, daily[d]["credit"], fmt_summary_money)
-                ws2.write(rr, 2, d, fmt_dat)
+                ws2.write_number(rr, 0, daily[day]["deductions"], fmt_summary_money)
+                ws2.write_number(rr, 1, daily[day]["additions"], fmt_summary_money)
+                ws2.write(rr, 2, day, fmt_dat)
 
             if daily_days:
                 chart = wb.add_chart({"type": "column"})
                 chart.add_series({
-                    "name": "إجمالي دائن",
+                    "name": "إجمالي إضافة",
                     "categories": ["ملخص وإحصائيات", base_r + 1, 2, base_r + len(daily_days), 2],
                     "values": ["ملخص وإحصائيات", base_r + 1, 1, base_r + len(daily_days), 1],
                 })
                 chart.add_series({
-                    "name": "إجمالي مدين",
+                    "name": "إجمالي خصم",
                     "categories": ["ملخص وإحصائيات", base_r + 1, 2, base_r + len(daily_days), 2],
                     "values": ["ملخص وإحصائيات", base_r + 1, 0, base_r + len(daily_days), 0],
                 })
-                chart.set_title({"name": "السيولة (مدين/دائن) حسب اليوم"})
+                chart.set_title({"name": "حركة الحساب (إضافة/خصم) حسب اليوم"})
                 chart.set_legend({"position": "bottom"})
                 chart.set_size({"width": 600, "height": 300})
                 ws2.insert_chart("A32", chart)
 
             wb.close()
 
-            # --- إنهاء العملية بنجاح ---
             messagebox.showinfo("تم", "تم تصدير تقرير الأستاذ العام إلى إكسيل بنجاح ✅")
 
             if hasattr(self, 'sys_logger'):
@@ -913,8 +788,12 @@ class GLInquiryPage(LegacyInquiryPage):
                 self.sys_logger.log(f"❌ فشل تصدير الملف: {e}", type="ERROR")
 
     def gl_export_pdf(self):
-        """تصدير PDF بالتنسيق السليم واعتبار أول حركة هي الرصيد الافتتاحي مع إضافة رصيد 2017"""
+        """
+        تصدير PDF لحركات الأستاذ العام.
 
+        مفيش أي رصيد: لا افتتاحي ولا ختامي ولا رصيد 31-03-2017.
+        كل صف: التاريخ | رقم النمارة | البيان | نوع الحركة | مبلغ الحركة.
+        """
         try:
             def ar(txt: str) -> str:
                 txt = "" if txt is None else str(txt)
@@ -924,33 +803,27 @@ class GLInquiryPage(LegacyInquiryPage):
             def ar(txt: str) -> str:
                 return "" if txt is None else str(txt)
 
-        try:
-            rows = self.gl_sheet.get_sheet_data()
-        except Exception:
-            rows = []
-
-        if not rows or (len(rows) == 1 and ("جاري" in str(rows[0]) or "لا توجد" in str(rows[0]))):
-            messagebox.showwarning("تنبيه", "لا توجد بيانات للتصدير.")
+        rows = list(getattr(self, "gl_last_rows", []) or [])
+        if not rows:
+            messagebox.showwarning("تنبيه", "لا توجد بيانات للتصدير. قم بالبحث أولاً.")
             return
 
         file_path = filedialog.asksaveasfilename(
             defaultextension=".pdf",
             filetypes=[("PDF Files", "*.pdf")],
-            initialfile=f"كشف_حساب_أستاذ_عام_{datetime.now().strftime('%Y%m%d')}.pdf"
+            initialfile=f"حركة_أستاذ_عام_{datetime.now().strftime('%Y%m%d')}.pdf"
         )
-
         if not file_path:
             return
         if hasattr(self, 'sys_logger'):
-            self.sys_logger.log(f"📥 بدء عملية تصدير الأستاذ العام إلى إكسيل.. مسار الحفظ المختار: [{file_path}]")
+            self.sys_logger.log(f"📥 بدء تصدير الأستاذ العام إلى PDF: [{file_path}]")
+
         GREEN = colors.HexColor("#1F6B4B")
         GOLD = colors.HexColor("#B08D2D")
         DGRAY = colors.HexColor("#5B6770")
         GRID = colors.HexColor("#E7ECEF")
         BORDER = colors.HexColor("#C9D1D8")
         ZEBRA = colors.HexColor("#FAFBFC")
-        OPEN_BG = colors.HexColor("#FFF1D6")
-        CLOSE_BG = colors.HexColor("#FFF5DB")
 
         def resource_path(relative_path):
             try:
@@ -960,50 +833,27 @@ class GLInquiryPage(LegacyInquiryPage):
             return os.path.join(base_path, relative_path)
 
         def resource_try(*names):
-            for n in names:
-                p = resource_path(n)
-                if p and os.path.exists(p): return p
+            for name in names:
+                candidate = resource_path(name)
+                if candidate and os.path.exists(candidate):
+                    return candidate
             return None
 
-        def money_to_float(s):
-            if not s: return 0.0
-            s = str(s).replace(",", "").replace(" ", "")
-            s = re.sub(r"[^0-9\.\-]", "", s)
-            try:
-                return float(s) if s else 0.0
-            except:
-                return 0.0
+        def fmt2(value: float) -> str:
+            return f"{value:,.2f}"
 
-        def fmt2(x: float) -> str:
-            return f"{x:,.2f}"
-
-        gl_acc_name = self.combo_gl_acc.get().strip()
-        branch_name = self.combo_gl_branch.get().strip().split(" - ")[-1]
-        currency_name = self.combo_gl_currency.get().strip()
-        date_from = self.ent_gl_date_from.get().strip()
-        date_to = self.ent_gl_date_to.get().strip()
+        # نفس تجهيز التقرير المستخدم في الـ Excel — مصدر واحد للأرقام
+        report = prepare_report(rows, getattr(self, "gl_last_meta", {}) or {})
+        gl_acc_name = report["account"]
+        branch_name = str(report["branch"]).split(" - ")[-1]
+        currency_name = report["currency"]
+        date_from = report["date_from"]
+        date_to = report["date_to"]
+        totals = report["totals"]
 
         period_text = ""
         if date_from or date_to:
             period_text = f"الفترة: {date_from if date_from else 'البداية'}  إلى  {date_to if date_to else 'اليوم'}"
-
-        total_credit = 0.0
-        total_debit = 0.0
-        closing_balance = 0.0
-        opening_balance_val = 0.0
-        trx_count = 0
-
-        # ✅ قراءة رصيد الافتتاح من أول حركة في الشيت مباشرة
-        for r in rows:
-            if len(r) < 8: continue
-
-            if trx_count == 0:
-                opening_balance_val = money_to_float(r[7])  # رصيد أول حركة
-
-            total_debit += money_to_float(r[5])
-            total_credit += money_to_float(r[6])
-            closing_balance = money_to_float(r[7])
-            trx_count += 1
 
         printed_at = datetime.now().strftime("%Y-%m-%d %H:%M")
 
@@ -1036,8 +886,8 @@ class GLInquiryPage(LegacyInquiryPage):
             if logo_path:
                 try:
                     logo_img = ImageReader(logo_path)
-                except:
-                    pass
+                except Exception:
+                    logo_img = None
 
             def draw_header_footer(canv, doc_):
                 canv.saveState()
@@ -1056,7 +906,7 @@ class GLInquiryPage(LegacyInquiryPage):
 
                 canv.setFillColor(colors.white)
                 canv.setFont(base_font, 16)
-                title = f"كشف الأستاذ العام | فرع: {branch_name}" if branch_name else "كشف الأستاذ العام"
+                title = f"حركة الأستاذ العام | فرع: {branch_name}" if branch_name else "حركة الأستاذ العام"
                 canv.drawCentredString(ww / 2, hh - 17.5 * mm, ar(title))
 
                 footer_y = 9 * mm
@@ -1071,17 +921,8 @@ class GLInquiryPage(LegacyInquiryPage):
 
             story = []
 
-            # ========================================================
-            # 🌟 إضافة رصيد 2017 إلى الـ Info Table في ملف الـ PDF 🌟
-            # ========================================================
             right_lines = [f"حساب الأستاذ العام: {gl_acc_name}", f"الفرع: {branch_name}"]
             left_lines = [f"العملة: {currency_name}", period_text if period_text else "الفترة: غير محددة"]
-
-            # بنجيب رصيد 2017 من الميتا داتا اللي حفظناها ونضيفه كسطر ثالث في اليمين
-            if hasattr(self, 'gl_last_meta') and 'balance_2017' in self.gl_last_meta:
-                bal_2017 = self.gl_last_meta['balance_2017']
-                right_lines.append(f"الرصيد في 31-03-2017: {bal_2017}")
-            # ========================================================
 
             info_tbl = Table([
                 [[Paragraph(ar(x), st_right) for x in right_lines], [Paragraph(ar(x), st_left) for x in left_lines]]
@@ -1100,61 +941,47 @@ class GLInquiryPage(LegacyInquiryPage):
             story.append(info_tbl)
             story.append(Spacer(1, 5 * mm))
 
-            # KPIs
+            # إجماليات الحركة فقط — مفيش أي رصيد
             kpis = [
-                ("رصيد الافتتاح", fmt2(opening_balance_val)),
-                ("إجمالي دائن", fmt2(total_credit)),
-                ("إجمالي مدين", fmt2(total_debit)),
-                ("الرصيد الختامي", fmt2(closing_balance)),
-                ("عدد الحركات", str(trx_count)),
+                ("عدد الحركات", str(totals["count"])),
+                ("إجمالي إضافة", fmt2(totals["additions"])),
+                ("إجمالي خصم", fmt2(totals["deductions"])),
             ]
-            kpi_cells = [[Paragraph(ar(l), st_kpi_label), Spacer(1, 1 * mm), Paragraph(ar(v), st_kpi_value)] for l, v in
-                         kpis]
-            kpi_tbl = Table([kpi_cells], colWidths=[182 * mm / 5.0] * 5)
+            kpi_cells = [[Paragraph(ar(label), st_kpi_label), Spacer(1, 1 * mm), Paragraph(ar(value), st_kpi_value)]
+                         for label, value in kpis]
+            kpi_tbl = Table([kpi_cells], colWidths=[182 * mm / 3.0] * 3)
             kpi_tbl.setStyle(TableStyle([
                 ("BOX", (0, 0), (-1, -1), 1, GOLD),
                 ("BACKGROUND", (0, 0), (-1, -1), colors.white),
-                ("LINEBEFORE", (1, 0), (4, 0), 0.25, GRID),
+                ("LINEBEFORE", (1, 0), (-1, 0), 0.25, GRID),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("ALIGN", (0, 0), (-1, -1), "CENTER"),
                 ("TOPPADDING", (0, 0), (-1, -1), 6),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-                ("BACKGROUND", (0, 0), (0, 0), OPEN_BG),
-                ("BACKGROUND", (3, 0), (3, 0), CLOSE_BG),
             ]))
             story.append(kpi_tbl)
             story.append(Spacer(1, 5 * mm))
 
-            # Table Header
-            header = [ar("الرصيد"), ar("دائن"), ar("مدين"), ar("البيان"), ar("التاريخ")]
+            # الأعمدة من اليمين: التاريخ | النمارة | البيان | نوع الحركة | المبلغ
+            header = [ar("مبلغ الحركة"), ar("نوع الحركة"), ar("البيان"), ar("رقم النمارة"), ar("التاريخ")]
             table_data = [header]
 
-            for r in rows:
-                if len(r) < 8: continue
+            for date_text, nseq_text, desc_text, movement_text, amount in report["rows"]:
+                date_val = Paragraph(str(date_text).replace(" ", "<br/>"), st_center_date)
+                nseq_val = str(nseq_text).strip() or "—"
+                desc_val = str(desc_text).strip() or "—"
+                movement_val = str(movement_text).strip() or "—"
+                amount_val = fmt2(float(amount or 0.0))
 
-                raw_date = str(r[0]).strip()
-                formatted_date = raw_date.replace(" ", "<br/>")
-                date_val = Paragraph(formatted_date, st_center_date)
+                table_data.append([
+                    amount_val,
+                    ar(movement_val),
+                    Paragraph(ar(desc_val), st_right),
+                    nseq_val,
+                    date_val,
+                ])
 
-                desc_val = str(r[4]).strip()
-                aseq_val = str(r[8]).strip() if len(r) > 8 else ""
-
-                if aseq_val and aseq_val not in ["None", "", "0"]:
-                    desc_ar = ar(desc_val)
-                    aseq_ar = ar(f"رقم النمارة: {aseq_val}")
-                    final_desc_html = f"{desc_ar}<br/><font color='#5B6770' size='8'>{aseq_ar}</font>"
-                else:
-                    final_desc_html = ar(desc_val)
-
-                desc_para = Paragraph(final_desc_html, st_right)
-
-                debit_val = str(r[5])
-                credit_val = str(r[6])
-                bal_val = str(r[7])
-
-                table_data.append([bal_val, credit_val, debit_val, desc_para, date_val])
-
-            main_tbl = Table(table_data, colWidths=[25 * mm, 20 * mm, 20 * mm, 88 * mm, 29 * mm], repeatRows=1)
+            main_tbl = Table(table_data, colWidths=[30 * mm, 24 * mm, 74 * mm, 26 * mm, 28 * mm], repeatRows=1)
             main_tbl.setStyle(TableStyle([
                 ("FONTNAME", (0, 0), (-1, -1), base_font),
                 ("FONTSIZE", (0, 0), (-1, 0), 10),
@@ -1166,9 +993,10 @@ class GLInquiryPage(LegacyInquiryPage):
                 ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, ZEBRA]),
                 ("ALIGN", (0, 0), (-1, 0), "CENTER"),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("ALIGN", (0, 1), (2, -1), "CENTER"),
-                ("ALIGN", (3, 1), (3, -1), "RIGHT"),
-                ("RIGHTPADDING", (3, 1), (3, -1), 6),
+                ("ALIGN", (0, 1), (0, -1), "CENTER"),
+                ("ALIGN", (1, 1), (1, -1), "CENTER"),
+                ("ALIGN", (2, 1), (2, -1), "RIGHT"),
+                ("ALIGN", (3, 1), (3, -1), "CENTER"),
                 ("ALIGN", (4, 1), (4, -1), "CENTER"),
                 ("LEFTPADDING", (0, 0), (-1, -1), 4),
                 ("RIGHTPADDING", (0, 0), (-1, -1), 4),
@@ -1181,7 +1009,7 @@ class GLInquiryPage(LegacyInquiryPage):
             messagebox.showinfo("تم", "تم تصدير PDF بنجاح ✅")
             try:
                 os.startfile(file_path)
-            except:
+            except Exception:
                 pass
 
         except Exception as e:
@@ -1223,7 +1051,12 @@ class GLInquiryPage(LegacyInquiryPage):
         return None
 
     def gl_search(self):
-        """البحث الديناميكي للحركات — كل استعلام بـ parameters مربوطة، والرصيد لكل عملة لوحده."""
+        """
+        البحث الديناميكي لحركات الأستاذ العام.
+
+        كل استعلام بـ parameters مربوطة، والنتيجة كل صف فيها حركة بنوعها
+        (إضافة/خصم) ومبلغها — مفيش أي رصيد على الشاشة دي.
+        """
 
         gl_acc_name = self.combo_gl_acc.get().strip()
         branch_name = self.combo_gl_branch.get().strip()
@@ -1250,7 +1083,7 @@ class GLInquiryPage(LegacyInquiryPage):
         token = self._search_gate.begin()
 
         if hasattr(self, "gl_sheet"):
-            loading_row = ["", "", "", "⏳ جاري سحب البيانات...", "", "", "", "", ""]
+            loading_row = ["", "", "⏳ جاري سحب البيانات...", "", ""]
             self.gl_sheet.set_sheet_data([loading_row], reset_col_positions=False, reset_row_positions=True)
 
         def search_task():
@@ -1260,24 +1093,6 @@ class GLInquiryPage(LegacyInquiryPage):
                     raise RuntimeError(
                         "مفيش اتصال بقاعدة البيانات: " + str(getattr(self, '_db_last_error', ''))
                     )
-
-                credit_codes = ['1', '4']
-                debit_codes = ['2', '3']
-
-                def _delta(scod, raw_amount):
-                    """تأثير الحركة على الرصيد الجاري: دائن + ومدين − (نفس سلوك الشاشة القديمة)."""
-                    try:
-                        amount = abs(float(raw_amount))
-                    except (TypeError, ValueError):
-                        amount = 0.0
-                    if scod in credit_codes:
-                        return amount
-                    if scod in debit_codes:
-                        return -amount
-                    try:
-                        return amount if float(raw_amount) > 0 else -amount
-                    except (TypeError, ValueError):
-                        return -amount
 
                 # 1. العملة: لازم تتحول لكود معروف، وإلا منكملش
                 all_currencies = (not currency_name) or currency_name == self.ALL_CURRENCIES
@@ -1332,40 +1147,7 @@ class GLInquiryPage(LegacyInquiryPage):
                     base_where += " AND ACUR = :cur"
                     params["cur"] = target_curr_code
 
-                # 4. الرصيد الافتتاحي لكل عملة
-                opening_by_currency = {}
-                if date_from:
-                    op_params = dict(params)
-                    op_params["dfrom"] = date_from
-                    op_df = pd.read_sql(
-                        text(f"SELECT AAMT, ACOD1, ACUR FROM {table_sql} "
-                             f"WHERE {base_where} AND ADATM < :dfrom"),
-                        engine, params=op_params,
-                    )
-                    for row in op_df.itertuples(index=False):
-                        cur = str(row.ACUR).strip() if pd.notna(row.ACUR) else ""
-                        scod = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
-                        opening_by_currency[cur] = opening_by_currency.get(cur, 0.0) + _delta(scod, row.AAMT)
-
-                # 4.5 رصيد 31-03-2017 لكل عملة
-                balance_2017_by_currency = {}
-                try:
-                    bal2017_df = pd.read_sql(
-                        text(f"SELECT AAMT, ACOD1, ACUR FROM {table_sql} "
-                             f"WHERE {base_where} AND ADATM <= :cutoff"),
-                        engine, params={**params, "cutoff": "20170331"},
-                    )
-                    for row in bal2017_df.itertuples(index=False):
-                        cur = str(row.ACUR).strip() if pd.notna(row.ACUR) else ""
-                        scod = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
-                        balance_2017_by_currency[cur] = (
-                            balance_2017_by_currency.get(cur, 0.0) + _delta(scod, row.AAMT)
-                        )
-                except Exception as e:
-                    if hasattr(self, 'sys_logger'):
-                        self.sys_logger.log(f"⚠️ فشل حساب رصيد 2017 للأستاذ العام: {e}", "WARNING")
-
-                # 5. حركات الفترة الحالية
+                # 4. حركات الفترة — مفيش أي رصيد: كل صف حركة بنوعها (إضافة/خصم) ومبلغها
                 main_params = dict(params)
                 main_where = base_where
                 if date_from:
@@ -1379,104 +1161,57 @@ class GLInquiryPage(LegacyInquiryPage):
                     SELECT ADATM, ABIAN, AAMT, ASEQ, AGL, ASB, ACUR, ACOD1
                     FROM {table_sql}
                     WHERE {main_where}
-                    ORDER BY
-                        ADATM ASC,
-                        CASE
-                            WHEN ACOD1 IN ('1', '4') THEN 1
-                            WHEN ACOD1 IN ('2', '3') THEN 2
-                            WHEN AAMT <= 0 THEN 1
-                            ELSE 2
-                        END ASC,
-                        ABS(AAMT) ASC
+                    ORDER BY ADATM ASC, ABS(AAMT) ASC
                 """
                 results_df = pd.read_sql(text(main_query), engine, params=main_params)
 
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(f"تم سحب {len(results_df)} حركة.")
 
-                # الرصيد الجاري بيتحسب لكل عملة لوحدها — مفيش جمع عملات في رقم واحد
-                running_by_currency = {}
-                formatted_data = []
-
-                for row in results_df.itertuples(index=False):
-                    date_val = str(row.ADATM) if pd.notna(row.ADATM) else ""
-                    desc = str(row.ABIAN) if pd.notna(row.ABIAN) else ""
-                    scod1_val = str(row.ACOD1).strip() if pd.notna(row.ACOD1) else ""
-                    row_currency = str(row.ACUR).strip() if pd.notna(row.ACUR) else ""
-                    full_acc_number = f"{str(row.AGL)}-{str(row.ASB)}"
-                    aseq_val = str(row.ASEQ).strip() if pd.notna(row.ASEQ) else ""
-
-                    try:
-                        raw_amt = float(row.AAMT)
-                    except (TypeError, ValueError):
-                        raw_amt = 0.0
-                    amt = abs(raw_amt)
-
-                    if scod1_val in credit_codes:
-                        debit, credit = 0.0, amt
-                    elif scod1_val in debit_codes:
-                        debit, credit = amt, 0.0
-                    elif raw_amt > 0:
-                        debit, credit = amt, 0.0
-                    else:
-                        debit, credit = 0.0, amt
-
-                    if row_currency not in running_by_currency:
-                        running_by_currency[row_currency] = opening_by_currency.get(row_currency, 0.0)
-                    running_by_currency[row_currency] += _delta(scod1_val, raw_amt)
-
-                    formatted_data.append([
-                        date_val,
-                        branch_name_only,
-                        full_acc_number,
-                        # العملة اللي اتبحث عنها فعلاً
-                        target_curr_code if target_curr_code is not None else (row_currency or "—"),
-                        desc,
-                        format_money(debit) if debit > 0 else "0.00",
-                        format_money(credit) if credit > 0 else "0.00",
-                        format_money(running_by_currency[row_currency]),
-                        aseq_val
-                    ])
+                # كل صف حركة بنوعها (إضافة/خصم) ومبلغها — التحويل نفسه في ledger (قابل للاختبار)
+                ledger_rows = build_movement_rows(results_df.itertuples(index=False))
+                formatted_data = [
+                    [
+                        row["date"],
+                        row["nseq"],
+                        row["desc"],
+                        row["movement"],
+                        format_money(row["amount"]) if row["amount"] > 0 else "0.00",
+                    ]
+                    for row in ledger_rows
+                ]
 
                 if not formatted_data:
                     note = "لا توجد حركات مطابقة لشروط البحث"
                     if target_curr_code is not None:
                         note += f" (العملة: {currency_name} / {target_curr_code})"
-                    formatted_data = [["", "", "", note, "", "", "", "", ""]]
+                    formatted_data = [["", "", note, "", ""]]
 
                 if not self._search_gate.is_current(token):
                     return  # بحث أحدث بدأ — مش هنرسم نتيجة قديمة
 
-                # عرض البيانات في الشيت
-                self.after(0, lambda data=formatted_data: self.gl_sheet.set_sheet_data(
-                    data, reset_col_positions=False, reset_row_positions=True))
-
-                # الرصيد في 2017: لكل عملة لو أكتر من عملة
-                total_2017 = sum(balance_2017_by_currency.values())
-                if len(balance_2017_by_currency) <= 1:
-                    balance_2017_text = f"الرصيد في 31-03-2017: {format_money(total_2017)}"
-                else:
-                    parts = [f"{cur or '—'}: {format_money(value)}"
-                             for cur, value in sorted(balance_2017_by_currency.items())]
-                    balance_2017_text = "الرصيد في 31-03-2017 لكل عملة: " + " | ".join(parts)
-
-                if hasattr(self, 'lbl_gl_balance_2017'):
-                    self.after(0, lambda txt=balance_2017_text:
-                               self.lbl_gl_balance_2017.configure(text=txt))
-
-                opening_total = sum(opening_by_currency.values())
+                totals = summarize(ledger_rows)
+                self.gl_last_rows = ledger_rows
                 self.gl_last_meta = {
                     "gl_acc_name": gl_acc_name,
                     "branch_name": branch_name,
                     "currency": target_curr_code if target_curr_code is not None else self.ALL_CURRENCIES,
                     "date_from": date_from,
                     "date_to": date_to,
-                    "opening_balance": format_money(opening_total),
-                    "balance_2017": format_money(total_2017),
+                    "count": totals["count"],
+                    "total_additions": totals["additions"],
+                    "total_deductions": totals["deductions"],
                 }
 
+                # عرض البيانات في الشيت
+                self.after(0, lambda data=formatted_data: self.gl_sheet.set_sheet_data(
+                    data, reset_col_positions=False, reset_row_positions=True))
+
                 if hasattr(self, 'sys_logger'):
-                    self.sys_logger.log("✅ تم سحب وعرض بيانات الأستاذ العام بنجاح.")
+                    self.sys_logger.log(
+                        f"✅ تم عرض {totals['count']} حركة | إضافة: {format_money(totals['additions'])} | "
+                        f"خصم: {format_money(totals['deductions'])}"
+                    )
 
             except Exception as e:
                 if hasattr(self, 'sys_logger'):
@@ -1485,7 +1220,7 @@ class GLInquiryPage(LegacyInquiryPage):
                     self.after(0, lambda msg=str(e): messagebox.showerror(
                         "خطأ برمجي", f"حدث خطأ أثناء جلب البيانات:\n{msg}"))
                     self.after(0, lambda: self.gl_sheet.set_sheet_data(
-                        [["", "", "", "❌ حدث خطأ", "", "", "", "", ""]]))
+                        [["", "", "❌ حدث خطأ", "", ""]]))
 
         threading.Thread(target=search_task, daemon=True).start()
 
