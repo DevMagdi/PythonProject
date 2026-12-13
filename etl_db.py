@@ -12,10 +12,49 @@ etl_db — كل تعامل مع SQL Server الخاص بالـ ETL في مكان
 - الكتابة في الجدول الأساسي وفي الفهرس بتحصل في ترانزاكشن واحدة.
 - أي فشل بيرمي استثناء، ومفيش مكان بيكتم الخطأ ويسجل نجاح.
 """
+import time
+
 from sqlalchemy import text
 from sqlalchemy.types import NVARCHAR
 
 from utils import quote_identifier
+
+# عدد محاولات إعادة التنفيذ عند تعارض مؤقت (deadlock أو إن كائن اتعمل في نفس اللحظة)
+RETRY_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = 0.2
+
+
+def is_transient_conflict(error):
+    """
+    هل الخطأ تعارض مؤقت بين تشغيلين في نفس الوقت؟
+
+    على سيتركس أكتر من مستخدم بيشغّلوا الـ ETL على نفس الداتابيز، فالتعارض
+    المتوقع: deadlock (1205)، انتهاء مهلة قفل (1222)، أو كائن اتعمل في نفس اللحظة (2714).
+    """
+    text_error = str(error).lower()
+    markers = (
+        "deadlock", "1205", "1222", "lock request time out",
+        "already an object named", "2714", "already exists",
+    )
+    return any(marker in text_error for marker in markers)
+
+
+def acquire_app_lock(conn, resource, timeout_ms=0):
+    """
+    قفل تطبيقي على السيرفر (sp_getapplock) في نطاق الترانزاكشن الحالية.
+
+    بيستخدم للعمليات اللي بتغيّر شكل الجدول (نسخ/تبديل) عشان تشغيلين
+    ما يعملوش swap لنفس الجدول في نفس اللحظة. القفل بيطلع تلقائي مع
+    commit/rollback، فمفيش قفل بيسيب الجلسة.
+    """
+    result = conn.execute(text("""
+        DECLARE @rc int;
+        EXEC @rc = sp_getapplock @Resource = :res, @LockMode = 'Exclusive',
+                 @LockOwner = 'Transaction', @LockTimeout = :timeout;
+        SELECT @rc AS rc;
+    """), {"res": str(resource)[:255], "timeout": int(timeout_ms)})
+    code = result.scalar()
+    return int(code if code is not None else -1) >= 0
 
 
 class SqlTarget:
@@ -28,11 +67,37 @@ class SqlTarget:
     def __init__(self, engine):
         self.engine = engine
 
+    def _retry(self, action, label=""):
+        """
+        ينفذ action مع إعادة محاولة عند التعارض المؤقت بين تشغيلين.
+
+        بيرمي الاستثناء الأصلي لو التعارض مش مؤقت أو المحاولات خلصت.
+        """
+        last_error = None
+        for attempt in range(1, RETRY_ATTEMPTS + 1):
+            try:
+                return action()
+            except Exception as exc:
+                last_error = exc
+                if not is_transient_conflict(exc) or attempt == RETRY_ATTEMPTS:
+                    raise
+                time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+        if last_error is not None:
+            raise last_error
+
     # --------------------------------------------------------
     # الجداول النظامية
     # --------------------------------------------------------
     def init_system_tables(self):
-        """ينشئ جداول الفهرس والسجل والتشغيلات، ويكمّل الأعمدة الناقصة."""
+        """
+        ينشئ جداول الفهرس والسجل والتشغيلات، ويكمّل الأعمدة الناقصة.
+
+        آمن لو أكتر من مستخدم بدأوا في نفس اللحظة: الإنشاء idempotent
+        والتعارض المؤقت بيتعاد تلقائياً.
+        """
+        return self._retry(self._init_system_tables_once, label="init_system_tables")
+
+    def _init_system_tables_once(self):
         index_sql = f"""
             IF OBJECT_ID('{self.INDEX_TABLE}', 'U') IS NULL
             BEGIN
@@ -108,7 +173,13 @@ class SqlTarget:
 
         الأعمدة كلها NVARCHAR(MAX) عشان الأرقام وأكواد المستندات تفضل نص
         زي ما هي (الأصفار البادئة محفوظة).
+
+        لو مستخدم تاني أنشأ نفس الجدول في نفس اللحظة، الإنشاء بيتعاد
+        بدل ما التشغيل يفشل.
         """
+        return self._retry(lambda: self._ensure_table_once(table, columns), label="ensure_table")
+
+    def _ensure_table_once(self, table, columns):
         table_sql = quote_identifier(table)
         cols_sql = [f"{quote_identifier(c)} NVARCHAR(MAX) NULL" for c in columns]
         cols_sql.extend([
@@ -161,9 +232,18 @@ class SqlTarget:
             df.to_sql(staging_table, conn, if_exists='replace', index=False,
                       dtype=dtype, chunksize=5000)
 
-    def _new_rows_filter(self, staging_table):
+    def _new_rows_filter(self, staging_table, lock=False):
+        """
+        فلتر الصفوف الجديدة بالنسبة للفهرس.
+
+        lock=True بيحط قفل مدى (UPDLOCK, HOLDLOCK) على صفوف الفهرس بتاعة نفس
+        الوجهة: لو مستخدمين شغّلوا نفس الملف في نفس اللحظة، التاني بيستنى
+        الترانزاكشن الأولى تخلص وبعدها يشوف الصفوف مسجلة فيتخطاها —
+        فمفيش صف بيتكرر ولا تشغيل بيتلغى.
+        """
+        hint = " WITH (UPDLOCK, HOLDLOCK)" if lock else ""
         return (
-            f"NOT EXISTS (SELECT 1 FROM {self.INDEX_TABLE} AS M "
+            f"NOT EXISTS (SELECT 1 FROM {self.INDEX_TABLE} AS M{hint} "
             f"WHERE M.DESTINATION = :dest AND M.SYS_HASH = S.SYS_HASH)"
         )
 
@@ -184,6 +264,10 @@ class SqlTarget:
         """
         ينشر الصفوف الجديدة في جدول الوجهة ويسجلها في الفهرس — ترانزاكشن واحدة.
 
+        التشغيل المتزامن: الفلتر بياخد قفل مدى على الفهرس بتاع نفس الوجهة،
+        فأول تشغيل بيسجل الصفوف والتاني بيتخطاها بدل ما يكررها، والتعارض
+        المؤقت (deadlock) بيتعاد تلقائياً بدل ما يفشل التشغيل.
+
         يرجّع عدد الصفوف المكتوبة فعلاً، أو None لو السيرفر مابلّغش بالعدد.
         """
         cols = ", ".join(quote_identifier(c) for c in columns)
@@ -191,18 +275,22 @@ class SqlTarget:
             INSERT INTO {quote_identifier(table)} ({cols})
             SELECT DISTINCT {cols}
             FROM {quote_identifier(staging_table)} AS S
-            WHERE {self._new_rows_filter(staging_table)}
+            WHERE {self._new_rows_filter(staging_table, lock=True)}
         """
         insert_index = f"""
             INSERT INTO {self.INDEX_TABLE} (DESTINATION, SYS_HASH)
             SELECT DISTINCT :dest, S.SYS_HASH
             FROM {quote_identifier(staging_table)} AS S
-            WHERE {self._new_rows_filter(staging_table)}
+            WHERE {self._new_rows_filter(staging_table, lock=True)}
         """
-        with self.engine.begin() as conn:
-            result = conn.execute(text(insert_rows), {"dest": destination})
-            conn.execute(text(insert_index), {"dest": destination})
-            inserted = result.rowcount
+
+        def _publish_once():
+            with self.engine.begin() as conn:
+                result = conn.execute(text(insert_rows), {"dest": destination})
+                conn.execute(text(insert_index), {"dest": destination})
+                return result.rowcount
+
+        inserted = self._retry(_publish_once, label="publish")
         if inserted is None or inserted < 0:
             return None  # السيرفر مابلّغش بعدد الصفوف
         return int(inserted)

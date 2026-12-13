@@ -24,6 +24,7 @@ except Exception:  # pragma: no cover - يعتمد على الجهاز
     pyodbc = None
 
 from database import DatabaseEngine
+from etl_db import acquire_app_lock
 from utils import quote_identifier
 
 
@@ -141,7 +142,9 @@ class AccessToSQL:
             print(msg)
 
         try:
-            log_path = os.path.join(os.getcwd(), "FibLogSystem.log")
+            # 🧭 ملف اللوج في مساحة المستخدم (مجلد التثبيت على سيتركس للقراءة فقط)
+            import app_paths
+            log_path = app_paths.user_log_file("FibLogSystem")
             timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             with open(log_path, "a", encoding="utf-8") as f:
                 f.write(f"[{timestamp}] [INFO] {msg}\n")
@@ -259,6 +262,16 @@ class AccessToSQL:
         published = set()
         try:
             with self.sql_engine.begin() as sql_conn:
+                # 🔒 قفل تطبيقي لكل جدول وجهة: مستخدمين على سيتركس ممكن يشغّلوا
+                # الترحيل في نفس اللحظة. واحد بس بيعمل swap للجدول، والتاني بياخد
+                # رسالة واضحة بدل ما الاتنين يبوّظوا الجدول.
+                for dest_name in sorted({dest for _, dest, _ in staged}):
+                    if not acquire_app_lock(sql_conn, f"FGS_ACCESS_MIGRATE:{dest_name}", timeout_ms=0):
+                        raise RuntimeError(
+                            f"مستخدم آخر بيعمل ترحيل لنفس الجدول [{dest_name}] دلوقتي. "
+                            "استنى لما يخلص وجرب تاني — مفيش أي تغيير اتعمل."
+                        )
+
                 for item, dest_name, staging in staged:
                     # في وضع الدمج: أول جدول بس هو اللي بيستبدل الوجهة، والباقي بيتضاف عليها
                     force_append = dest_name in published

@@ -56,6 +56,14 @@ class DatabaseEngine:
 
             engine = create_engine(self.build_connection_string(), fast_executemany=True, pool_pre_ping=True)
 
+            # 🗄️ تسجيل كل جملة SQL بتتبعت من المحرك ده في السجل المركزي
+            # (شاشة/خطوة/وقت/مدة/قيم مقنّعة) — من غير أي تعديل في الشاشات.
+            try:
+                from audit_log import install_sql_logging
+                install_sql_logging(engine)
+            except Exception:
+                pass
+
             # اختبار سريع للاتصال
             with engine.connect() as conn:
                 conn.execute(text("SELECT 1"))
