@@ -39,8 +39,4 @@ PAGE_REGISTRY = {
     "previous_leaves_inquiry": "gui.pages.previous_leaves_inquiry:PreviousLeavesInquiryPage",
     "leaves_movement": "gui.pages.leaves_movement:LeavesMovementPage",
     "entitlements_basic_data": "gui.pages.entitlements_basic_data:EntitlementsBasicDataPage",
-    # شاشات داخلية غير معروضة في السايد بار (كانت موجودة في الكود القديم وغير مربوطة)
-    "dashboard": "gui.pages.dashboard:DashboardPage",
-    "config_page": "gui.pages.config_page:ConfigPage",
-    "reports": "gui.pages.reports:ReportsPage",
 }
