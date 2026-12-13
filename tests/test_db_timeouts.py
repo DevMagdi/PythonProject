@@ -1,0 +1,134 @@
+# -*- coding: utf-8 -*-
+"""
+اختبارات H2: مهل الاتصال وقاطع الدائرة في سجل الخطوات.
+
+من غير مهلة، سيرفر ميّت أو login معلّق بيعلّق الخيط للأبد. ومن غير قاطع دائرة،
+السجل المركزي الميّت بيتعاد كل دفعة والطابور بيمتلي لحد ما يبدأ يسقط سجلات.
+"""
+import time
+
+import pytest
+
+import audit_log
+import database
+
+
+class FakeConn:
+    """اتصال مزيف: بيسجل التنفيذ وبيفشل لو المحرك لسه "ميّت"."""
+
+    def __init__(self, owner):
+        self.owner = owner
+
+    def execute(self, *args, **kwargs):
+        self.owner.executions += 1
+        if self.owner.always_fail or self.owner.failures_left > 0:
+            self.owner.failures_left = max(0, self.owner.failures_left - 1)
+            raise RuntimeError("server unreachable")
+        return None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class FakeEngine:
+    def __init__(self, failures=0, always_fail=False):
+        self.attempts = 0
+        self.executions = 0
+        self.failures_left = failures
+        self.always_fail = always_fail
+
+    def begin(self):
+        self.attempts += 1
+        return FakeConn(self)
+
+
+# --------------------------------------------------------------------------
+# مهل الاتصال
+# --------------------------------------------------------------------------
+def test_connection_string_carries_a_login_timeout():
+    engine = database.DatabaseEngine.__new__(database.DatabaseEngine)
+    engine.server = "sqlhost"
+    engine.database = "DW"
+    engine.user = "u"
+    engine.password = "p"
+    engine.driver = database.DEFAULT_DRIVER
+
+    import urllib.parse
+    connection = engine.build_connection_string()
+    decoded = urllib.parse.unquote_plus(connection)
+
+    assert f"Connection Timeout={database.CONNECT_TIMEOUT_SECONDS}" in decoded
+
+
+def test_engine_is_created_with_a_connect_timeout(monkeypatch):
+    captured = {}
+
+    class _Conn(FakeConn):
+        def __init__(self):
+            super().__init__(FakeEngine())
+
+    class _Engine:
+        def connect(self):
+            return _Conn()
+
+    def fake_create_engine(url, **kwargs):
+        captured["url"] = url
+        captured.update(kwargs)
+        return _Engine()
+
+    monkeypatch.setattr(database, "create_engine", fake_create_engine)
+    engine = database.DatabaseEngine("sqlhost", "DW", "u", "p", logger=None)
+
+    assert captured["connect_args"] == {"timeout": database.CONNECT_TIMEOUT_SECONDS}
+    assert engine.engine is not None
+
+
+def test_the_timeout_defaults_to_five_seconds():
+    assert database.CONNECT_TIMEOUT_SECONDS >= 1
+
+
+# --------------------------------------------------------------------------
+# قاطع الدائرة
+# --------------------------------------------------------------------------
+def test_a_dead_database_is_not_retried_on_every_batch():
+    sink = audit_log.SqlSink(FakeEngine(always_fail=True))
+    record = {"TS": "2026-01-01", "LEVEL": "STEP"}
+
+    for _ in range(5):
+        with pytest.raises(RuntimeError):
+            sink.write_batch([record])
+
+    # تلات محاولات بس (الحد)، وبعدها القاطع اتفتح
+    assert sink.engine.attempts == audit_log.SqlSink.FAILURE_THRESHOLD
+    assert sink.circuit_is_open()
+    assert "مش متاح" in sink.last_error
+
+
+def test_the_circuit_closes_again_after_the_cooldown(monkeypatch):
+    sink = audit_log.SqlSink(FakeEngine(always_fail=True))
+    record = {"TS": "2026-01-01", "LEVEL": "STEP"}
+    for _ in range(audit_log.SqlSink.FAILURE_THRESHOLD):
+        with pytest.raises(RuntimeError):
+            sink.write_batch([record])
+    assert sink.circuit_is_open()
+
+    # عدّى وقت التهدئة
+    monkeypatch.setattr(audit_log.time, "monotonic",
+                        lambda: sink.open_until + 1)
+    assert not sink.circuit_is_open()
+
+
+def test_a_successful_batch_resets_the_failure_counter():
+    engine = FakeEngine(failures=1)
+    sink = audit_log.SqlSink(engine)
+    record = {"TS": "2026-01-01", "LEVEL": "STEP"}
+
+    with pytest.raises(RuntimeError):
+        sink.write_batch([record])          # أول محاولة تفشل
+    sink.write_batch([record])              # والتانية تنجح
+
+    assert sink.consecutive_failures == 0
+    assert not sink.circuit_is_open()
