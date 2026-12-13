@@ -13,6 +13,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
+
+import screen_queries
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -149,7 +152,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                 if pd.isna(val) or val == "":
                     return "0.00"
                 return f"{float(val):,.2f}"
-            except:
+            except Exception:
                 return str(val)
 
         # =========================================
@@ -193,7 +196,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     cust_str = cust_no.strip()
                     try:
                         cust_int_str = str(int(cust_str))
-                    except:
+                    except Exception:
                         cust_int_str = cust_str
 
                     # 1. جلب خريطة العملات من tbl_currency (fcur -> cnm)
@@ -213,8 +216,8 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     # 2. جلب اسم الجدول من TBL_Branches
                     target_table = None
                     try:
-                        branch_query = f"SELECT TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = '{branch_code}'"
-                        branch_df = pd.read_sql(branch_query, engine)
+                        branch_query, branch_params = screen_queries.branch_table(branch_code)
+                        branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
                     except Exception as b_err:
@@ -224,24 +227,17 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     fetched_client_name = "غير مسجل"
                     if target_table:
                         try:
-                            client_query = f"""
-                                SELECT TOP 1 BNAME 
-                                FROM [dbo].[{target_table}] WITH (NOLOCK) 
-                                WHERE BCLNT = '{cust_str}' OR BCLNT = '{cust_int_str}'
-                            """
-                            client_df = pd.read_sql(client_query, engine)
+                            client_query, client_params = screen_queries.client_name(
+                                target_table, cust_str, cust_int_str)
+                            client_df = pd.read_sql(text(client_query), engine, params=client_params)
                             if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                                 fetched_client_name = str(client_df.iloc[0].get('BNAME')).strip()
                         except Exception as cl_err:
                             logging.warning(f"Could not fetch client name: {cl_err}")
 
                     # 4. جلب بيانات التوظيف المحلي
-                    sql = f"""
-                        SELECT IGL, ISUB, ICUR, ICOD, IAMT17, IAMT19, IAMT20, IAMT21
-                        FROM [dbo].[tbl_localrecruitmentprocesses] WITH (NOLOCK)
-                        WHERE iclnt = '{cust_str}' OR iclnt = '{cust_int_str}'
-                    """
-                    df = pd.read_sql(sql, engine)
+                    sql, sql_params = screen_queries.local_recruitment_rows(cust_str, cust_int_str)
+                    df = pd.read_sql(text(sql), engine, params=sql_params)
 
                     # 5. مطابقة كود العملة باسم العملة من tbl_currency
                     if not df.empty and 'ICUR' in df.columns:

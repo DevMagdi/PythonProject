@@ -13,6 +13,9 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
+
+import screen_queries
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -182,9 +185,9 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
                     except Exception:
                         cust_int_str = cust_str
 
-                    # 1. جلب اسم الجدول للفرع
-                    branch_query = f"SELECT TableName FROM [dbo].[TBL_Branches] WITH (NOLOCK) WHERE BranchCode = '{branch_code}'"
-                    branch_df = pd.read_sql(branch_query, engine)
+                    # 1. جلب اسم الجدول للفرع (كود الفرع parameter مش نص في الاستعلام)
+                    branch_query, branch_params = screen_queries.branch_table(branch_code)
+                    branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
 
                     if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                         target_table = str(branch_df.iloc[0]['TableName']).strip()
@@ -192,21 +195,14 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
                         raise Exception("لم يتم العثور على جدول البيانات المربوط بهذا الفرع.")
 
                     # 2. جلب اسم العميل BNAME من جدول الفرع
-                    name_query = f"SELECT BNAME FROM [dbo].[{target_table}] WITH (NOLOCK) WHERE BCLNT = '{cust_str}' OR BCLNT = '{cust_int_str}'"
-                    name_df = pd.read_sql(name_query, engine)
+                    name_query, name_params = screen_queries.client_name(target_table, cust_str, cust_int_str)
+                    name_df = pd.read_sql(text(name_query), engine, params=name_params)
                     client_name = str(name_df.iloc[0]['BNAME']).strip() if not name_df.empty else "غير مسجل"
 
-                    # 3. الاستعلام عن خطابات الضمان
-                    # افترضت أن كود العملة موجود في عمود LGCUR، يمكنك تعديله إذا كان مختلفاً
-                    lg_query = f"""
-                        SELECT LGNO, LGTYPE, LGVAL, LGCVRP, LGCVAL, LGCINV, LGIDAT, LGDUDT, LGBNAM
-                        FROM [dbo].[TBL_gurantees] WITH (NOLOCK)
-                        WHERE LGBR = '{branch_code}' 
-                          AND (LGCNO = '{cust_str}' OR LGCNO = '{cust_int_str}')
-                          AND LGCUR = '{currency_code}'
-                          AND LGIDAT <= '{selected_year}-12-31'
-                    """
-                    df = pd.read_sql(lg_query, engine)
+                    # 3. الاستعلام عن خطابات الضمان — كل القيم parameters
+                    lg_query, lg_params = screen_queries.guarantees_rows(
+                        branch_code, cust_str, cust_int_str, currency_code, selected_year)
+                    df = pd.read_sql(text(lg_query), engine, params=lg_params)
 
                     self.after(0, lambda: update_results_ui(df, client_name, cust_no, branch_name, currency_name))
                 except Exception as e:
@@ -236,14 +232,14 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
             def format_money(val):
                 try:
                     return "{:,.2f}".format(float(val))
-                except:
+                except Exception:
                     return "0.00"
 
             def format_date(val):
                 if pd.isna(val): return "—"
                 try:
                     return pd.to_datetime(val).strftime('%Y-%m-%d')
-                except:
+                except Exception:
                     return str(val)
 
             # حساب الإجماليات
