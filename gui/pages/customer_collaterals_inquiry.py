@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 import screen_queries
 
+from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -102,9 +103,9 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                 self.cmb_col_branch.configure(values=branches)
                 self.cmb_col_branch.set(branches[0])
             else:
-                self.after(500, load_initial_branches)
+                branch_loader.retry_later(self, 500, load_initial_branches)
 
-        self.after(500, load_initial_branches)
+        branch_loader.retry_later(self, 500, load_initial_branches)
         self.ent_col_account_no.bind("<Return>", lambda event: execute_search())
 
         def clear_search():
