@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 import customtkinter as ctk
 import pandas as pd
+from utils import safe_table
 from tkinter import messagebox
 
 from gui.base_inquiry_page import BaseInquiryPage
@@ -41,6 +42,13 @@ class StoppedChequesPage(BaseInquiryPage):
         table_name = getattr(self.app, "branch_table_mapping", {}).get(str(branch_code).strip())
         if not table_name:
             messagebox.showerror("خطأ", f"لا يوجد جدول مربوط بالفرع (BranchCode={branch_code})")
+            return
+
+        # اسم الجدول جاي من الداتابيز: بنتحقق منه قبل ما يدخل في نص الاستعلام
+        try:
+            table_name = safe_table(table_name)
+        except ValueError as tbl_err:
+            messagebox.showerror("خطأ", f"اسم جدول غير صالح لهذا الفرع: {tbl_err}")
             return
 
         self.show_loading()

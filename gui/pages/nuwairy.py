@@ -20,6 +20,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+from utils import safe_table
 from bidi.algorithm import get_display
 from PIL import Image
 from tksheet import Sheet
@@ -113,7 +114,7 @@ class NuwairyPage(LegacyInquiryPage):
             if hasattr(self, "sheet"):
                 try:
                     self.sheet.set_sheet_data([], reset_col_positions=False, reset_row_positions=True)
-                except:
+                except Exception:
                     pass
 
         # 3. التعديل هنا: ترتيب الزراير جوه الحاوية يبدأ من اليمين لليسار (side="right")
@@ -370,6 +371,8 @@ class NuwairyPage(LegacyInquiryPage):
 
         branch_code = str(self.branch_mapping.get(branch_name, "")).strip()
         table_name = self.branch_table_mapping.get(branch_code)
+        if table_name:
+            table_name = safe_table(table_name)
         if not branch_code:
             messagebox.showerror("خطأ", "لم يتم العثور على كود الفرع!")
             return
@@ -612,6 +615,8 @@ class NuwairyPage(LegacyInquiryPage):
             branch_name = self.cmb_branch.get()
             branch_code = str(self.branch_mapping.get(branch_name, "")).strip()
             table_name = self.branch_table_mapping.get(branch_code)
+            if table_name:
+                table_name = safe_table(table_name)
 
             # =========================================================
             # بداية التدخل الجراحي الموحد (PBAL + رصيد 2017 + الرصيد الافتتاحي)
@@ -1074,7 +1079,7 @@ class NuwairyPage(LegacyInquiryPage):
             for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y%m%d"):
                 try:
                     return datetime.strptime(s, fmt).date()
-                except:
+                except Exception:
                     pass
             return None
 
@@ -1415,7 +1420,7 @@ class NuwairyPage(LegacyInquiryPage):
             s = re.sub(r"[^0-9\.\-]", "", s)
             try:
                 return float(s) if s else 0.0
-            except:
+            except Exception:
                 return 0.0
 
         def parse_date_safe(s):
@@ -1423,7 +1428,7 @@ class NuwairyPage(LegacyInquiryPage):
             for fmt in ("%Y-%m-%d", "%Y/%m/%d", "%Y%m%d", "%d-%m-%Y", "%d/%m/%Y"):
                 try:
                     return datetime.strptime(s, fmt).date()
-                except:
+                except Exception:
                     pass
             return None
 
@@ -1436,13 +1441,13 @@ class NuwairyPage(LegacyInquiryPage):
                     p = None
                     try:
                         p = resource_path(n)  # type: ignore
-                    except:
+                    except Exception:
                         p = None
                     if not p:
                         p = os.path.join(os.getcwd(), n)
                     if p and os.path.exists(p):
                         return p
-                except:
+                except Exception:
                     pass
             return None
 

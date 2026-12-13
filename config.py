@@ -1,5 +1,8 @@
 import os
+
 from dotenv import load_dotenv
+
+from version import __version__
 
 load_dotenv()
 
@@ -8,7 +11,10 @@ class SystemConfig:
     IS_ADMIN_VERSION = False
     APP_NAME = os.getenv("APP_NAME", "FGS Smart ETL Integrator")
     COMPANY_NAME = os.getenv("COMPANY_NAME", "First Gulf Solutions")
-    VERSION = os.getenv("APP_VERSION", "3.5.0")
+    # الإصدار بيجي من version.py بس: رقم الإصدار خاصية للبناء، مش إعداد بيتغير
+    # من .env. قبل كده كان `.env` شايل APP_VERSION برقم قديم، فالتطبيق كان
+    # بيقول رقم تالت غير اللي في السايد بار وINSTALL.md.
+    VERSION = __version__
     SECRET_SALT = os.getenv("SECRET_SALT", "DEFAULT_SALT")
 
     BATCH_SIZE = int(os.getenv("BATCH_SIZE", 100000))

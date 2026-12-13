@@ -196,7 +196,8 @@ class TestScreensUseThePattern:
         import os
 
         for filename in self.PATCHED:
-            source = open(os.path.join("gui", "pages", filename), encoding="utf-8").read()
+            with open(os.path.join("gui", "pages", filename), encoding="utf-8") as handle:
+                source = handle.read()
             assert "self.progressive_limit(" in source, filename
             assert ".iloc[:limit]).iterrows()" in source, filename
 
