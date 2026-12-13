@@ -47,3 +47,14 @@ def test_the_status_words_did_not_change():
     assert '"ساري ✅"' in source
     assert "see_val == '1'" in source
     assert "see_val == '0'" in source
+
+
+def test_the_status_colour_is_back_through_the_shared_table():
+    """اللون رجع على صف الجدول: ملغي أحمر وساري أخضر، بنفس الكلمات."""
+    source = _source()
+    assert '"ملغي 🛑": "cancelled"' in source
+    assert '"ساري ✅": "active"' in source
+    assert '"cancelled": {"foreground": "#DC2626"}' in source
+    assert '"active": {"foreground": "#005C34"}' in source
+    assert "row_style=status_row_style" in source
+    assert "row_styles=STATUS_ROW_STYLES" in source
