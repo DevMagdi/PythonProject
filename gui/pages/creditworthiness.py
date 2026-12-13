@@ -18,6 +18,7 @@ import page_errors
 from sqlalchemy import text
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -201,12 +202,12 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                                (:cclntm <> '' AND L.ICLNTM = :cclntm)
                           )
                     """
-                    df = pd.read_sql(text(credit_query), engine, params={
+                    df = query_cap.read_sql(text(credit_query), engine, params={
                         "branch": str(branch_code).strip(),
                         "cust": str(cust_str).strip(),
                         "cust_int": str(cust_int_str).strip(),
                         "cclntm": str(cclntm_no).strip(),
-                    })
+                    }, notice=self.credit_results_scroll)
 
                     self.after(0, lambda: update_results_ui(df, cust_no, cclntm_no, branch_name))
                 except Exception as e:
