@@ -23,6 +23,7 @@ import json
 import os
 
 import app_paths
+import secret_store
 
 CONFIG_FILENAME = "config.json"
 LOCATION_FILENAME = "fgs_config_location.json"
@@ -213,6 +214,7 @@ class SharedConfig:
     def __init__(self, data, source):
         self.data = data if isinstance(data, dict) else {}
         self.source = source
+        self._password_state = None
 
     @classmethod
     def load(cls, install_directory=None):
@@ -241,13 +243,48 @@ class SharedConfig:
         return node
 
     @property
+    def password_state(self):
+        """
+        (الباسورد، المصدر، رسالة الخطأ، هل نص صريح) — بيتحسب مرة واحدة.
+
+        الباسورد بيتشفّر بـ Windows DPAPI (شوف secret_store). القيمة في
+        ``config.json`` ممكن تكون ``dpapi:machine:...``، أو سر محلي مشفّر على
+        الجهاز، أو نص صريح من تثبيت قديم.
+
+        القاعدة: لو القيمة متشفّرة ومش قادرين نفكها، الباسورد بيرجع فاضي
+        ومعاه رسالة خطأ. مفيش رجوع صامت لنص صريح.
+        """
+        if self._password_state is None:
+            raw = self.section("database").get("password", "")
+            resolved = secret_store.resolve(raw)
+            self._password_state = (
+                resolved.password, resolved.source, resolved.error, resolved.is_plaintext,
+            )
+        return self._password_state
+
+    @property
+    def password_error(self):
+        """رسالة واضحة لو الباسورد المشفّر مش مقروء على الجهاز ده، وإلا None."""
+        return self.password_state[2]
+
+    @property
+    def password_is_plaintext(self):
+        """الباسورد متخزن نص صريح — لازم يتشفّر."""
+        return self.password_state[3]
+
+    @property
+    def password_source(self):
+        """منين جت قيمة الباسورد: machine-file / config-dpapi / config-plaintext / none."""
+        return self.password_state[1]
+
+    @property
     def database(self):
         section = self.section("database")
         return {
             "server": str(section.get("server", "") or ""),
             "db_name": str(section.get("db_name", "") or ""),
             "user": str(section.get("user", "") or ""),
-            "password": str(section.get("password", "") or ""),
+            "password": self.password_state[0],
         }
 
     @property
