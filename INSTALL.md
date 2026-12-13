@@ -107,7 +107,10 @@
        "user": "fgs",
        "password": "********"
      },
-     "app_settings": { "root_folder": "\\\\fileserver\\share\\ETL\\Inbox" },
+     "app_settings": {
+       "root_folder": "\\\\fileserver\\share\\ETL\\Inbox",
+       "archive_processed_files": false
+     },
      "license_info": { "key": "...." },
      "audit_log": {
        "enabled": true,
@@ -158,7 +161,7 @@
 
 | الملف | إيه اللي بيعمله | مين بيشغّله |
 | --- | --- | --- |
-| `deploy/sql/create_system_tables.sql` | يعمل `FGS_APP_LOG` و`SYS_ROW_INDEX` و`SYS_FILES_LOG` و`SYS_RUNS` والفهارس | الأدمن، مرة واحدة لكل قاعدة بيانات |
+| `deploy/sql/create_system_tables.sql` | يعمل `FGS_APP_LOG` و`SYS_ROW_INDEX` و`SYS_FILES_LOG` و`SYS_RUNS` و`SYS_REJECTED_ROWS` و`SYS_COLUMN_LABELS` والفهارس | الأدمن، مرة واحدة لكل قاعدة بيانات |
 | `deploy/sql/least_privilege.sql` | يعمل login + دور `FGS_RUNTIME` (كتابة/قراءة/تنضيف السجل، وقراءة/كتابة جداول النظام) + دور `FGS_SUPPORT_READER` لقراءة السجل | الأدمن |
 
 ```bat
@@ -205,6 +208,45 @@ sqlcmd -S SQL-SERVER\INSTANCE -d master -i deploy\sql\read_committed_snapshot.sq
 - التحقق بعد التشغيل: `SELECT name, is_read_committed_snapshot_on FROM sys.databases
   WHERE name = N'FIB';` لازم ترجع `1` (الاستعلام جوه السكربت).
 - الرجوع موجود في آخر السكربت، وبيرجّع الـ blocking — يعني قرار مكتوب مش إصلاح.
+
+---
+
+## 3.3 أرشفة الملفات بعد المعالجة (اختياري، مقفول)
+
+البرنامج بيقدر ينقل الملف بعد ما يتعالج بنجاح لفولدر `Processed` جوه مجلد المصدر،
+عشان ما يتقراش تاني في كل تشغيل. الخيار في الكونفج المشترك:
+
+```json
+"app_settings": { "root_folder": "...", "archive_processed_files": true }
+```
+
+- **الافتراضي مقفول.** طول ما هو مقفول، مفيش ملف بيتحرك، والسلوك زي ما هو بالحرف.
+- لما يتفتح: الملف اللي بينجح بينتقل، وفولدر `Processed` مبيتقراش.
+- ملفات `FAILED` و`STOPPED` و`EMPTY` مبتتحركش — تفضل في الفولدر عشان حد يشوفها.
+- نسخة مطابقة لملف اتعالج قبل كده (نفس المحتوى) بتتخطى؛ ملف بنفس الاسم بمحتوى
+  جديد بيتقرا عادي، فمفيش خطر إن شهر جديد يتفوّت.
+- النقل بيحصل جوه مجلد المصدر، فمحتاج صلاحية كتابة عليه للحساب اللي بيشغّل الـ ETL.
+  من غير الصلاحية، التحذير بيتكتب في اللوج والملف بيفضل مكانه.
+
+---
+
+## 3.4 ترحيل مطلوب: صف الترويسة القديم في جداول موجودة
+
+قبل كده البرنامج كان بيزرع صف ترويسة عربي جوه جدول البيانات نفسه
+(`SYS_HASH = 'HEADER_DECOR_ARABIC_ONLY'`). الإصدار ده بقى يكتب التسميات في
+`SYS_COLUMN_LABELS` ومبقاش بيزرع الصف.
+
+**الجداول اللي اتزرع فيها الصف قبل كده لسه فيه الصف**، ومحتاجة قرار أدمن منفصل:
+
+```sql
+-- راجع الأول: الصف المزروع في كل جدول
+SELECT 'TBL_X' AS DESTINATION, COUNT(*) FROM dbo.TBL_X WHERE SYS_HASH = 'HEADER_DECOR_ARABIC_ONLY';
+
+-- وبعدين امسحه بقرار مكتوب (بيانات، مش سكربت بيتشغّل تلقائي)
+-- DELETE FROM dbo.TBL_X WHERE SYS_HASH = 'HEADER_DECOR_ARABIC_ONLY';
+```
+
+ده **مش** جزء من الكود: مسح صف من جدول إنتاج قرار بيانات، مش إصلاح.
 
 ---
 
