@@ -27,7 +27,7 @@
   | etl_db.record_file / history               | INSERT, SELECT على SYS_FILES_LOG | القسم 2 |
   | INFORMATION_SCHEMA.COLUMNS (فحص الأعمدة)   | بيتغطى تلقائياً بأي صلاحية على الجدول | — |
   | etl_db.ensure_table / stage / publish / drop_table_if_exists (جداول الوجهة والـ staging) | CREATE TABLE, ALTER, INSERT, SELECT, DROP | **مش في السكربت** — القسم 3-ب |
-  | access_migrator (sp_rename / ALTER / DROP) | ALTER على الجداول + EXECUTE sp_rename | **مش في السكربت** — القسم 3-ج |
+  | access_migrator (sp_rename / ALTER / DROP) | ALTER على الجداول + EXECUTE sp_rename | **مش في السكربت** — القسم 3-ج، بحساب ترحيل منفصل |
   | شاشات الاستعلام (SELECT على جداول البنك)   | SELECT | **مش في السكربت** — القسم 3-أ |
   | sp_getapplock / sp_releaseapplock          | EXECUTE (ممنوحة لـ public افتراضياً) | مش محتاجة grant |
 
@@ -99,17 +99,45 @@ GO
 */
 
 /* ب) الـ ETL: بيعمل جداول وجهة (TBL_<folder>) وجداول staging، وبيزود أعمدة،
-      وبيمسح الـ staging بعد النشر. ده DDL حقيقي — مفيش نسخة من غير صلاحية
-      إنشاء/تعديل/إسقاط جداول على schema الـ ETL:
+      وبيمسح الـ staging بعد النشر. ده DDL حقيقي.
 
-      ALTER ROLE db_ddladmin ADD MEMBER [$(AppLogin)];   -- الأوسع
-      -- أو على schema مخصصة للـ ETL بس:
-      -- GRANT CREATE TABLE, ALTER, SELECT, INSERT, DELETE ON SCHEMA::fgs_etl TO FGS_RUNTIME;
+      **db_ddladmin مش الحل الموصى به.** الدور ده بيسمح بتعديل وإسقاط أي جدول
+      في القاعدة — بما فيها جداول البنك نفسها. وباسورد الحساب بيتقرا من ملف
+      الإعدادات المشترك، فأي تسريب للباسورد يبقى تسريب صلاحية على كل القاعدة.
+      ما تدّيش الدور ده لحساب التشغيل اليومي.
 
-      ملاحظة مهمة: البرنامج بيعمل الجداول النظامية لو مش موجودة (fallback)،
-      فلو الحساب مالوش db_ddladmin والجداول مش موجودة، المحاولة بتفشل والبرنامج
+      المسار الموصى به — الأدمن بيعمل جداول الوجهة مرة واحدة، والحساب بيمشي
+      على DML بس:
+
+      1) الأدمن يعمل جدول الوجهة لكل مجلد مصدر (نفس شكل البرنامج: أعمدة
+         NVARCHAR(MAX) + SYS_FOLDER و SYS_FILE و SYS_CREATED و SYS_HASH
+         و SYS_ID IDENTITY)، وبعده:
+
+         GRANT SELECT, INSERT, DELETE ON SCHEMA::dbo TO FGS_RUNTIME;  -- لو مقبول
+         -- أو أدق، على الجداول نفسها:
+         -- GRANT SELECT, INSERT, DELETE ON dbo.TBL_<folder> TO FGS_RUNTIME;
+
+      2) الـ staging: البرنامج بيعمل جدول STG_* لكل تشغيل ويمسحه بعد النشر.
+         من غير CREATE TABLE على السكيمة، التشغيل بيفشل. الحل الأنضف: سكيمة
+         مخصصة للـ staging:
+
+         CREATE SCHEMA fgs_stg AUTHORIZATION dbo;
+         GRANT CREATE TABLE, ALTER, SELECT, INSERT, DELETE ON SCHEMA::fgs_stg TO FGS_RUNTIME;
+
+         (السكيمة دي محتاجة تعديل في الكود: etl_db بيعمل الجداول في dbo
+         النهارده. لحد ما يتغيّر، الخيار الوحيد لـ staging هو CREATE TABLE على
+         dbo — وده أقل خطر بكتير من db_ddladmin لأنه مالوش علاقة بجداول
+         موجودة.)
+
+      3) لو الأدمن مش عايز يعمل الجداول بإيده: أدّي
+         GRANT CREATE TABLE, ALTER ON SCHEMA::dbo TO FGS_RUNTIME;
+         وده **مش** db_ddladmin (مالوش سيطرة على جداول تانية بنفس الاتساع)،
+         بس لسه بيسمح بتعديل جداول dbo الموجودة. سجّل القرار ده كتابةً.
+
+      ملاحظة: البرنامج بيعمل الجداول النظامية لو مش موجودة (fallback)، فلو
+      الحساب مالوش CREATE TABLE والجداول مش موجودة، المحاولة بتفشل والبرنامج
       بيكمل بالملف المحلي ويكتب التحذير. عشان تشيل الـ DDL من الحساب: شغّل
-      create_system_tables.sql الأول، وخلي الـ ETL بحساب منفصل (تحت).
+      create_system_tables.sql الأول.
 */
 
 /* ج) ترحيل Access: بيغيّر أسماء جداول إنتاج (sp_rename) وبيعمل ALTER و DROP.
