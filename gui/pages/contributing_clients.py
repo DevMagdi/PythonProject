@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -149,7 +150,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                             WHERE HCODL = ?
                             ORDER BY Hdat DESC \
                             """
-                    df_details = pd.read_sql(query, engine, params=(client_code,))
+                    df_details = query_cap.read_sql(query, engine, params=(client_code,), notice=self.contrib_results_scroll)
                     self.after(0, lambda d=df_details: render_details_ui(d))
                 except Exception as e:
                     err_msg = str(e)
@@ -302,7 +303,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                             """
 
                     search_param = f"{search_name}%"
-                    df = pd.read_sql(query, engine, params=(search_param,))
+                    df = query_cap.read_sql(query, engine, params=(search_param,), notice=self.contrib_results_scroll)
 
                     self.after(0, lambda d=df: update_results_ui(d))
                 except Exception as e:

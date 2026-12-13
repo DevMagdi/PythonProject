@@ -11,6 +11,7 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -157,7 +158,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                     # 1. تحميل جداول العملات وأنواع الحسابات مرة واحدة في الذاكرة
                     if self._acc_types_cache is None:
                         try:
-                            acc_df = pd.read_sql("SELECT ccod, CNM FROM [dbo].[TBL_AccTypes]", engine)
+                            acc_df = query_cap.read_sql("SELECT ccod, CNM FROM [dbo].[TBL_AccTypes]", engine, notice=self.bal_results_scroll)
                             self._acc_types_cache = {
                                 str(r['ccod']).replace('.0', '').strip(): str(r['CNM']).strip()
                                 for _, r in acc_df.iterrows() if pd.notna(r['ccod'])
@@ -167,7 +168,7 @@ class CustomerBalancePage(LegacyInquiryPage):
 
                     if self._currencies_cache is None:
                         try:
-                            cur_df = pd.read_sql("SELECT fcur, cnm FROM [dbo].[tbl_currency]", engine)
+                            cur_df = query_cap.read_sql("SELECT fcur, cnm FROM [dbo].[tbl_currency]", engine, notice=self.bal_results_scroll)
                             self._currencies_cache = {
                                 str(r['fcur']).replace('.0', '').strip(): str(r['cnm']).strip()
                                 for _, r in cur_df.iterrows() if pd.notna(r['fcur'])
@@ -184,7 +185,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                             FROM [dbo].[TBL_Branches]
                             WHERE [branchName] = ?
                         """
-                        branch_df = pd.read_sql(get_branch_info_sql, engine, params=(branch_name,))
+                        branch_df = query_cap.read_sql(get_branch_info_sql, engine, params=(branch_name,), notice=self.bal_results_scroll)
                         if branch_df.empty:
                             raise Exception(f"لم يتم العثور على الفرع '{branch_name}' في جدول TBL_Branches.")
 
@@ -212,7 +213,7 @@ class CustomerBalancePage(LegacyInquiryPage):
                         FROM {clean_tbl}
                         WHERE PCLNT IN ({placeholders})
                     """
-                    df = pd.read_sql(sql, engine, params=tuple(acc_variants + acc_variants))
+                    df = query_cap.read_sql(sql, engine, params=tuple(acc_variants + acc_variants), notice=self.bal_results_scroll)
 
                     # ربط أسماء الحسابات والعملات من الذاكرة فوراً
                     if not df.empty:

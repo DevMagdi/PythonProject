@@ -20,6 +20,7 @@ import pandas as pd
 from sqlalchemy import text
 from bidi.algorithm import get_display
 from tksheet import Sheet
+from gui import query_cap
 from gui.popup import PremiumSearchPopup
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -341,7 +342,7 @@ class GLInquiryPage(LegacyInquiryPage):
             try:
                 engine = self._get_db_connection()
                 query = "SELECT snmsubb FROM [dbo].[TBL_GL_Codes] WHERE snmsubb IS NOT NULL AND snmsubb != ''"
-                df = pd.read_sql(query, engine)
+                df = query_cap.read_sql(query, engine, notice=self.gl_sheet.master)
 
                 if df.empty:
                     self.all_gl_codes = []
@@ -387,7 +388,7 @@ class GLInquiryPage(LegacyInquiryPage):
                 # استخدام دالة الاتصال الجاهزة بتاعتك
                 engine = self._get_db_connection()
                 query = "SELECT cnm FROM [dbo].[TBL_Currency] WHERE cnm IS NOT NULL"
-                df = pd.read_sql(query, engine)
+                df = query_cap.read_sql(query, engine, notice=self.gl_sheet.master)
 
                 if df.empty:
                     currencies = ["- لا توجد عملات -"]
@@ -1030,9 +1031,9 @@ class GLInquiryPage(LegacyInquiryPage):
         if not name:
             return None
 
-        exact = pd.read_sql(
+        exact = query_cap.read_sql(
             text("SELECT TOP 1 FCUR FROM [dbo].[TBL_Currency] WHERE CNM = :name"),
-            engine, params={"name": name},
+            engine, params={"name": name}, notice=self.gl_sheet.master
         )
         if not exact.empty and pd.notna(exact.iloc[0]['FCUR']):
             return str(exact.iloc[0]['FCUR']).strip()
@@ -1041,9 +1042,9 @@ class GLInquiryPage(LegacyInquiryPage):
             clean = variant.replace('%', '').replace('_', '').replace('[', '').strip()
             if not clean:
                 continue
-            partial = pd.read_sql(
+            partial = query_cap.read_sql(
                 text("SELECT DISTINCT TOP 3 FCUR FROM [dbo].[TBL_Currency] WHERE CNM LIKE :pat"),
-                engine, params={"pat": f"%{clean}%"},
+                engine, params={"pat": f"%{clean}%"}, notice=self.gl_sheet.master
             )
             codes = {str(v).strip() for v in partial['FCUR'].tolist() if pd.notna(v)}
             if len(codes) == 1:
@@ -1112,9 +1113,9 @@ class GLInquiryPage(LegacyInquiryPage):
                         return
 
                 # 2. الاستعلام عن SGL و SSUBB من جدول الأكواد (parameter مش لزق)
-                codes_df = pd.read_sql(
+                codes_df = query_cap.read_sql(
                     text("SELECT TOP 1 SGL, SSUBB FROM [dbo].[TBL_GL_Codes] WHERE SNMSUBB = :name"),
-                    engine, params={"name": gl_acc_name},
+                    engine, params={"name": gl_acc_name}, notice=self.gl_sheet.master
                 )
                 if codes_df.empty:
                     def _no_codes():
@@ -1127,9 +1128,9 @@ class GLInquiryPage(LegacyInquiryPage):
                 target_ssubb = str(codes_df.iloc[0]['SSUBB']).strip()
 
                 # 3. جدول الحركات للفرع — الاسم بيتحقق منه وياخد quote
-                branch_df = pd.read_sql(
+                branch_df = query_cap.read_sql(
                     text("SELECT TOP 1 GL_TableName FROM [dbo].[TBL_Branches] WHERE BranchName = :name"),
-                    engine, params={"name": branch_name_only},
+                    engine, params={"name": branch_name_only}, notice=self.gl_sheet.master
                 )
                 if branch_df.empty or pd.isna(branch_df.iloc[0]['GL_TableName']):
                     def _no_table():
@@ -1169,7 +1170,7 @@ class GLInquiryPage(LegacyInquiryPage):
                     WHERE {main_where}
                     ORDER BY ADATM ASC, ABS(AAMT) ASC
                 """
-                results_df = pd.read_sql(text(main_query), engine, params=main_params)
+                results_df = query_cap.read_sql(text(main_query), engine, params=main_params, notice=self.gl_sheet.master)
 
                 if hasattr(self, 'sys_logger'):
                     self.sys_logger.log(f"تم سحب {len(results_df)} حركة.")
