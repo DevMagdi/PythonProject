@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import urllib
@@ -6,6 +7,8 @@ from sqlalchemy import create_engine, text
 
 
 DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
+# مهلة الاتصال/تسجيل الدخول بالثواني — سيرفر ميّت أو معلّق ما يعلّقش الخيط للأبد
+CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
 
 
 class DatabaseEngine:
@@ -44,6 +47,7 @@ class DatabaseEngine:
             auth = "Trusted_Connection=yes;"
         params = urllib.parse.quote_plus(
             f"DRIVER={{{self.driver}}};SERVER={self.server};DATABASE={self.database};{auth}"
+            f"Connection Timeout={CONNECT_TIMEOUT_SECONDS};"
         )
         return f"mssql+pyodbc:///?odbc_connect={params}"
 
@@ -54,15 +58,22 @@ class DatabaseEngine:
                 self.last_error = "اسم السيرفر فاضي — اكتب Server Host Address أولاً."
                 return None
 
-            engine = create_engine(self.build_connection_string(), fast_executemany=True, pool_pre_ping=True)
+            engine = create_engine(
+                self.build_connection_string(),
+                fast_executemany=True,
+                pool_pre_ping=True,
+                # مهلة الاتصال: من غيرها login معلّق بيعلّق الخيط (وفي الواجهة: سبينر بلا نهاية)
+                connect_args={"timeout": CONNECT_TIMEOUT_SECONDS},
+            )
 
             # 🗄️ تسجيل كل جملة SQL بتتبعت من المحرك ده في السجل المركزي
             # (شاشة/خطوة/وقت/مدة/قيم مقنّعة) — من غير أي تعديل في الشاشات.
             try:
                 from audit_log import install_sql_logging
                 install_sql_logging(engine)
-            except Exception:
-                pass
+            except Exception as exc:
+                # السجل المركزي مش متاح: الاتصال يكمل، بس السبب يتكتب
+                logging.getLogger(__name__).warning("تعذر تركيب سجل الخطوات على المحرك: %s", exc)
 
             # اختبار سريع للاتصال
             with engine.connect() as conn:

@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 import pandas as pd
+from utils import safe_table
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
@@ -264,8 +265,7 @@ class InstructionsPage(LegacyInquiryPage):
                     fetched_client_name = "غير مسجل"
                     if target_table and pd.notna(target_table) and str(target_table).strip():
                         try:
-                            tbl_str = str(target_table).strip()
-                            clean_tbl = tbl_str if "[" in tbl_str else f"[dbo].[{tbl_str}]"
+                            clean_tbl = safe_table(target_table)
                             c_placeholders_tbl = ",".join(["?"] * len(cust_variants))
 
                             client_query = f"""

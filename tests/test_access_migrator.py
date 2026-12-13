@@ -215,3 +215,38 @@ class TestConnectionErrors:
         assert tables == []
         assert conn_str is None
         assert closed["value"]
+
+
+class TestRenameTargetsAreQuoted:
+    """H7: اسم الجدول جاي من ملف Access — لازم يمر على quote_identifier."""
+
+    def test_plain_name_is_bracketed(self):
+        assert AccessToSQL._rename_target("TargetTable") == "[dbo].[TargetTable]"
+
+    def test_a_name_with_a_quote_is_refused(self):
+        with pytest.raises(ValueError):
+            AccessToSQL._rename_target("tbl'x")
+
+    def test_a_name_with_a_bracket_is_refused(self):
+        with pytest.raises(ValueError):
+            AccessToSQL._rename_target("tbl]; DROP TABLE x --")
+
+    def test_the_rename_statement_is_quoted_end_to_end(self, engine):
+        migrator = AccessToSQL("x", "s", "d", sql_engine=engine)
+        backups = []
+        with migrator.sql_engine.begin() as conn:
+            migrator._publish_table(conn, "STG_9", "TargetTable", "replace", backups)
+
+        renames = [sql for sql in engine.executed if "sp_rename" in sql]
+        assert renames
+        for statement in renames:
+            assert "N'[dbo].[" in statement
+        # الاسم الجديد كمان مقتبس، مش نص خام
+        assert all("N'[" in statement.split(",", 1)[1] for statement in renames)
+
+    def test_an_injected_table_name_never_reaches_sp_rename(self, engine):
+        migrator = AccessToSQL("x", "s", "d", sql_engine=engine)
+        with pytest.raises(ValueError):
+            with migrator.sql_engine.begin() as conn:
+                migrator._publish_table(conn, "STG_9", "tbl]; DROP TABLE x --", "replace", [])
+        assert not any("sp_rename" in sql for sql in engine.executed)

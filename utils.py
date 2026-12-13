@@ -66,10 +66,10 @@ class EnterpriseLogger:
             except Exception:
                 pass
 
-        # 3. 📝 تسجيل في الملف الخاص بالمستخدم في LOCALAPPDATA
+        # 3. 📝 تسجيل في الملف الخاص بالمستخدم في LOCALAPPDATA (بحجم محدود ودوران)
         try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(full_msg + "\n")
+            from log_rotation import append_line
+            append_line(self.log_file, full_msg)
         except Exception:
             pass
 
@@ -140,6 +140,16 @@ def quote_identifier(name):
 def qualified_table(table, schema="dbo"):
     """[dbo].[TableName] مع التحقق من الاتنين."""
     return f"{quote_identifier(schema)}.{quote_identifier(table)}"
+
+
+def safe_table(value):
+    """
+    اسم جدول جاي من الداتابيز (metadata) جاهز للاستخدام في SQL.
+
+    يشيل `dbo.` والأقواس، ويتحقق من الاسم بـ quote_identifier، ويرجّع `[dbo].[Name]`.
+    أي اسم فيه `'` أو `]` أو `;` بيترفض بـ ValueError بدل ما يتنفذ.
+    """
+    return qualified_table(strip_qualified_name(value))
 
 
 def strip_qualified_name(value):

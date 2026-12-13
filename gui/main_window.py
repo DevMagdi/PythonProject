@@ -28,8 +28,9 @@ from PIL import Image
 
 from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS, resource_path, ...
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
-from utils import EnterpriseLogger
+from utils import EnterpriseLogger, safe_table
 from database import DatabaseEngine
+from version import version_label
 
 import app_paths
 import config_store
@@ -440,7 +441,8 @@ class MainWindow(ctk.CTk):
         self.lbl_dot.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
 
         # Footer
-        ctk.CTkLabel(self.sidebar, text="v2.1 Enterprise © FGS", font=("Arial", 9), text_color="#CCC").grid(
+        ctk.CTkLabel(self.sidebar, text=f"{version_label()} Enterprise © FGS", font=("Arial", 9),
+                     text_color="#CCC").grid(
             row=12, column=0, pady=(0, 10)
         )
 
@@ -688,7 +690,7 @@ class MainWindow(ctk.CTk):
         if getattr(self, "_active_premium_dd", None):
             try:
                 self._active_premium_dd.destroy()
-            except:
+            except Exception:
                 pass
             self._active_premium_dd = None
     
@@ -700,7 +702,7 @@ class MainWindow(ctk.CTk):
         top.attributes("-topmost", True)  # ✅ stays above
         try:
             top.configure(fg_color="transparent")
-        except:
+        except Exception:
             pass
     
         # Position right under anchor
@@ -709,14 +711,14 @@ class MainWindow(ctk.CTk):
             ay = anchor_widget.winfo_rooty()
             ah = anchor_widget.winfo_height()
             top.geometry(f"{width}x{height}+{ax}+{ay + ah + 6}")
-        except:
+        except Exception:
             top.geometry(f"{width}x{height}")
     
         # Close helpers
         def close():
             try:
                 top.destroy()
-            except:
+            except Exception:
                 pass
             self._active_premium_dd = None
     
@@ -804,7 +806,7 @@ class MainWindow(ctk.CTk):
             for w in btns:
                 try:
                     w.destroy()
-                except:
+                except Exception:
                     pass
             btns.clear()
     
@@ -999,9 +1001,13 @@ class MainWindow(ctk.CTk):
                 if not tname or str(tname).lower() in ["null", "nan", ""]:
                     continue
     
-                tname_clean = str(tname).replace("[dbo].", "").replace("dbo.", "").strip()
-                tname_clean = tname_clean.strip("[]")
-                self.branch_table_mapping[code] = f"[dbo].[{tname_clean}]"
+                # اسم الجدول جاي من الداتابيز: safe_table بترفض أي اسم فيه محاولة حقن
+                try:
+                    self.branch_table_mapping[code] = safe_table(tname)
+                except ValueError as table_err:
+                    self.sys_logger.log(
+                        f"⚠️ اسم جدول غير صالح للفرع {code}: {table_err}", "WARNING")
+                    continue
     
             branches_list = list(self.branch_mapping.keys())
             if branches_list:
@@ -1055,7 +1061,11 @@ class MainWindow(ctk.CTk):
         def _monitor_loop():
             try:
                 from license_guard import LicenseGuard
-            except:
+            except Exception as exc:
+                # مراقب أمني واقف: لازم يبان في اللوج، مش رجوع صامت
+                if hasattr(self, 'sys_logger'):
+                    self.sys_logger.log(
+                        f"⚠️ المراقب الأمني متوقف: تعذر تحميل license_guard ({exc})", "ERROR")
                 return
     
             while True:
@@ -1080,7 +1090,8 @@ class MainWindow(ctk.CTk):
                     # لو الكود محظور أونلاين
                     if LicenseGuard.check_online_blacklist(mid):
                         if not self.is_locked_mode:
-                            print("🔒 BLOCKED BY SERVER")
+                            if hasattr(self, 'sys_logger'):
+                                self.sys_logger.log("🔒 BLOCKED BY SERVER — تم قفل البرنامج", "ERROR")
                             self.is_locked_mode = True
                             self.after(0, self.activate_lockdown_mode)
     
@@ -1221,7 +1232,8 @@ class MainWindow(ctk.CTk):
             self.user_settings = config_store.UserSettings.load()
             self.effective = config_store.effective_settings(self.shared_config, self.user_settings)
         except Exception as e:
-            print(f"Error loading config: {e}")
+            if hasattr(self, 'sys_logger'):
+                self.sys_logger.log(f"⚠️ تعذر تحميل الإعدادات: {e}", "WARNING")
             return
 
         database = self.effective.get("database", {})
