@@ -1,0 +1,169 @@
+# -*- coding: utf-8 -*-
+"""
+فحص البيئة قبل تشغيل البرنامج.
+
+الهدف: لو الجهاز ناقصه حاجة (نسخة بايثون، مكتبة، درايفر ODBC، Tk)
+المستخدم يشوف رسالة واضحة فيها الحل، مش stack trace أو كراش عند أول استعلام.
+"""
+import os
+import platform
+import sys
+
+PYTHON_MIN = (3, 10)
+PYTHON_MAX_EXCLUSIVE = (3, 13)
+
+REQUIRED_MODULES = [
+    ("pandas", "pandas"),
+    ("sqlalchemy", "SQLAlchemy"),
+    ("pyodbc", "pyodbc"),
+    ("openpyxl", "openpyxl"),
+    ("customtkinter", "customtkinter"),
+    ("tksheet", "tksheet"),
+    ("reportlab", "reportlab"),
+    ("xlsxwriter", "XlsxWriter"),
+    ("PIL", "Pillow"),
+    ("bidi", "python-bidi"),
+    ("arabic_reshaper", "arabic-reshaper"),
+    ("dotenv", "python-dotenv"),
+]
+
+OPTIONAL_MODULES = [
+    ("xlrd", "xlrd", "قراءة ملفات .xls القديمة"),
+    ("python_calamine", "python-calamine", "قراءة الإكسل بسرعة"),
+]
+
+SQL_DRIVER_PREFIX = "ODBC Driver"
+DEFAULT_SQL_DRIVER = "ODBC Driver 17 for SQL Server"
+
+
+def check_python_version(version=None):
+    """يرجّع رسالة مشكلة لو نسخة بايثون مش مدعومة، وإلا None."""
+    info = version or sys.version_info
+    current = (info[0], info[1])
+    if current < PYTHON_MIN or current >= PYTHON_MAX_EXCLUSIVE:
+        return (
+            f"نسخة Python غير مدعومة: {platform.python_version()}. "
+            f"المطلوب من {PYTHON_MIN[0]}.{PYTHON_MIN[1]} لـ "
+            f"{PYTHON_MAX_EXCLUSIVE[0]}.{PYTHON_MAX_EXCLUSIVE[1] - 1}."
+        )
+    return None
+
+
+def missing_modules(importer=None):
+    """أسماء المكتبات المطلوبة اللي مش متثبتة."""
+    import importlib
+
+    importer = importer or importlib.import_module
+    missing = []
+    for module_name, package_name in REQUIRED_MODULES:
+        try:
+            importer(module_name)
+        except Exception:
+            missing.append(package_name)
+    return missing
+
+
+def optional_missing(importer=None):
+    """مكتبات اختيارية ناقصة (مش بتمنع التشغيل)."""
+    import importlib
+
+    importer = importer or importlib.import_module
+    missing = []
+    for module_name, package_name, purpose in OPTIONAL_MODULES:
+        try:
+            importer(module_name)
+        except Exception:
+            missing.append(f"{package_name} ({purpose})")
+    return missing
+
+
+def available_sql_drivers(driver_lister=None):
+    """أسماء درايفرات ODBC المتاحة على الجهاز."""
+    if driver_lister is not None:
+        return list(driver_lister())
+    try:
+        import pyodbc
+        return list(pyodbc.drivers())
+    except Exception:
+        return []
+
+
+def pick_sql_driver(drivers, preferred=DEFAULT_SQL_DRIVER):
+    """
+    يختار أفضل درايفر SQL Server متاح.
+
+    بيرجّع (اسم الدرايفر أو None، رسالة تحذير أو None).
+    """
+    drivers = [d for d in (drivers or []) if d]
+    if preferred in drivers:
+        return preferred, None
+    candidates = sorted(
+        (d for d in drivers if SQL_DRIVER_PREFIX in d and "SQL Server" in d),
+        reverse=True,
+    )
+    if candidates:
+        return candidates[0], f"الدرايفر [{preferred}] مش موجود، هيتم استخدام [{candidates[0]}]."
+    return None, (
+        f"مفيش ODBC Driver for SQL Server متثبت على الجهاز. "
+        f"ثبّت [{preferred}] من Microsoft قبل أول اتصال."
+    )
+
+
+def check_tk():
+    """Tk مطلوب لفتح الواجهة."""
+    try:
+        import tkinter  # noqa: F401
+        return None
+    except Exception as exc:
+        return f"Tk مش متاح في نسخة بايثون دي ({exc}). ثبّت tkinter."
+
+
+def collect_problems(require_tk=True):
+    """كل المشاكل المانعة للتشغيل (قائمة نصوص)."""
+    problems = []
+    version_problem = check_python_version()
+    if version_problem:
+        problems.append(version_problem)
+
+    if require_tk:
+        tk_problem = check_tk()
+        if tk_problem:
+            problems.append(tk_problem)
+
+    missing = missing_modules()
+    if missing:
+        problems.append("مكتبات ناقصة: " + ", ".join(missing) + " — شغّل: pip install -r requirements.txt")
+    return problems
+
+
+def describe_environment():
+    """وصف مختصر للبيئة (يظهر في اللوج وفي رسالة المشاكل)."""
+    return (
+        f"Python {platform.python_version()} | {platform.system()} {platform.release()} | "
+        f"المسار: {sys.executable}"
+    )
+
+
+def startup_report():
+    """
+    يرجّع (مشاكل، تحذيرات) للعرض عند بدء البرنامج.
+
+    لو فيه درايفر SQL متاح غير الافتراضي، بيحدده في DB_DRIVER تلقائياً.
+    """
+    problems = collect_problems()
+    warnings = []
+
+    driver, driver_note = pick_sql_driver(available_sql_drivers())
+    if driver is None:
+        problems.append(driver_note)
+    else:
+        if driver_note:
+            warnings.append(driver_note)
+        if not os.getenv("DB_DRIVER"):
+            os.environ["DB_DRIVER"] = driver
+
+    missing_optional = optional_missing()
+    if missing_optional:
+        warnings.append("مكتبات اختيارية ناقصة: " + ", ".join(missing_optional))
+
+    return problems, warnings
