@@ -151,10 +151,20 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
         ])
 
         assert errors == [], f"تشغيل فشل أثناء التزامن: {errors}"
-        inserted = [written for _expected, written in results]
+        inserted = [result.written for result in results]
         assert sum(inserted) == ROWS, f"اتكتب {sum(inserted)} صف بدل {ROWS}"
-        assert all(expected == written for expected, written in results), (
+        assert all(result.expected == result.written for result in results), (
             f"العدّ المتوقع مش مطابق للمكتوب: {results}"
+        )
+        # مفيش صفوف اتشالت كتكرار جوه الدفعة: الهاشات جوه كل دفعة مختلفة
+        assert all(result.collapsed == 0 for result in results), (
+            f"فيه صفوف اتعدت كتكرار وهي مش كده: {results}"
+        )
+        # الاتنين بينشروا **نفس** الـ200 صف: واحد بيكتبهم، والتاني بيلاقيهم
+        # اتسجلوا خلاص فبيسجلهم already_stored. مجموع الاتنين لازم يطلع 200
+        # بالظبط — لو الصفر كان هو الصح يبقى التاني كتبهم مرتين.
+        assert sum(result.already_stored for result in results) == ROWS, (
+            f"صفوف ناقصة أو مكررة في العدّ: {results}"
         )
 
         with engine.connect() as conn:
@@ -192,3 +202,65 @@ def test_concurrent_audit_table_creation_makes_one_table(engine):
         assert int(count) == 1
     finally:
         _drop(engine, ["DROP TABLE IF EXISTS dbo.FGS_APP_LOG_CONC"])
+
+
+def test_publish_counts_the_duplicate_rows_it_collapses(engine):
+    """
+    إيداعين متطابقين في نفس الكشف: واحد بيتكتب، والتاني بيتعد كـ ``collapsed``.
+
+    إعادة نشر نفس الدفعة بعد كده: مفيش صف جديد، والكل بيتعد ``already_stored``
+    (إعادة استيراد آمنة) — مش تكرار جديد.
+    """
+    import pandas as pd
+    from sqlalchemy import text
+
+    from etl_db import SqlTarget
+
+    target = SqlTarget(engine)
+    target.init_system_tables()
+    # فهرس التكرار مشترك بين الاختبارات في نفس القاعدة: بنبدأ من نضافة عشان
+    # الأرقام تبقى محددة مهما كان اللي شغّل الاختبار قبله
+    _drop(engine, [
+        "DELETE FROM SYS_ROW_INDEX WHERE DESTINATION = 'TBL_CONC_PUBLISH'",
+        "DROP TABLE IF EXISTS dbo.TBL_CONC_PUBLISH",
+        "DROP TABLE IF EXISTS dbo.STG_CONC_A",
+    ])
+    target.ensure_table(DESTINATION, list(BUSINESS_COLUMNS))
+
+    def row(index, hash_value):
+        return {
+            "CNO": f"{index:06d}", "CAMT": f"{index}.50", "SYS_FOLDER": "Data",
+            "SYS_FILE": "statement.csv", "SYS_CREATED": "2026-12-13 20:00:00",
+            "SYS_HASH": hash_value,
+        }
+
+    # صفين متطابقين بالحرف (نفس الهاش) + صف مختلف
+    frame = pd.DataFrame([row(1, "HDUP"), row(1, "HDUP"), row(2, "HOTHER")])
+
+    try:
+        target.stage(frame, STAGING_A)
+        first = target.publish_with_expected(
+            DESTINATION, STAGING_A, DESTINATION, list(PUBLISH_COLUMNS))
+
+        assert first.expected == 2
+        assert first.written == 2
+        assert first.collapsed == 1, "الصف المتطابق كان لازم يتعد"
+        assert first.already_stored == 0
+
+        with engine.connect() as conn:
+            stored = conn.execute(
+                text("SELECT COUNT(*) FROM dbo.TBL_CONC_PUBLISH")).scalar()
+        assert int(stored) == 2, "الصف المتطابق مينفعش يتكتب مرتين"
+
+        # نفس الدفعة تاني: مفيش جديد، والكل موجود بالفعل
+        second = target.publish_with_expected(
+            DESTINATION, STAGING_A, DESTINATION, list(PUBLISH_COLUMNS))
+        assert second.written == 0
+        assert second.collapsed == 0
+        assert second.already_stored == 3
+    finally:
+        _drop(engine, [
+            "DELETE FROM SYS_ROW_INDEX WHERE DESTINATION = 'TBL_CONC_PUBLISH'",
+            "DROP TABLE IF EXISTS dbo.TBL_CONC_PUBLISH",
+            "DROP TABLE IF EXISTS dbo.STG_CONC_A",
+        ])

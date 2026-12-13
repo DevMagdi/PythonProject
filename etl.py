@@ -22,6 +22,7 @@ from etl_logic import (
     clean_header,
     compute_row_hashes,
     detect_header_row,
+    file_log_message,
     garbage_mask,
     prepare_chunk,
     staging_table_name,
@@ -827,10 +828,10 @@ class ETLOrchestrator:
                 df_final['SYS_FILE'] = fname
                 df_final['SYS_CREATED'] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-                # تكرار داخل نفس الدفعة: يتحسب مكرر، مش يتحذف بصمت
-                before = len(df_final)
-                df_final = df_final.drop_duplicates(subset=['SYS_HASH'], keep='first')
-                outcome.duplicate_rows += before - len(df_final)
+                # مفيش drop_duplicates هنا بقصد: الصفوف المتطابقة بتتشال في SQL
+                # (SELECT DISTINCT)، والعدد اللي اتشال بيتحسب في نفس الترانزاكشن
+                # ويرجع في ``PublishResult.collapsed``. لو شيلناها بدري في بايثون
+                # الرقم ده يفضل صفر ومحدش يعرف كام صف ضاع.
                 if df_final.empty:
                     continue
 
@@ -839,21 +840,21 @@ class ETLOrchestrator:
                 self.target.stage(df_final, staging)
                 # العد والكتابة في ترانزاكشن واحدة: مستخدم تاني مش هيشوف الصفوف
                 # "جديدة" قبل القفل فيسجل فروق وهمية
-                new_count, inserted = self.target.publish_with_expected(
+                result = self.target.publish_with_expected(
                     self.table_name, staging, self.table_name, insert_cols)
-                if new_count is None:
-                    new_count = 0
-                if inserted is None:
-                    # السيرفر مابلّغش بعدد الصفوف — بنعتمد على العدد المتوقع
-                    inserted = new_count
+                inserted = result.written
 
                 outcome.new_rows += inserted
-                outcome.duplicate_rows += max(0, len(df_final) - new_count)
-                self._log(f"    ➕ دفعة: {inserted} صف جديد، {max(0, len(df_final) - new_count)} مكرر")
+                outcome.duplicate_rows += result.collapsed
+                outcome.already_stored += result.already_stored
+                self._log(
+                    f"    ➕ دفعة: {inserted} صف جديد، {result.collapsed} مكرر اتشال، "
+                    f"{result.already_stored} موجود بالفعل"
+                )
 
-                if inserted != new_count:
+                if result.inserted is not None and result.inserted != result.expected:
                     self._log(
-                        f"    ⚠️ فرق بين المتوقع ({new_count}) والمكتوب ({inserted}) — راجع السجل",
+                        f"    ⚠️ فرق بين المتوقع ({result.expected}) والمكتوب ({result.inserted}) — راجع السجل",
                         "WARNING",
                     )
 
@@ -861,7 +862,7 @@ class ETLOrchestrator:
 
             if outcome.rejects.count:
                 outcome.status = FileOutcome.COMPLETED_WITH_REJECTS
-            elif outcome.new_rows or outcome.duplicate_rows or outcome.filtered_rows:
+            elif outcome.new_rows or outcome.duplicate_rows or outcome.already_stored or outcome.filtered_rows:
                 outcome.status = FileOutcome.COMPLETED
             else:
                 outcome.status = FileOutcome.EMPTY
@@ -881,7 +882,9 @@ class ETLOrchestrator:
 
     def _record_outcome(self, outcome):
         """تسجيل نتيجة الملف في SYS_FILES_LOG."""
-        message = outcome.rejects.describe() or outcome.error
+        # عدد الصفوف المتطابقة اللي اتشالت بيتكتب في MESSAGE مع سبب الرفض،
+        # فالسجل والشاشة يبينوا كام صف اتشال وليه.
+        message = file_log_message(outcome)
         try:
             self.target.record_file(
                 self.run_id, outcome.name, outcome.status,
