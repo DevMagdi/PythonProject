@@ -19,6 +19,7 @@ from etl_logic import (
     FileOutcome,
     RunReport,
     align_columns,
+    blank_row_mask,
     clean_header,
     compute_row_hashes,
     detect_header_row,
@@ -800,7 +801,10 @@ class ETLOrchestrator:
                             continue
                     else:
                         file_columns = self._fallback_columns(len(df_chunk.columns))
-                        mask = garbage_mask(df_chunk.iloc[:, 0])
+                        # سطور إعدادات Excel: مطابقة على القيمة الكاملة في العمود
+                        # الأول، والصفوف اللي كلها فاضية/أصفار بتتشال كمان.
+                        # الاتنين بيتعدّوا في filtered_rows، فالشيل بيبان في التقرير.
+                        mask = garbage_mask(df_chunk.iloc[:, 0]) | blank_row_mask(df_chunk)
                         outcome.filtered_rows += int(mask.sum())
                         df_chunk = df_chunk[~mask]
                         if df_chunk.empty:
@@ -936,7 +940,8 @@ class ETLOrchestrator:
         else:
             self._log(
                 "⚠️ العملية خلصت وفيها مشاكل — مفيش JOB DONE. "
-                f"ملفات فشلت: {len(report.failed_files)}، صفوف مرفوضة: {report.total_rejects}",
+                f"ملفات فشلت: {len(report.failed_files)}، صفوف مرفوضة: {report.total_rejects}، "
+                f"أسطر مش بيانات اتشالت: {report.total_filtered}",
                 "ERROR",
             )
 

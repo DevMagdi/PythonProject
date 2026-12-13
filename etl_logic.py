@@ -29,8 +29,14 @@ STANDARD_ORDERED_COLS = [
     "CAMT5", "CMCOD", "CCOD9", "CEE", "CDAT10", "CDAT11", "CFLR",
 ]
 
-# صفوف مش بيانات: سطور إعدادات Excel أو ترويسة فارغة أو صفوف تجميع
-GARBAGE_PATTERN = r'^[dD],[fF]|[fF][dD][wW]|^\?+|Code|^0$|^0\.0'
+# صفوف مش بيانات: سطور إعدادات Excel أو ترويسة فارغة.
+#
+# كل النماذج مثبّتة على القيمة الكاملة (^...$). قبل كده "Code" و "0" و "0.0"
+# كانت بتتقري كجزء من النص، فأي صف أول عمود فيه "CustomerCode" أو "CODE123"
+# كان بيتشال كأنه سطر إعدادات — بيانات حقيقية بتضيع من غير ما حد يعرف.
+# واختبار الصفر مابقاش على العمود الأول خالص: صف فيه كود عميل "0" بيانات،
+# والصفوف الفاضية بتتشال بـ blank_row_mask اللي بتشوف الصف كله.
+GARBAGE_PATTERN = r'^(?:d,f(?:,|$)|fdw$|\?+|code$)'
 
 NULL_SENTINEL = "\x00NULL"
 
@@ -85,8 +91,29 @@ def align_columns(df, expected_columns):
 
 
 def garbage_mask(first_column):
-    """ماسك للصفوف اللي مش بيانات (سطور إعدادات Excel وغيرها)."""
+    """
+    ماسك لسطور إعدادات Excel اللي بتطلع في أول عمود.
+
+    المطابقة على القيمة الكاملة بس. أي نص تاني — كود عميل، رقم مستند، "0" —
+    مش سطر إعدادات، ومش من حق الدالة دي تشيله.
+    """
     return first_column.astype(str).str.contains(GARBAGE_PATTERN, case=False, na=False)
+
+
+def blank_row_mask(frame):
+    """
+    ماسك للصفوف اللي كل خلاياها فاضية أو أصفار — دي صفوف فاضية في الشيت.
+
+    بديل اختبار الصفر القديم اللي كان على العمود الأول لوحده: الصف اللي فيه
+    كود عميل "0" وفي باقي الأعمدة بيانات مش صف فاضي، والصف اللي كله فاضي
+    بيتشال. الاتنين بيتعدّوا في filtered_rows، فالشيل بيبان في التقرير.
+    """
+    if frame is None or len(frame) == 0:
+        return pd.Series(dtype=bool)
+    text = frame.astype("string").apply(lambda column: column.str.strip())
+    nothing = text.isna() | text.eq("")
+    zero = text.apply(lambda column: column.str.fullmatch(r"0+(?:\.0+)?", na=False))
+    return (nothing | zero).all(axis=1)
 
 
 def _text_value(value):
@@ -451,6 +478,11 @@ class RunReport:
         return sum(f.rejects.count for f in self.files)
 
     @property
+    def total_filtered(self):
+        """صفوف اتشالت كأسطر مش بيانات — لازم تتعدّ عشان الشيل مايبقاش صامت."""
+        return sum(f.filtered_rows for f in self.files)
+
+    @property
     def failed_files(self):
         return [f for f in self.files if f.is_failure]
 
@@ -459,16 +491,35 @@ class RunReport:
         return [f for f in self.files if f.rejects.count]
 
     @property
+    def files_with_filtered(self):
+        return [f for f in self.files if f.filtered_rows]
+
+    @property
     def ok(self):
-        """العملية ناجحة بس لو مفيش ملف فشل ومفيش صفوف مرفوضة."""
-        return not self.fatal_error and not self.stopped and not self.failed_files and not self.files_with_rejects
+        """
+        العملية ناجحة بس لو مفيش ملف فشل، ومفيش صفوف مرفوضة، **ومفيش صفوف
+        اتشالت كأسطر مش بيانات**.
+
+        قبل كده filtered_rows مكانش بيتحسب هنا، فتقرير ممكن يقول JOB DONE
+        وصفوف حقيقية اتشالت في نفس التشغيل.
+        """
+        return (not self.fatal_error
+                and not self.stopped
+                and not self.failed_files
+                and not self.files_with_rejects
+                and not self.files_with_filtered)
 
     def summary_lines(self):
         lines = [
             f"ملفات: {len(self.files)} | صفوف جديدة: {self.total_new} | "
             f"مكرر: {self.total_duplicates} | موجود بالفعل: {self.total_already_stored} | "
-            f"مرفوض: {self.total_rejects}"
+            f"مرفوض: {self.total_rejects} | أسطر مش بيانات: {self.total_filtered}"
         ]
+        if self.total_filtered:
+            lines.append(
+                f"⚠️ {self.total_filtered} سطر اتشال كأنه سطر إعدادات Excel — "
+                "راجع السجل، لو دي بيانات حقيقية لازم تتحول لملف مفهوم."
+            )
         if self.total_duplicates:
             # الصفوف اللي بتضيع: متطابقة بالحرف مع صف تاني في نفس الدفعة
             lines.append(

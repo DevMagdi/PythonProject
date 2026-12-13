@@ -15,6 +15,7 @@ from etl_logic import (
     RejectLog,
     RunReport,
     align_columns,
+    blank_row_mask,
     clean_header,
     compute_row_hashes,
     detect_date_order,
@@ -73,9 +74,41 @@ class TestAlignColumns:
 
 class TestGarbageMask:
     def test_flags_excel_junk(self):
-        series = pd.Series(["d,f", "FDW", "000123", "0.0", "عادي"])
+        """سطور إعدادات Excel بس — المطابقة على القيمة الكاملة."""
+        series = pd.Series(["d,f", "FDW", "???", "Code", "000123", "عادي"])
         mask = garbage_mask(series)
-        assert list(mask) == [True, True, False, True, False]
+        assert list(mask) == [True, True, True, True, False, False]
+
+    @pytest.mark.parametrize("value", [
+        "CustomerCode",   # كان بيتشال: "Code" جزء من النص
+        "CODE123",        # كان بيتشال
+        "Coding",         # كان بيتشال
+        "code_client",    # كان بيتشال
+        "0",              # كان بيتشال: اختبار الصفر على العمود الأول
+        "0.00",           # كان بيتشال
+        "0.5",            # كان بيتشال: ^0\.0 كانت بتقري 0.5 كسطر إعدادات
+        "00",
+    ])
+    def test_real_values_are_not_garbage(self, value):
+        """أي قيمة حقيقية في العمود الأول لازم تفضل — دي بيانات عميل."""
+        assert list(garbage_mask(pd.Series([value]))) == [False]
+
+    def test_blank_row_mask_only_when_the_whole_row_is_empty(self):
+        frame = pd.DataFrame([
+            ["", "", ""],
+            ["0", "0.0", ""],
+            ["0", "", "بيانات"],
+            ["", "", "5"],
+        ])
+        assert list(blank_row_mask(frame)) == [True, True, False, False]
+
+    def test_blank_row_mask_keeps_a_zero_customer_code_with_data(self):
+        """كود عميل "0" مع بيانات في باقي الأعمدة مش صف فاضي."""
+        frame = pd.DataFrame([["0", "100.50", "أحمد"]])
+        assert list(blank_row_mask(frame)) == [False]
+
+    def test_blank_row_mask_empty_frame(self):
+        assert len(blank_row_mask(pd.DataFrame())) == 0
 
 
 class TestPrepareChunk:
@@ -349,6 +382,29 @@ class TestDuplicateReporting:
         assert "2 صف مطابق اتشال" in text
         # وسطر مختلف لإعادة الاستيراد الآمنة
         assert "إعادة استيراد آمنة" in text
+
+    def test_a_run_that_filtered_rows_is_not_ok(self):
+        """
+        صف اتشال كسطر إعدادات = التشغيل مش ناجح.
+
+        قبل كده filtered_rows مكانش بيتحسب في RunReport.ok، فالتقرير كان
+        بيقول JOB DONE وصفوف حقيقية اتشالت في نفس التشغيل.
+        """
+        report = RunReport("run1")
+        outcome = self._outcome()
+        outcome.filtered_rows = 3
+        report.add(outcome)
+        assert not report.ok
+        assert report.total_filtered == 3
+        text = "\n".join(report.summary_lines())
+        assert "أسطر مش بيانات: 3" in text
+        assert "3 سطر اتشال" in text
+
+    def test_a_clean_run_has_no_filtered_rows(self):
+        report = RunReport("run1")
+        report.add(self._outcome())
+        assert report.ok
+        assert report.total_filtered == 0
 
     def test_no_warning_line_when_nothing_was_dropped(self):
         report = RunReport("run1")
