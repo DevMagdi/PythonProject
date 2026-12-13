@@ -740,6 +740,13 @@ class MainWindow(ctk.CTk):
         if cached and cached[0] == key and cached[1] is not None:
             return cached[1]
 
+        # لو بيانات الاتصال اتغيرت، بنقفل المحرك القديم قبل ما نعمل واحد جديد
+        if cached and cached[1] is not None:
+            try:
+                cached[1].dispose()
+            except Exception:
+                pass
+
         db_instance = DatabaseEngine(
             server=parts["server"],
             database=parts["database"],
