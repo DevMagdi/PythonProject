@@ -185,36 +185,13 @@ class ReturnedChequesPage(LegacyInquiryPage):
                         raise Exception("لا يوجد اتصال بقاعدة البيانات.")
 
                     cust_str = cust_no.strip()
-                    try:
-                        cust_int_str = str(int(cust_str))
-                    except Exception:
-                        cust_int_str = cust_str
 
-                    # 1. جلب اسم العميل
-                    target_table = None
-                    try:
-                        branch_query, branch_params = screen_queries.branch_table(branch_code)
-                        branch_df = pd.read_sql(text(branch_query), engine, params=branch_params)
-                        if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
-                            target_table = str(branch_df.iloc[0]['TableName']).strip()
-                    except Exception:
-                        pass
+                    def _read(sql_text, params):
+                        return pd.read_sql(text(sql_text), engine, params=params)
 
-                    fetched_client_name = "غير مسجل"
-                    if target_table:
-                        try:
-                            client_query, client_params = screen_queries.client_name(
-                                target_table, cust_str, cust_int_str)
-                            client_df = pd.read_sql(text(client_query), engine, params=client_params)
-                            if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
-                                fetched_client_name = clean_arabic_name(str(client_df.iloc[0].get('BNAME')).strip())
-                        except Exception:
-                            pass
-
-                    # 2. الاستعلام عن الشيكات المرتدة (العمود المُفهرس، وكل القيم parameters)
-                    sql_cheques, cheque_params = screen_queries.returned_cheques_rows(
-                        branch_code, cust_str, cust_int_str)
-                    df = pd.read_sql(text(sql_cheques), engine, params=cheque_params)
+                    # اسم العميل + الشيكات — المنطق كله في screen_queries (قابل للاختبار)
+                    fetched_client_name, df = screen_queries.load_returned_cheques(
+                        _read, branch_code, cust_str, clean_name=clean_arabic_name)
 
                     # 3. المعالجة والتجميع باستخدام Pandas
                     if not df.empty:

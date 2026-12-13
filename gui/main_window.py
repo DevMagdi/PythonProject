@@ -28,7 +28,7 @@ from PIL import Image
 
 from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS, resource_path, ...
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
-from utils import EnterpriseLogger
+from utils import EnterpriseLogger, safe_table
 from database import DatabaseEngine
 from version import version_label
 
@@ -1001,9 +1001,13 @@ class MainWindow(ctk.CTk):
                 if not tname or str(tname).lower() in ["null", "nan", ""]:
                     continue
     
-                tname_clean = str(tname).replace("[dbo].", "").replace("dbo.", "").strip()
-                tname_clean = tname_clean.strip("[]")
-                self.branch_table_mapping[code] = f"[dbo].[{tname_clean}]"
+                # اسم الجدول جاي من الداتابيز: safe_table بترفض أي اسم فيه محاولة حقن
+                try:
+                    self.branch_table_mapping[code] = safe_table(tname)
+                except ValueError as table_err:
+                    self.sys_logger.log(
+                        f"⚠️ اسم جدول غير صالح للفرع {code}: {table_err}", "WARNING")
+                    continue
     
             branches_list = list(self.branch_mapping.keys())
             if branches_list:
