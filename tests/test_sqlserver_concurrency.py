@@ -11,10 +11,12 @@ container (وظيفة ``sqlserver`` في ``.github/workflows/tests.yml``)، وم
    صفوف واحدة بالظبط، ومفيش صف مكرر ومفيش تشغيل فشل.
 2. جدول السجل (``FGS_APP_LOG``) لما بيتعمل من كذا مستخدم في نفس اللحظة →
    جدول واحد، ومحاولة CREATE اللي بتخسر السباق بتتعامل كنجاح مش كفشل.
+
+أسماء الجداول ثابتة ومكتوبة بنصها (مفيش f-string في SQL) عشان حارس حقن SQL في
+``tests/test_sql_injection_sweep.py`` يفضل شغال على الكود كله.
 """
 import os
 import threading
-import uuid
 
 import pytest
 
@@ -31,6 +33,27 @@ pytestmark = pytest.mark.skipif(
 ROWS = 200
 COLUMNS = ("CNO", "CAMT", "SYS_HASH")
 
+DESTINATION = "dbo.TBL_CONC_PUBLISH"
+STAGING_A = "dbo.STG_CONC_A"
+STAGING_B = "dbo.STG_CONC_B"
+AUDIT_TABLE = "FGS_APP_LOG_CONC"
+
+# كل جملة مكتوبة بنصها بالكامل: مفيش تنسيق ولا تجميع في نص SQL (شوف حارس الحقن).
+CREATE_STAGING_A = (
+    "CREATE TABLE dbo.STG_CONC_A (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, "
+    "SYS_HASH NVARCHAR(64) NULL)"
+)
+CREATE_STAGING_B = (
+    "CREATE TABLE dbo.STG_CONC_B (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, "
+    "SYS_HASH NVARCHAR(64) NULL)"
+)
+INSERT_STAGING_A = (
+    "INSERT INTO dbo.STG_CONC_A (CNO, CAMT, SYS_HASH) VALUES (:cno, :camt, :hash)"
+)
+INSERT_STAGING_B = (
+    "INSERT INTO dbo.STG_CONC_B (CNO, CAMT, SYS_HASH) VALUES (:cno, :camt, :hash)"
+)
+
 
 @pytest.fixture(scope="module")
 def engine():
@@ -43,30 +66,25 @@ def engine():
     eng.dispose()
 
 
-def _drop(engine, *tables):
+def _drop(engine, statements):
     from sqlalchemy import text
 
     with engine.begin() as conn:
-        for table in tables:
-            conn.execute(text(f"IF OBJECT_ID('{table}', 'U') IS NOT NULL DROP TABLE {table}"))
+        for statement in statements:
+            conn.execute(text(statement))
 
 
-def _make_staging(engine, name):
+def _create_staging(engine, create_sql, insert_sql):
     """جدول staging بنفس شكل اللي البرنامج بيعمله (النص كله + SYS_HASH)."""
     from sqlalchemy import text
 
     with engine.begin() as conn:
-        conn.execute(text(
-            f"CREATE TABLE {name} (CNO NVARCHAR(50) NULL, CAMT NVARCHAR(50) NULL, SYS_HASH NVARCHAR(64) NULL)"
-        ))
+        conn.execute(text(create_sql))
         rows = [
             {"cno": f"{index:06d}", "camt": f"{index}.50", "hash": f"H{index:04d}"}
             for index in range(ROWS)
         ]
-        conn.execute(
-            text(f"INSERT INTO {name} (CNO, CAMT, SYS_HASH) VALUES (:cno, :camt, :hash)"),
-            rows,
-        )
+        conn.execute(text(insert_sql), rows)
 
 
 def _run_together(workers):
@@ -95,21 +113,16 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
 
     from etl_db import SqlTarget
 
-    suffix = uuid.uuid4().hex[:8]
-    destination = f"TBL_CONC_{suffix}"
-    staging_a = f"STG_CONC_A_{suffix}"
-    staging_b = f"STG_CONC_B_{suffix}"
-
     target = SqlTarget(engine)
     target.init_system_tables()
-    _make_staging(engine, staging_a)
-    _make_staging(engine, staging_b)
+    _create_staging(engine, CREATE_STAGING_A, INSERT_STAGING_A)
+    _create_staging(engine, CREATE_STAGING_B, INSERT_STAGING_B)
 
     try:
-        target.ensure_table(destination, list(COLUMNS))
+        target.ensure_table(DESTINATION, list(COLUMNS))
         results, errors = _run_together([
-            lambda: target.publish_with_expected(destination, staging_a, destination, list(COLUMNS)),
-            lambda: target.publish_with_expected(destination, staging_b, destination, list(COLUMNS)),
+            lambda: target.publish_with_expected(DESTINATION, STAGING_A, DESTINATION, list(COLUMNS)),
+            lambda: target.publish_with_expected(DESTINATION, STAGING_B, DESTINATION, list(COLUMNS)),
         ])
 
         assert errors == [], f"تشغيل فشل أثناء التزامن: {errors}"
@@ -120,10 +133,14 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
         )
 
         with engine.connect() as conn:
-            total = conn.execute(text(f"SELECT COUNT(*) FROM {destination}")).scalar()
+            total = conn.execute(text("SELECT COUNT(*) FROM dbo.TBL_CONC_PUBLISH")).scalar()
         assert int(total) == ROWS
     finally:
-        _drop(engine, destination, staging_a, staging_b)
+        _drop(engine, [
+            "DROP TABLE IF EXISTS dbo.TBL_CONC_PUBLISH",
+            "DROP TABLE IF EXISTS dbo.STG_CONC_A",
+            "DROP TABLE IF EXISTS dbo.STG_CONC_B",
+        ])
 
 
 def test_concurrent_audit_table_creation_makes_one_table(engine):
@@ -132,10 +149,8 @@ def test_concurrent_audit_table_creation_makes_one_table(engine):
 
     from audit_log import SqlSink
 
-    table = f"FGS_APP_LOG_CONC_{uuid.uuid4().hex[:8]}"
-
     def worker():
-        sink = SqlSink(engine, table)
+        sink = SqlSink(engine, AUDIT_TABLE)
         return sink.ensure_table()
 
     try:
@@ -146,8 +161,9 @@ def test_concurrent_audit_table_creation_makes_one_table(engine):
 
         with engine.connect() as conn:
             count = conn.execute(
-                text("SELECT COUNT(*) FROM sys.tables WHERE name = :name"), {"name": table}
+                text("SELECT COUNT(*) FROM sys.tables WHERE name = :name"),
+                {"name": AUDIT_TABLE},
             ).scalar()
         assert int(count) == 1
     finally:
-        _drop(engine, table)
+        _drop(engine, ["DROP TABLE IF EXISTS dbo.FGS_APP_LOG_CONC"])
