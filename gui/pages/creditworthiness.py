@@ -115,9 +115,11 @@ class CreditworthinessInquiryPage(LegacyInquiryPage):
                 self.cmb_credit_branch.configure(values=branches)
                 self.cmb_credit_branch.set(branches[0])
             else:
-                branch_loader.retry_later(self, 500, load_initial_data)
+                if branch_loader.retry_later(self, 500, load_initial_data) is None:
+                    branch_loader.offer_retry(self, self.cmb_credit_branch, load_initial_data)
 
-        branch_loader.retry_later(self, 500, load_initial_data)
+        if branch_loader.retry_later(self, 500, load_initial_data) is None:
+            branch_loader.offer_retry(self, self.cmb_credit_branch, load_initial_data)
         self.ent_credit_cust_no.bind("<Return>", lambda event: execute_search())
         self.ent_credit_cclntm.bind("<Return>", lambda event: execute_search())
 

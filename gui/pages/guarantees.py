@@ -133,7 +133,8 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
             else:
                 self.cmb_lg_currency.configure(values=["الجنيه المصري", "دولار أمريكي", "يورو"])
 
-        branch_loader.retry_later(self, 500, load_initial_data)
+        if branch_loader.retry_later(self, 500, load_initial_data) is None:
+            branch_loader.offer_retry(self, self.cmb_lg_branch, load_initial_data)
         self.ent_lg_cust_no.bind("<Return>", lambda event: execute_search())
 
         def clear_search():

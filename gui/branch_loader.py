@@ -60,3 +60,33 @@ def reset(owner, key="branches"):
 
 def give_up_text(what="الفروع"):
     return f"- مش قادر أوصل لـ{what}، جرّب تاني -"
+
+
+def offer_retry(owner, combo, callback, key="branches", text="🔄 حاول تاني"):
+    """
+    بعد ما المحاولات تخلص: بيحط زرار جانب الكومبو يجرّب تاني لما المستخدم يدوسه.
+
+    المستخدم اللي الـVPN بتاعه رجع مش لازم يقفل الشاشة ويفتحها عشان يعرف.
+    بيرجّع الزرار، أو None لو الواجهة مش متاحة (زي وقت الاختبارات).
+    """
+    reset(owner, key)
+    try:
+        import customtkinter as ctk
+    except Exception:
+        return None
+
+    master = getattr(combo, "master", None)
+    if master is None:
+        return None
+
+    try:
+        button = ctk.CTkButton(
+            master, text=text, width=120, height=30, corner_radius=8,
+            fg_color="#005C34", hover_color="#00452A", text_color="white",
+            font=("Segoe UI", 12, "bold"),
+            command=lambda: (button.destroy(), callback()),
+        )
+        button.pack(side="left", padx=6)
+    except Exception:
+        return None
+    return button
