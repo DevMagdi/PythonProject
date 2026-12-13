@@ -42,6 +42,11 @@ class FakeTarget:
         return sum(1 for value in df["SYS_HASH"] if (destination, value) not in self.index)
 
     def publish(self, table, staging_table, destination, columns):
+        _expected, inserted = self.publish_with_expected(table, staging_table, destination, columns)
+        return inserted
+
+    def publish_with_expected(self, table, staging_table, destination, columns):
+        """زي publish بس بيرجّع (المتوقع، المكتوب) — الاتنين من "نفس الترانزاكشن"."""
         if self.fail_publish:
             raise RuntimeError("write failed")
         df = self.staged[staging_table]
@@ -54,7 +59,7 @@ class FakeTarget:
             self.index.add((destination, value))
             info["rows"].append({c: row[c] for c in columns if c in df.columns})
             inserted += 1
-        return inserted
+        return inserted + 0, inserted
 
     def drop_table_if_exists(self, table):
         self.tables.pop(table, None)

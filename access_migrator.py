@@ -321,14 +321,17 @@ class AccessToSQL:
         if mode == 'replace' and not force_append:
             if dest_exists:
                 backup = f"{dest_name}__prev_{self.run_id}"[:120]
-                conn.execute(text(f"EXEC sp_rename N'{self._rename_target(dest_name)}', N'{backup}'"))
+                conn.execute(text(f"EXEC sp_rename N'{self._rename_target(dest_name)}', "
+                                  f"N'{quote_identifier(backup)}'"))
                 backups.append(backup)
-            conn.execute(text(f"EXEC sp_rename N'{self._rename_target(staging)}', N'{dest_name}'"))
+            conn.execute(text(f"EXEC sp_rename N'{self._rename_target(staging)}', "
+                              f"N'{quote_identifier(dest_name)}'"))
             return
 
         # append
         if not dest_exists:
-            conn.execute(text(f"EXEC sp_rename N'{self._rename_target(staging)}', N'{dest_name}'"))
+            conn.execute(text(f"EXEC sp_rename N'{self._rename_target(staging)}', "
+                              f"N'{quote_identifier(dest_name)}'"))
             return
 
         staging_cols = self._table_columns(conn, staging)
@@ -347,8 +350,14 @@ class AccessToSQL:
 
     @staticmethod
     def _rename_target(name):
-        """sp_rename بياخد الاسم من غير أقواس: dbo.Table."""
-        return f"dbo.{name}"
+        """
+        الاسم اللي sp_rename بياخده: `[dbo].[Table]`.
+
+        الأسماء جاية من ملف Access (يعني من ملف ممكن حد يسلّمه لك)، فبتمر على
+        نفس quote_identifier اللي بيمنع أي حقن في باقي الملف. sp_rename بيقبل
+        الاسم بين أقواس مربعة، وده اللي بيخلي اسم فيه مسافة أو قوس يشتغل صح.
+        """
+        return f"{quote_identifier('dbo')}.{quote_identifier(name)}"
 
     def _table_columns(self, conn, table):
         rows = conn.execute(text(
