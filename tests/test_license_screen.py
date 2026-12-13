@@ -11,6 +11,7 @@ import tkinter as tk  # noqa: E402
 
 import license_screen  # noqa: E402
 import license_verify  # noqa: E402
+import ui_display  # noqa: E402  (المساعد في نفس مجلد الاختبارات)
 
 
 def _display_is_available():
@@ -49,7 +50,13 @@ def window():
     roots = []
 
     def build(status):
-        root = license_screen.build_window(status)
+        try:
+            root = license_screen.build_window(status)
+        except Exception as exc:            # noqa: BLE001
+            # Tk على الـrunner ناقصه ملفات (tk.tcl/ttk) مش عيب في شاشة الترخيص
+            if ui_display.is_display_error(exc):
+                pytest.skip(f"Tk على الـrunner ناقصه ملفات: {exc}")
+            raise
         roots.append(root)
         root.update_idletasks()
         return root
