@@ -33,7 +33,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends unixodbc-dev python3-tk
+          sudo apt-get install -y --no-install-recommends unixodbc-dev python3-tk xvfb
 
       - name: تثبيت الحزم
         run: |
@@ -46,7 +46,15 @@ jobs:
 
       - name: تشغيل الاختبارات
         # -W default: التحذيرات تبان في اللوج (اتشالت filterwarnings("ignore") من الكود)
-        run: python -m pytest -q -W default
+        # xvfb-run على لينكس: tests/test_pages_smoke.py بيفتح كل صفحة فعلاً، ومن غير
+        # شاشة الاختبار بيتخطّى ومش بيمسك حاجة.
+        shell: bash
+        run: |
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            xvfb-run -a python -m pytest -q -W default
+          else
+            python -m pytest -q -W default
+          fi
 
   # تزامن حقيقي: SQL Server في service container، واختبارات بتفتح اتصالات فعلية.
   # الاختبارات دي بتتخطى لو FGS_SQLSERVER_DSN مش متظبط، فباقي الوظايف مش متأثرة.
