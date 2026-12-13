@@ -13,6 +13,7 @@ from tkinter import messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -131,7 +132,7 @@ class CancelledCertsPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                self.after(500, load_branches_to_combo)
+                branch_loader.retry_later(self, 500, load_branches_to_combo)
 
         load_branches_to_combo()
         self.ent_canc_cust_no.bind("<Return>", lambda event: execute_search())

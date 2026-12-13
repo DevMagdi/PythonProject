@@ -18,6 +18,7 @@ from sqlalchemy import text
 import page_errors
 import screen_queries
 
+from gui import branch_loader
 from gui.constants import *
 from gui.components import DataTable
 from gui.components.data_table import cheque_columns
@@ -112,7 +113,7 @@ class ReturnedChequesPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                self.after(500, load_initial_data)
+                branch_loader.retry_later(self, 500, load_initial_data)
                 return
 
             def fetch_currencies():

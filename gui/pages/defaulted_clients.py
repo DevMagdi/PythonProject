@@ -18,6 +18,7 @@ from sqlalchemy import text
 import page_errors
 import screen_queries
 
+from gui import branch_loader
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -106,7 +107,7 @@ class DefaultingClientPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                self.after(500, load_initial_data)
+                branch_loader.retry_later(self, 500, load_initial_data)
 
         load_initial_data()
         self.ent_defaulter_cust_no.bind("<Return>", lambda event: execute_search())
