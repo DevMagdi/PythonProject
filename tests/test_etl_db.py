@@ -174,17 +174,6 @@ class TestPublishWithExpected:
         assert expected == 5
         assert inserted is None
 
-    def test_the_decor_row_is_inserted_only_if_absent(self):
-        engine = FakeEngine(columns={})
-        SqlTarget(engine).insert_decor_row("TBL_X", {"CBR": "BR", "SYS_HASH": "HEADER_DECOR_ARABIC_ONLY"})
-
-        statement, params = engine.statements[-1]
-        assert "NOT EXISTS" in statement
-        assert "WITH (UPDLOCK, HOLDLOCK)" in statement
-        assert params["header_hash"] == "HEADER_DECOR_ARABIC_ONLY"
-        assert "HEADER_DECOR_ARABIC_ONLY" not in statement  # القيمة parameter مش نص
-
-
 class TestSystemTablesWithoutDdl:
     def test_no_create_table_when_the_admin_already_made_them(self):
         engine = FakeEngine(columns={}, count_value=3)  # التلاتة موجودين

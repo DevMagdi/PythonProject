@@ -29,11 +29,6 @@ class FakeTarget:
     def count_rows(self, table):
         return len(self.tables.get(table, {"rows": []})["rows"])
 
-    def insert_decor_row(self, table, values_by_column):
-        info = self.tables.setdefault(table, {"columns": list(values_by_column), "rows": []})
-        info["rows"].append(dict(values_by_column))
-
-    # --- staging والنشر ---
     def stage(self, df, staging_table):
         if self.fail_stage:
             raise RuntimeError("staging failed")
