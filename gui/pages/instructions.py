@@ -13,6 +13,7 @@ import pandas as pd
 from utils import safe_table
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -266,7 +267,7 @@ class InstructionsPage(LegacyInquiryPage):
 
                     if not target_table:
                         branch_query = "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?"
-                        branch_df = pd.read_sql(branch_query, engine, params=(clean_branch,))
+                        branch_df = query_cap.read_sql(branch_query, engine, params=(clean_branch,))
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
 
@@ -284,7 +285,7 @@ class InstructionsPage(LegacyInquiryPage):
                                   AND BNAME IS NOT NULL 
                                   AND BNAME <> ''
                             """
-                            client_df = pd.read_sql(client_query, engine, params=tuple(cust_variants))
+                            client_df = query_cap.read_sql(client_query, engine, params=tuple(cust_variants))
                             if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
                                 fetched_client_name = str(client_df.iloc[0]['BNAME']).strip()
                         except Exception as cl_err:
@@ -300,7 +301,7 @@ class InstructionsPage(LegacyInquiryPage):
                         WHERE tclnt IN ({c_placeholders})
                           AND tbr IN ({b_placeholders})
                     """
-                    df = pd.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
+                    df = query_cap.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
 
                     self.after(0, lambda: on_data_loaded(df, fetched_client_name, clean_cust, branch_name))
                 except Exception as e:
@@ -415,7 +416,7 @@ class InstructionsPage(LegacyInquiryPage):
                 row_styles=STATUS_ROW_STYLES,
             )
             self.instructions_table.pack(fill="x", padx=10, pady=(0, 10))
-            self.instructions_table.set_rows(rows)
+            self.instructions_table.set_rows(rows, more=query_cap.LAST_RESULT_MORE["more"])
             self._timing_rows = len(rows)
 
         # الرسم متاح كـmethod عشان الاختبارات والقياس يستدعوه زي باقي الشاشات
