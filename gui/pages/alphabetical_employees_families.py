@@ -146,7 +146,6 @@ class AlphabeticalEmployeesFamiliesPage(LegacyInquiryPage):
                     query = """
                             SELECT DISTINCT Bname
                             FROM [dbo].[TBL_medical_treatment] \
-                            WITH (NOLOCK)
                             WHERE Bname LIKE ?
                             ORDER BY Bname ASC \
                             """
