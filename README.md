@@ -28,6 +28,43 @@ pip install -r requirements.txt
 كل النسخ في `requirements.txt` مثبتة (pinned)، فالتثبيت النضيف على جهاز جديد بيطلع نفس النسخ بالظبط.
 لو هتشتغل على الكود وتشغّل الاختبارات، استخدم `requirements-dev.txt` بدل الأول.
 
+## نسخة نضيفة من الريبو (clone) — إيه اللي محتاجه قبل ما تشتغل
+
+الريبو مابيشيلش أي أسرار: `config.json` و `.env` مش متكمّتين، وبيتجاهلهم `.gitignore`.
+
+```bat
+git clone https://github.com/DevMagdi/PythonProject.git
+cd PythonProject
+python -m venv .venv
+.venv\Scripts\activate
+pip install -r requirements.txt
+```
+
+**الكونفج:** انسخ `config.example.json` لاسم `config.json` جنب `main.py` واملأ
+`server` و `db_name` و `user` و `password` و `root_folder` و `license_info.key`.
+الملف ده بيتجاهله git، فمش هيتكمّت بالغلط.
+
+ترتيب البحث عن الكونفج (نفس اللي في `config_store.py`):
+
+1. `FGS_CONFIG_PATH` — مسار كامل لأي ملف كونفج (ده اللي تستخدمه لو الكونفج على الشير
+   أو في مكان تاني): `set FGS_CONFIG_PATH=\\fileserver\share\FGS\config.json`
+2. `fgs_config_location.json` جنب البرنامج (بيكتبه المُثبّت).
+3. `config.json` جنب البرنامج (النسخة المحلية اللي عملتها فوق).
+
+**قبل أول تشغيل كمان:** لازم `ODBC Driver 17 or 18 for SQL Server`، وقاعدة البيانات
+لازم تكون موجودة بالجداول اللي البرنامج متوقعها. أول تشغيل بيعمل `mask_key.bin`
+محلياً لو مش موجود (بيتجاهله git).
+
+**الاختبارات:**
+
+```bat
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+اختبارات الواجهة بتتخطى لو مفيش شاشة (display). على لينكس شغّلها تحت
+`xvfb-run -a python -m pytest -q` عشان تشتغل زي CI.
+
 ## التشغيل
 
 ```bat
