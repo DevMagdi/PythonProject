@@ -91,14 +91,16 @@ class DashboardPage(LegacyInquiryPage):
         self.log_box.pack(fill="both", expand=True, padx=10, pady=10)
 
         # ✅ HISTORY: Dark Background & White Text
-        cols = ("#", "اسم الملف", "الصفوف المضافة", "الحالة", "التاريخ")
+        cols = ("#", "اسم الملف", "الصفوف المضافة", "المكرر", "الحالة", "التاريخ")
         self.tree = ttk.Treeview(tabs.tab("سجل الملفات"), columns=cols, show="headings", height=10)
         self.style_treeview()  # Apply dark style
 
         for c in cols: self.tree.heading(c, text=c)
         self.tree.column("#", width=60, anchor="center")
-        self.tree.column("اسم الملف", width=400)
+        self.tree.column("اسم الملف", width=360)
         self.tree.column("الصفوف المضافة", width=80)
+        # الصفوف اللي اتشالت لأنها متطابقة — العمود اللي كان ناقص
+        self.tree.column("المكرر", width=110, anchor="center")
         self.tree.column("الحالة", width=120, anchor="center")
 
         scrolly = ttk.Scrollbar(tabs.tab("سجل الملفات"), orient="vertical", command=self.tree.yview)

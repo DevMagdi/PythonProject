@@ -242,7 +242,10 @@ class FileOutcome:
         self.path = path
         self.status = self.EMPTY
         self.new_rows = 0
+        # صفوف متطابقة اتشالت من نفس الدفعة (نسخة مطابقة ليها في نفس الدفعة)
         self.duplicate_rows = 0
+        # صفوف ليها نسخة مطابقة في الجدول بالفعل (إعادة استيراد آمنة)
+        self.already_stored = 0
         self.filtered_rows = 0
         self.chunks = 0
         self.error = ""
@@ -260,6 +263,8 @@ class FileOutcome:
         text = f"{self.name}: {self.new_rows} صف جديد"
         if self.duplicate_rows:
             text += f"، {self.duplicate_rows} مكرر"
+        if self.already_stored:
+            text += f"، {self.already_stored} موجود بالفعل"
         if self.filtered_rows:
             text += f"، {self.filtered_rows} سطر مش بيانات"
         if self.rejects.count:
@@ -296,6 +301,10 @@ class RunReport:
         return sum(f.duplicate_rows for f in self.files)
 
     @property
+    def total_already_stored(self):
+        return sum(f.already_stored for f in self.files)
+
+    @property
     def total_rejects(self):
         return sum(f.rejects.count for f in self.files)
 
@@ -315,10 +324,78 @@ class RunReport:
     def summary_lines(self):
         lines = [
             f"ملفات: {len(self.files)} | صفوف جديدة: {self.total_new} | "
-            f"مكرر: {self.total_duplicates} | مرفوض: {self.total_rejects}"
+            f"مكرر: {self.total_duplicates} | موجود بالفعل: {self.total_already_stored} | "
+            f"مرفوض: {self.total_rejects}"
         ]
+        if self.total_duplicates:
+            # الصفوف اللي بتضيع: متطابقة بالحرف مع صف تاني في نفس الدفعة
+            lines.append(
+                f"⚠️ {self.total_duplicates} صف مطابق اتشال ومش هيتسجل في الجدول "
+                f"(الملف فيه حركتين متطابقتين بالحرف)"
+            )
+        if self.total_already_stored:
+            lines.append(
+                f"ℹ️ {self.total_already_stored} صف موجود بالفعل في الجدول (من تشغيل سابق "
+                f"أو ملف تاني) — اتخطى (إعادة استيراد آمنة، مفيش داتا ضاعت)"
+            )
         for outcome in self.files:
             lines.append(f"  - [{outcome.status}] {outcome.summary()}")
         if self.fatal_error:
             lines.append(f"  خطأ عام: {self.fatal_error}")
         return lines
+
+
+# ========================================================
+# 🧾 نص سجل الملفات (SYS_FILES_LOG.MESSAGE)
+# ========================================================
+# العدّادات بتتكتب في أول النص بعلامة ثابتة، عشان تفضل مقروءة حتى لو
+# العمود قص النص عند حده (1000 حرف في etl_db.record_file).
+DUPLICATE_MARKER = "مكرر:"
+ALREADY_STORED_MARKER = "موجود بالفعل:"
+
+
+def file_log_message(outcome):
+    """
+    نص سطر السجل لملف واحد: عدد الصفوف المتطابقة اللي اتشالت، وبعدها السبب.
+
+    الرقمين بيتكتبوا قبل سبب الرفض مش بعده، عشان لو النص اتقص يفضلوا موجودين.
+    """
+    parts = []
+    if outcome.duplicate_rows or outcome.already_stored:
+        parts.append(f"{DUPLICATE_MARKER} {int(outcome.duplicate_rows)}")
+        parts.append(f"{ALREADY_STORED_MARKER} {int(outcome.already_stored)}")
+    reason = outcome.rejects.describe() or outcome.error
+    if reason:
+        parts.append(str(reason))
+    return " | ".join(parts)
+
+
+def parse_file_log_message(message):
+    """
+    (المكرر، الموجود بالفعل) من نص السجل، أو (None, None) لو مش مكتوبين.
+
+    السطور القديمة (قبل ما الأرقام دي تتكتب) بترجع (None, None) — مش صفر،
+    عشان الشاشة تفرّق بين «مفيش تكرار» و«مفيش رقم متسجل».
+    """
+    text = "" if message is None else str(message)
+    duplicates = re.search(DUPLICATE_MARKER + r"\s*(\d+)", text)
+    already = re.search(ALREADY_STORED_MARKER + r"\s*(\d+)", text)
+    return (
+        int(duplicates.group(1)) if duplicates else None,
+        int(already.group(1)) if already else None,
+    )
+
+
+def duplicate_cell_text(message):
+    """
+    نص خلية «المكرر» في شاشة سجل الملفات.
+
+    السطور القديمة اللي مافيهاش أرقام بترجع «-» (مش صفر)، عشان محدش يفتكر
+    إن الصفر معناه إن مفيش تكرار اتسجل.
+    """
+    duplicates, already = parse_file_log_message(message)
+    if duplicates is None:
+        return "-"
+    if already:
+        return f"{duplicates} (+{already} موجود)"
+    return str(duplicates)

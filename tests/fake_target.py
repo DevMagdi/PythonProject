@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """مستهدف ETL وهمي في الذاكرة — بيسمح باختبار التشغيل كله بدون SQL Server."""
 
+from etl_db import PublishResult
+
 
 class FakeTarget:
     def __init__(self):
@@ -39,24 +41,40 @@ class FakeTarget:
         return sum(1 for value in df["SYS_HASH"] if (destination, value) not in self.index)
 
     def publish(self, table, staging_table, destination, columns):
-        _expected, inserted = self.publish_with_expected(table, staging_table, destination, columns)
-        return inserted
+        return self.publish_with_expected(table, staging_table, destination, columns).inserted
 
     def publish_with_expected(self, table, staging_table, destination, columns):
-        """زي publish بس بيرجّع (المتوقع، المكتوب) — الاتنين من "نفس الترانزاكشن"."""
+        """
+        زي publish بس بيرجّع ``PublishResult`` — بنفس معاني SQL الحقيقية.
+
+        الصف المكرر جوه نفس الدفعة بيتحسب ``collapsed`` (زي ما الـ DISTINCT
+        بيشيله)، والصف اللي ليه نسخة في الفهرس من قبل بيتحسب ``already_stored``.
+        """
         if self.fail_publish:
             raise RuntimeError("write failed")
         df = self.staged[staging_table]
         info = self.tables.setdefault(table, {"columns": [], "rows": []})
+        offered = len(df)
+        # الفهرس زي ما هو قبل الدفعة — زي ما جملة العد بتشوفه في SQL
+        index_before = set(self.index)
+        candidates = [row["SYS_HASH"] for _, row in df.iterrows()
+                      if (destination, row["SYS_HASH"]) not in index_before]
+        # المتوقع = الهاشات المختلفة (زي SELECT COUNT(DISTINCT ...) في SQL)
+        expected = len(set(candidates))
         inserted = 0
         for _, row in df.iterrows():
             value = row["SYS_HASH"]
-            if (destination, value) in self.index:
+            if (destination, value) in index_before:
                 continue
+            if (destination, value) in self.index:
+                continue  # نسخة مطابقة اتكتبت في نفس الدفعة — الـ DISTINCT شالها
             self.index.add((destination, value))
             info["rows"].append({c: row[c] for c in columns if c in df.columns})
             inserted += 1
-        return inserted + 0, inserted
+        collapsed = len(candidates) - inserted
+        already = offered - len(candidates)
+        return PublishResult(expected=expected, inserted=inserted,
+                             collapsed=collapsed, already_stored=already)
 
     def drop_table_if_exists(self, table):
         self.tables.pop(table, None)
