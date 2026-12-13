@@ -251,10 +251,41 @@ class TestRowHashes:
         df = pd.DataFrame({"CNO": ["1"]})
         assert compute_row_hashes(df, "TBL_A", ["CNO"]) != compute_row_hashes(df, "TBL_B", ["CNO"])
 
-    def test_null_vs_empty_string_differ(self):
+    def test_null_and_empty_string_are_the_same_value(self):
+        """
+        خلية فاضية وخلية مش موجودة = "مفيش قيمة".
+
+        قبل كده كانوا هاشين مختلفين، فالصف اللي جاي من ملف فيه العمود فاضي
+        وملف تاني العمود نفسه مش موجود كان بيتكتب مرتين.
+        """
         a = pd.DataFrame({"CNO": [None]})
         b = pd.DataFrame({"CNO": [""]})
-        assert compute_row_hashes(a, "T", ["CNO"]) != compute_row_hashes(b, "T", ["CNO"])
+        assert compute_row_hashes(a, "T", ["CNO"]) == compute_row_hashes(b, "T", ["CNO"])
+
+    def test_hash_is_stable_across_different_column_sets(self):
+        """
+        نفس الصف من إطار بعمودين وإطار بعمود واحد، بنفس الـ schema = نفس الهاش.
+
+        ده جوهر الإصلاح: الهاش على أعمدة الوجهة مش على أعمدة الملف.
+        """
+        schema = ["CNO", "CAMT"]
+        two_columns = pd.DataFrame({"CNO": ["1"], "CAMT": [""]})
+        one_column = pd.DataFrame({"CNO": ["1"]})
+        assert (compute_row_hashes(two_columns, "T", ["CNO", "CAMT"], schema=schema)
+                == compute_row_hashes(one_column, "T", ["CNO"], schema=schema))
+
+    def test_schema_order_does_not_matter(self):
+        df = pd.DataFrame({"CNO": ["1"], "CAMT": ["5"]})
+        assert (compute_row_hashes(df, "T", ["CNO", "CAMT"], schema=["CNO", "CAMT"])
+                == compute_row_hashes(df, "T", ["CNO", "CAMT"], schema=["CAMT", "CNO"]))
+
+    def test_a_different_value_in_a_missing_column_still_differs(self):
+        """عمود غايب قيمته "مفيش قيمة" — مش نفس صف فيه مبلغ حقيقي."""
+        schema = ["CNO", "CAMT"]
+        with_amount = pd.DataFrame({"CNO": ["1"], "CAMT": ["5"]})
+        without = pd.DataFrame({"CNO": ["1"]})
+        assert (compute_row_hashes(with_amount, "T", ["CNO", "CAMT"], schema=schema)
+                != compute_row_hashes(without, "T", ["CNO"], schema=schema))
 
     def test_hash_is_sha256_hex(self):
         df = pd.DataFrame({"CNO": ["1"]})

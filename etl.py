@@ -829,7 +829,12 @@ class ETLOrchestrator:
                     continue
 
                 df_final = df_work[valid_cols].copy()
-                df_final['SYS_HASH'] = compute_row_hashes(df_final, self.table_name, valid_cols)
+                # الهاش على أعمدة الوجهة الكاملة مش على أعمدة الملف: نفس الصف
+                # اللي جاي من ملف ناقص عمود لازم ياخد نفس الهاش، وإلا بيتكتب مرتين.
+                df_final['SYS_HASH'] = compute_row_hashes(
+                    df_final, self.table_name, valid_cols,
+                    schema=sorted(self.global_schema_map),
+                )
                 df_final['SYS_FOLDER'] = os.path.basename(os.path.dirname(f_path))
                 df_final['SYS_FILE'] = fname
                 df_final['SYS_CREATED'] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
