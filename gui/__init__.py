@@ -11,8 +11,9 @@ FIB Data Integration Hub — حزمة الواجهة الرسومية (CustomTki
 - main_window.py       : MainWindow (المعروفة سابقاً بـ FGSApp) — النافذة الرئيسية والتنقل.
 - pages/               : ملف مستقل لكل شاشة + PAGE_REGISTRY (Lazy Loading).
 """
-__all__ = ["FGSApp", "MainWindow"]
-__version__ = "2.1.0"
+from version import __version__
+
+__all__ = ["FGSApp", "MainWindow", "__version__"]
 
 
 def __getattr__(name):

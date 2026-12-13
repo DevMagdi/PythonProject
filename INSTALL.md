@@ -117,11 +117,11 @@
 
 1. انسخ ملفات النسخة الجديدة في **مجلد جديد** (مش فوق القديم):
    ```
-   C:\Program Files\FGS Smart ETL 3.6\
+   C:\Program Files\FGS Smart ETL 3.6.0\
    ```
 2. من موجّه أوامر **بصلاحية أدمن**:
    ```bat
-   cd "C:\Program Files\FGS Smart ETL 3.6"
+   cd "C:\Program Files\FGS Smart ETL 3.6.0"
    python install_migration.py --shared "\\fileserver\share\FGS\config.json" --dry-run
    ```
 3. الأداة بتطبع تقرير زي ده:
@@ -150,7 +150,7 @@
      • config.json (جنب الـ exe): ...
 
    ✅ shared_config: تم حفظ الكونفج المشترك: \\fileserver\share\FGS\config.json
-   ✅ config_location: ملف الإشارة: C:\Program Files\FGS Smart ETL 3.6\fgs_config_location.json
+   ✅ config_location: ملف الإشارة: C:\Program Files\FGS Smart ETL 3.6.0\fgs_config_location.json
    ✅ user_settings: إعدادات المستخدم: %LOCALAPPDATA%\FGS_Smart_ETL\user_settings.json
    ✅ legacy_untouched: التثبيت القديم ما اتلمسش (قراءة فقط): C:\Program Files\FGS Smart ETL
    ==============================================================
@@ -184,7 +184,7 @@
 
 **رجوع الكونفج المشترك (لو اتحفظت فيه قيم غلط):**
 ```bat
-cd "C:\Program Files\FGS Smart ETL 3.6"
+cd "C:\Program Files\FGS Smart ETL 3.6.0"
 python install_migration.py --shared "\\fileserver\share\FGS\config.json" ^
        --rollback "\\fileserver\share\FGS\config.json.bak_20261213_151500"
 ```
