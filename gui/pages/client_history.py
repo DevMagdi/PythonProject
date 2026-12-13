@@ -15,6 +15,7 @@ import customtkinter as ctk
 import pandas as pd
 
 from gui import branch_loader
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -154,7 +155,7 @@ class ClientHistoryInquiryPage(LegacyInquiryPage):
                                         FROM [dbo].[tbl_branches] \
                                         WHERE branchname = ? \
                                         """
-                    df_branch = pd.read_sql(branch_code_query, engine, params=(branch_name,))
+                    df_branch = query_cap.read_sql(branch_code_query, engine, params=(branch_name,), notice=self.history_results_scroll)
 
                     if df_branch.empty:
                         if hasattr(self, 'branch_mapping') and branch_name in self.branch_mapping:
@@ -173,7 +174,7 @@ class ClientHistoryInquiryPage(LegacyInquiryPage):
                                     FROM [dbo].[tbl_localrecruitmentprocesses] \
                                     WHERE IBR = ? AND ICLNT = ? \
                                     """
-                    df_history = pd.read_sql(history_query, engine, params=(branch_code, account_no))
+                    df_history = query_cap.read_sql(history_query, engine, params=(branch_code, account_no), notice=self.history_results_scroll)
 
                     self.after(0, lambda d=df_history, b=branch_name, a=account_no: update_results_ui(d, b, a))
                 except Exception as e:

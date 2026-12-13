@@ -14,6 +14,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from gui import query_cap
 from gui.constants import *
 
 # الألوان بتجي من gui.constants — كانت معرّفة هنا نسخة تانية
@@ -147,7 +148,7 @@ class AlphabeticalEmployeesFamiliesPage(LegacyInquiryPage):
 
                     # استخدام % بعد النص لجلب أي اسم يبدأ بالحروف المدخلة
                     search_param = f"{search_name}%"
-                    df = pd.read_sql(query, engine, params=(search_param,))
+                    df = query_cap.read_sql(query, engine, params=(search_param,), notice=self.emp_results_scroll)
 
                     self.after(0, lambda d=df: update_results_ui(d))
                 except Exception as e:
