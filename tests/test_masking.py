@@ -254,7 +254,7 @@ def test_the_local_fallback_config_is_never_used_for_the_key(monkeypatch):
 def share_style_path(*parts):
     """مسار شير صالح على النظام الحالي: UNC على ويندوز، مسار مطلق على لينكس."""
     if os.name == "nt":
-        return "\\\\" + "\\\\".join(parts)
+        return "\\\\" + "\\".join(parts)
     return os.path.join(os.sep, *parts)
 
 
