@@ -10,6 +10,9 @@ from sqlalchemy import create_engine, text
 DEFAULT_DRIVER = os.getenv("DB_DRIVER", "ODBC Driver 17 for SQL Server")
 # مهلة الاتصال/تسجيل الدخول بالثواني — سيرفر ميّت أو معلّق ما يعلّقش الخيط للأبد
 CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
+# حجم البركة: جلسة سيتركس واحدة مش محتاجة 15 اتصال بالسيرفر
+POOL_SIZE = max(1, int(os.getenv("DB_POOL_SIZE", "2")))
+POOL_MAX_OVERFLOW = max(0, int(os.getenv("DB_POOL_MAX_OVERFLOW", "3")))
 
 
 class FailureCache:
@@ -114,6 +117,9 @@ class DatabaseEngine:
                 pool_pre_ping=True,
                 # مهلة الاتصال: من غيرها login معلّق بيعلّق الخيط (وفي الواجهة: سبينر بلا نهاية)
                 connect_args={"timeout": CONNECT_TIMEOUT_SECONDS},
+                # بركة صغيرة: الافتراضي 5+10 يعني كل جلسة سيتركس تقدر تحجز 15 اتصال
+                pool_size=POOL_SIZE,
+                max_overflow=POOL_MAX_OVERFLOW,
             )
 
             # 🗄️ تسجيل كل جملة SQL بتتبعت من المحرك ده في السجل المركزي
