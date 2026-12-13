@@ -5,32 +5,60 @@ import time
 import datetime
 import gc
 import re
+import uuid
 
 import pandas as pd
-import hashlib
 import warnings
 
-from sqlalchemy import text, event
-from sqlalchemy.types import NVARCHAR
-from utils import EnterpriseLogger, DataProcessor
+from sqlalchemy import event
+from utils import EnterpriseLogger
 from database import DatabaseEngine
+from etl_db import SqlTarget
+from etl_logic import (
+    FileOutcome,
+    RunReport,
+    align_columns,
+    clean_header,
+    compute_row_hashes,
+    detect_header_row,
+    garbage_mask,
+    prepare_chunk,
+    staging_table_name,
+)
 
 warnings.filterwarnings("ignore")
 
 
+class ETLConnectionError(RuntimeError):
+    """اتصال قاعدة البيانات فشل — الرسالة بتظهر للمستخدم بدل ما البرنامج يكمل ويقع."""
+
+
 class ETLOrchestrator:
-    def __init__(self, server, db, user, password, root_folder, gui_log_callback):
+    def __init__(self, server, db, user, password, root_folder, gui_log_callback, target=None):
         self.logger = EnterpriseLogger(gui_log_callback)
         self.root_folder = root_folder
-
-        # ومررهم للـ DatabaseEngine 👇
-        self.db = DatabaseEngine(server, db, user, password, self.logger)
-
-        self._enable_fast_execution(self.db.engine)
 
         self.global_schema_map = {}
         self.table_name = ""
         self.stop_event = threading.Event()
+        self.run_id = datetime.datetime.now().strftime("%Y%m%d_%H%M%S") + "_" + uuid.uuid4().hex[:6]
+        self._staging_tables = []
+
+        if target is not None:
+            # مستهدف جاهز (بيستخدم في الاختبارات أو من برّه)
+            self.db = None
+            self.engine = getattr(target, "engine", None)
+            self.target = target
+        else:
+            self.db = DatabaseEngine(server, db, user, password, self.logger)
+            self.engine = self.db.engine
+            if self.engine is None:
+                raise ETLConnectionError(
+                    self.db.last_error or "فشل الاتصال بقاعدة البيانات. راجع بيانات الاتصال."
+                )
+            self.target = SqlTarget(self.engine)
+
+        self._enable_fast_execution(self.engine)
         self._init_system_tables()
     # ---------------------------------------------------------
         # ---------------------------------------------------------
@@ -55,93 +83,140 @@ class ETLOrchestrator:
             pass  # نتجاهل الخطأ لو مقدرش يكتب عشان ميوقفش البرنامج
 
     def _enable_fast_execution(self, engine):
+        if engine is None:
+            return
+
         @event.listens_for(engine, "before_cursor_execute")
         def receive_before_cursor_execute(conn, cursor, statement, params, context, executemany):
             if executemany:
                 cursor.fast_executemany = True
 
     def _init_system_tables(self):
-        try:
-            with self.db.engine.begin() as conn:
-                # 1. إنشاء جدول الهاش (منع التكرار)
-                conn.execute(text(
-                    "IF OBJECT_ID('SYS_MASTER_INDEX', 'U') IS NULL CREATE TABLE SYS_MASTER_INDEX (SYS_HASH CHAR(32) PRIMARY KEY WITH (IGNORE_DUP_KEY = ON));"))
+        self.target.init_system_tables()
 
-                # 2. إنشاء جدول اللوج (اللي كان ناقص)
-                conn.execute(text("""
-                    IF OBJECT_ID('SYS_FILES_LOG', 'U') IS NULL 
-                    CREATE TABLE SYS_FILES_LOG (
-                        ID INT IDENTITY(1,1) PRIMARY KEY, 
-                        FILE_NAME NVARCHAR(255), 
-                        ROW_COUNT INT, 
-                        STATUS NVARCHAR(50), 
-                        PROCESSED_AT DATETIME DEFAULT GETDATE()
-                    );
-                """))
-        except Exception as e:
-            print(f"Init Error: {e}")
     def _clean_header(self, val):
-        if pd.isna(val) or str(val).strip() == "": return "UNK"
-        clean = re.sub(r'[^\w]+', '_', str(val).strip())
-        return clean.strip('_')
+        return clean_header(val)
 
-    def read_file_chunks(self, file_path, chunk_size=100000):
-        ext = file_path.lower().split('.')[-1]
+    def read_file_chunks(self, file_path, chunk_size=100000, rejects=None):
+        """
+        قراءة الملف على دفعات.
+
+        بيرفع استثناء لو الملف مقروءش خالص (بدل ما يعدّي ويقول "تم")،
+        وكل سطر تالف بيتسجل في reject log بعدده وسببه.
+        """
+        ext = os.path.splitext(file_path)[1].lower().lstrip('.')
 
         # 1. Excel
-        if ext in ['xlsx', 'xls', 'xlsm']:
-            try:
-                # 🔥 التعديل: header=None
-                df = pd.read_excel(file_path, header=None, dtype=str, engine='calamine')
-            except ImportError:
-                df = pd.read_excel(file_path, header=None, dtype=str)
-            except Exception:
-                df = pd.read_excel(file_path, header=None, dtype=str)
-
+        if ext in ('xlsx', 'xls', 'xlsm'):
+            df = self._read_excel(file_path)
             total_rows = len(df)
-            if total_rows == 0: return
+            if total_rows == 0:
+                return
             for start in range(0, total_rows, chunk_size):
                 time.sleep(0.01)
                 yield df.iloc[start:start + chunk_size].copy()
             del df
             gc.collect()
+            return
 
         # 2. CSV
-        elif ext == 'csv':
-            encodings = ['utf-8', 'utf-8-sig', 'cp1256', 'latin1']
-            for enc in encodings:
-                try:
-                    # 🔥 التعديل: header=None (ده اللي هيمنع قراءة d,f,g كعناوين)
-                    reader = pd.read_csv(file_path, header=None, chunksize=chunk_size, encoding=enc, dtype=str,
-                                         on_bad_lines='skip')
-                    for chunk in reader:
-                        time.sleep(0.01)
-                        yield chunk
-                    break
-                except:
-                    continue
+        if ext == 'csv':
+            yield from self._read_csv_chunks(file_path, chunk_size, rejects)
+            return
+
+        raise ValueError(f"صيغة ملف غير مدعومة: {os.path.basename(file_path)}")
+
+    def _read_excel(self, file_path):
+        """قراءة ملف إكسل بأول محرك متاح، مع رسالة واضحة لو مفيش محرك."""
+        ext = os.path.splitext(file_path)[1].lower()
+        engines = ['xlrd', 'calamine'] if ext == '.xls' else ['calamine', 'openpyxl']
+        last_error = None
+        for engine in engines:
+            try:
+                return pd.read_excel(file_path, header=None, dtype=str,
+                                     keep_default_na=False, engine=engine)
+            except Exception as exc:  # محرك مش موجود أو الملف مش متوافق
+                last_error = exc
+                continue
+        raise ValueError(
+            f"تعذر قراءة ملف الإكسل {os.path.basename(file_path)}: {last_error}"
+        )
+
+    def _read_csv_chunks(self, file_path, chunk_size, rejects):
+        """قراءة CSV مع تجربة أكثر من ترميز، والتحقق من الترميز قبل إخراج أي صف."""
+        encodings = ['utf-8', 'utf-8-sig', 'cp1256', 'latin1']
+        last_error = None
+        for enc in encodings:
+            try:
+                reader = self._open_csv(file_path, chunk_size, enc, rejects)
+                first_chunk = next(iter(reader))
+            except StopIteration:
+                return
+            except Exception as exc:
+                last_error = exc
+                continue
+
+            time.sleep(0.01)
+            yield first_chunk
+            for chunk in reader:
+                time.sleep(0.01)
+                yield chunk
+            return
+
+        raise ValueError(
+            f"تعذر قراءة ملف CSV {os.path.basename(file_path)}: {last_error}"
+        )
+
+    def _open_csv(self, file_path, chunk_size, encoding, rejects):
+        kwargs = dict(header=None, chunksize=chunk_size, encoding=encoding,
+                      dtype=str, keep_default_na=False)
+        try:
+            # محرك python هو اللي بيدعم callable بيعد السطور التالفة
+            return pd.read_csv(file_path, engine='python',
+                               on_bad_lines=self._bad_line_handler(rejects), **kwargs)
+        except TypeError:
+            # نسخة pandas قديمة مابتدعمش callable — بنعدّ السطور المتخطاة كإجمالي
+            reader = pd.read_csv(file_path, on_bad_lines='skip', **kwargs)
+            if rejects is not None:
+                rejects.add(1, "نسخة pandas قديمة: سطور تالفة اتخطت بدون تفصيل")
+            return reader
+
+    @staticmethod
+    def _bad_line_handler(rejects):
+        def _handle(bad_line):
+            if rejects is not None:
+                rejects.add(1, "سطر تالف في الملف (عدد أعمدة غير متسق)")
+            return None
+        return _handle
+
     # ---------------------------------------------------------
-    # القارئ الموحد
+    # القارئ الموحد (بيستخدم في مسح الهيدر)
     # ---------------------------------------------------------
     def _read_file_unified(self, file_path, nrows=None, skiprows=None, header=None):
-        ext = file_path.lower().split('.')[-1]
+        ext = os.path.splitext(file_path)[1].lower().lstrip('.')
         try:
-            if ext in ['xlsx', 'xls', 'xlsm']:
-                eng = 'openpyxl' if ext != 'xls' else 'xlrd'
+            if ext in ('xlsx', 'xlsm'):
                 return pd.read_excel(file_path, nrows=nrows, skiprows=skiprows, header=header,
-                                     dtype=str, keep_default_na=False, engine=eng)
-            elif ext == 'csv':
+                                     dtype=str, keep_default_na=False, engine='openpyxl')
+            if ext == 'xls':
+                return pd.read_excel(file_path, nrows=nrows, skiprows=skiprows, header=header,
+                                     dtype=str, keep_default_na=False, engine='xlrd')
+            if ext == 'csv':
                 encodings = ['utf-8', 'utf-8-sig', 'cp1256', 'latin1']
+                last_error = None
                 for enc in encodings:
                     try:
                         return pd.read_csv(file_path, nrows=nrows, skiprows=skiprows, header=header,
-                                           encoding=enc, dtype=str, keep_default_na=False, on_bad_lines='skip')
-                    except:
+                                           encoding=enc, dtype=str, keep_default_na=False,
+                                           on_bad_lines='skip')
+                    except Exception as exc:
+                        last_error = exc
                         continue
+                self._log(f"⚠️ تعذر قراءة {os.path.basename(file_path)}: {last_error}", "WARNING")
                 return pd.DataFrame()
-            else:
-                return pd.DataFrame()
-        except Exception as e:
+            return pd.DataFrame()
+        except Exception as exc:
+            self._log(f"⚠️ تعذر قراءة {os.path.basename(file_path)}: {exc}", "WARNING")
             return pd.DataFrame()
 
     # ---------------------------------------------------------
@@ -200,41 +275,16 @@ class ETLOrchestrator:
 
         self.logger.log(f"🔨 Creating Master Table: {self.table_name} with {len(sorted_en_cols)} columns.")
 
-        cols_sql = [f"[{c}] NVARCHAR(MAX)" for c in sorted_en_cols]
-        cols_sql.extend([
-            "[SYS_FOLDER] NVARCHAR(255)",
-            "[SYS_FILE] NVARCHAR(255)",
-            "[SYS_CREATED] DATETIME DEFAULT GETDATE()",
-            "[SYS_HASH] CHAR(32)",
-            "[SYS_ID] INT IDENTITY(1,1) PRIMARY KEY"
-        ])
+        # إنشاء الجدول وتزويد أي عمود جديد اتظهر في الملفات (بدون مسح أي بيانات)
+        self.target.ensure_table(self.table_name, sorted_en_cols)
 
-        create_sql = f"""
-        IF OBJECT_ID('{self.table_name}', 'U') IS NULL
-        BEGIN
-            CREATE TABLE {self.table_name} ( {', '.join(cols_sql)} );
-            CREATE INDEX IDX_{self.table_name}_HASH ON {self.table_name}(SYS_HASH);
-        END
-        """
-
-        with self.db.engine.begin() as conn:
-            conn.execute(text(create_sql))
-
-            check_sql = text(f"SELECT COUNT(*) FROM {self.table_name}")
-            count = conn.execute(check_sql).scalar()
-
-            if count == 0:
-                self.logger.log("   🎨 Inserting Arabic Header Row (Decor)...", indent=2)
-                ar_row_values = []
-                for en_col in sorted_en_cols:
-                    ar_row_values.append(self.global_schema_map.get(en_col, ""))
-
-                df_ar = pd.DataFrame([ar_row_values], columns=sorted_en_cols)
-                df_ar['SYS_HASH'] = "HEADER_DECOR_ARABIC_ONLY"
-                df_ar['SYS_FOLDER'] = "SYSTEM"
-                df_ar['SYS_FILE'] = "HEADER"
-
-                df_ar.to_sql(self.table_name, conn, if_exists='append', index=False)
+        if self.target.count_rows(self.table_name) == 0:
+            self.logger.log("   🎨 Inserting Arabic Header Row (Decor)...", indent=2)
+            decor = {en_col: self.global_schema_map.get(en_col, "") for en_col in sorted_en_cols}
+            decor['SYS_HASH'] = "HEADER_DECOR_ARABIC_ONLY"
+            decor['SYS_FOLDER'] = "SYSTEM"
+            decor['SYS_FILE'] = "HEADER"
+            self.target.insert_decor_row(self.table_name, decor)
 
         return True
 
@@ -242,12 +292,11 @@ class ETLOrchestrator:
     # الدالة الناقصة (حطها قبل def run مباشرة)
     # ---------------------------------------------------------
     def check_if_file_processed(self, filename):
+        """هل الملف ده اتستورد بنجاح قبل كده؟ (من سجل الملفات)"""
         try:
-            with self.db.engine.connect() as conn:
-                # بتشوف هل الملف ده اتسجل قبل كده بـ status = COMPLETED ولا لأ
-                sql = text("SELECT COUNT(*) FROM SYS_FILES_LOG WHERE FILE_NAME = :f AND STATUS = 'COMPLETED'")
-                return conn.execute(sql, {"f": filename}).scalar() > 0
-        except:
+            return self.target.completed_file_exists(filename)
+        except Exception as exc:
+            self._log(f"⚠️ تعذر قراءة سجل الملفات: {exc}", "WARNING")
             return False
 
 
@@ -295,17 +344,30 @@ class ETLOrchestrator:
 
     #
     def run(self):
-        if not self._phase_1_global_scan(): return
+        """
+        تشغيل الـ ETL بالكامل.
+
+        يرجّع RunReport فيه حالة كل ملف وعدد الصفوف الجديدة والمكررة والمرفوضة.
+        مفيش JOB DONE غير لما كل حاجة تنجح فعلاً.
+        """
+        report = RunReport(self.run_id)
+
+        if not self._phase_1_global_scan():
+            report.fatal_error = "مفيش ملفات في الفولدر أو مفيش أعمدة معروفة."
+            report.close()
+            self._log_summary(report)
+            return report
+
+        report.destination = self.table_name
+        try:
+            self.target.start_run(self.run_id, self.root_folder, self.table_name)
+        except Exception as exc:
+            self._log(f"⚠️ تعذر تسجيل بداية التشغيل في السجل: {exc}", "WARNING")
 
         self.logger.log("=" * 60)
-        self.logger.log("🚀 PHASE 2: Importing Data & Smart Name Splitting (V10 - Bug Fix)...")
+        self.logger.log("🚀 PHASE 2: Importing Data & Smart Name Splitting (V11)...")
 
-        all_files = []
-        for root, dirs, files in os.walk(self.root_folder):
-            for f in files:
-                if f.lower().endswith(('.xlsx', '.xls', '.csv')) and not f.startswith('~$'):
-                    all_files.append(os.path.join(root, f))
-
+        all_files = self._collect_files()
         known_schema_cols = set(self.global_schema_map.keys())
 
         # =====================================================
@@ -477,138 +539,202 @@ class ETLOrchestrator:
         # =====================================================
         # 4. اللوب الرئيسي
         # =====================================================
+        self._fix_and_split = fix_and_split
         total_files = len(all_files)
-        for i, f_path in enumerate(all_files):
-            if self.stop_event.is_set(): break
-            fname = os.path.basename(f_path)
-            self._log(f"[{i + 1}/{total_files}] 📂 {fname}")
-            rows_inserted = 0
+        try:
+            for i, f_path in enumerate(all_files, start=1):
+                if self.stop_event.is_set():
+                    report.stopped = True
+                    self._log("⏹️ تم إيقاف التشغيل بطلب من المستخدم.", "WARNING")
+                    break
 
-            try:
-                chunk_gen = self.read_file_chunks(f_path, chunk_size=100000)
+                outcome = self._process_file(f_path, i, total_files, known_schema_cols,
+                                             standard_ordered_cols)
+                report.add(outcome)
+                self._record_outcome(outcome)
+        except Exception as exc:
+            report.fatal_error = str(exc)
+            self._log(f"❌ خطأ عام أثناء التشغيل: {exc}", "ERROR")
+        finally:
+            self._cleanup_staging()
+            report.close()
+            self._finish_run(report)
+            self._log_summary(report)
 
-                is_header_detected = False
-                file_columns = []
+        return report
 
-                for idx, df_chunk in enumerate(chunk_gen):
-                    if df_chunk.empty: continue
+    # =====================================================
+    # 🧩 خطوات التشغيل (قابلة للاختبار لوحدها)
+    # =====================================================
+    def _collect_files(self):
+        """كل ملفات البيانات في الفولدر (بما فيها الفولدرات الفرعية)."""
+        all_files = []
+        for root, dirs, files in os.walk(self.root_folder):
+            for f in sorted(files):
+                if f.lower().endswith(('.xlsx', '.xls', '.csv')) and not f.startswith('~$'):
+                    all_files.append(os.path.join(root, f))
+        return all_files
 
-                    # -----------------------------------------------------
-                    # منطق الهيدر (Header) والفلترة (Garbage Filter)
-                    # -----------------------------------------------------
-                    if not is_header_detected:
-                        header_idx = -1
-                        for r in range(min(20, len(df_chunk))):
-                            row_vals = [self._clean_header(x) for x in df_chunk.iloc[r].tolist()]
-                            matches = set(row_vals).intersection(known_schema_cols)
-                            if len(matches) >= 1:
-                                file_columns = row_vals
-                                df_chunk = df_chunk.iloc[r + 1:].copy()
-                                is_header_detected = True
-                                header_idx = r
-                                break
+    def _fallback_columns(self, column_count):
+        """لو الهيدر مش معروف: نستخدم ترتيب الأعمدة القياسي بنفس عدد الأعمدة."""
+        fallback = list(self._standard_ordered_cols or [])
+        if column_count > len(fallback):
+            return fallback
+        return fallback[:column_count]
 
-                        if not is_header_detected:
-                            current_file_cols = df_chunk.shape[1]
-                            fallback = list(standard_ordered_cols)
-                            if current_file_cols > len(fallback):
-                                df_chunk = df_chunk.iloc[:, :len(fallback)]
-                                file_columns = fallback
-                            elif current_file_cols < len(fallback):
-                                file_columns = fallback[:len(df_chunk.columns)]
-                            else:
-                                file_columns = fallback
+    def _process_file(self, f_path, index, total, known_schema_cols, standard_ordered_cols):
+        """
+        معالجة ملف واحد وإرجاع نتيجته الحقيقية.
 
-                            is_header_detected = True
+        - مفيش صف بيتخطى بصمت: كل رفض بيتعدّ وسببه بيتسجل.
+        - أي فشل في الكتابة بيخلي الملف FAILED وبيوقف باقي الملف.
+        """
+        self._standard_ordered_cols = standard_ordered_cols
+        fname = os.path.basename(f_path)
+        outcome = FileOutcome(fname, f_path)
+        self._log(f"[{index}/{total}] 📂 {fname}")
 
-                            # 🔥 فلتر التنظيف الشامل (يمنع الـ crash)
-                            garbage_pattern = r'^[dD],[fF]|[fF][dD][wW]|^\?+|Code|^0$|^0\.0'
-                            mask_garbage = df_chunk.iloc[:, 0].astype(str).str.contains(garbage_pattern, case=False,
-                                                                                        na=False)
-                            df_chunk = df_chunk[~mask_garbage]
+        file_columns = None
+        staging = staging_table_name(self.table_name, self.run_id)
+        if staging not in self._staging_tables:
+            self._staging_tables.append(staging)
 
-                            if df_chunk.empty: continue
+        try:
+            for df_chunk in self.read_file_chunks(f_path, chunk_size=100000, rejects=outcome.rejects):
+                if df_chunk is None or df_chunk.empty:
+                    continue
 
-                    if len(df_chunk.columns) == len(file_columns):
-                        df_chunk.columns = file_columns
+                outcome.chunks += 1
+
+                # -----------------------------------------------------
+                # منطق الهيدر (Header) والفلترة (Garbage Filter)
+                # -----------------------------------------------------
+                if file_columns is None:
+                    header_index, header_cols = detect_header_row(df_chunk, known_schema_cols)
+                    if header_index is not None:
+                        file_columns = header_cols
+                        df_chunk = df_chunk.iloc[header_index + 1:].copy()
+                        if df_chunk.empty:
+                            continue
                     else:
-                        df_chunk.columns = [f"COL_{x}" for x in range(len(df_chunk.columns))]
-                        continue
+                        file_columns = self._fallback_columns(len(df_chunk.columns))
+                        mask = garbage_mask(df_chunk.iloc[:, 0])
+                        outcome.filtered_rows += int(mask.sum())
+                        df_chunk = df_chunk[~mask]
+                        if df_chunk.empty:
+                            continue
 
-                    # تطبيق دالة الإصلاح (fix_and_split)
-                    df_chunk = df_chunk.applymap(fix_and_split)
+                aligned, reason = align_columns(df_chunk, file_columns)
+                if aligned is None:
+                    outcome.rejects.add(len(df_chunk), reason)
+                    self._log(f"    ⚠️ {reason} — {len(df_chunk)} صف اترفض", "WARNING")
+                    continue
 
-                    valid_cols = [c for c in df_chunk.columns if c in self.global_schema_map]
-                    if not valid_cols: continue
-                    df_final = df_chunk[valid_cols].copy()
+                # تنظيف الأسماء العربية زي الأول، وبعده تطبيع التواريخ
+                df_work = aligned.map(self._fix_and_split) if hasattr(aligned, 'map') \
+                    else aligned.applymap(self._fix_and_split)
+                df_work = prepare_chunk(df_work, file_columns)
 
-                    for col in df_final.columns:
-                        if 'date' in col.lower() or 'time' in col.lower():
-                            try:
-                                df_final[col] = pd.to_datetime(df_final[col], errors='coerce').dt.strftime('%Y-%m-%d')
-                                df_final[col] = df_final[col].fillna('')
-                            except:
-                                pass
+                valid_cols = [c for c in df_work.columns if c in self.global_schema_map]
+                if not valid_cols:
+                    outcome.rejects.add(len(df_work), "مفيش أي عمود مطابق للأعمدة المعروفة")
+                    continue
 
-                    for col in df_final.columns:
-                        if 'date' in col.lower(): continue
-                        try:
-                            original_nans = df_final[col].isna().sum()
-                            s_numeric = pd.to_numeric(df_final[col], errors='coerce')
-                            if s_numeric.isna().sum() <= original_nans:
-                                if not s_numeric.isna().all(): df_final[col] = s_numeric.round(2)
-                        except:
-                            pass
+                df_final = df_work[valid_cols].copy()
+                df_final['SYS_HASH'] = compute_row_hashes(df_final, self.table_name, valid_cols)
+                df_final['SYS_FOLDER'] = os.path.basename(os.path.dirname(f_path))
+                df_final['SYS_FILE'] = fname
+                df_final['SYS_CREATED'] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-                    str_sum = df_final.astype(str).apply(
-                        lambda x: x.str.strip().str.upper().str.replace(r'\.0$', '', regex=True)).sum(
-                        axis=1).str.encode('utf-8')
-                    df_final['SYS_HASH'] = [hashlib.md5(v).hexdigest() for v in str_sum]
-                    df_final['SYS_FOLDER'] = os.path.basename(os.path.dirname(f_path))
-                    df_final['SYS_FILE'] = fname
-                    df_final['SYS_CREATED'] = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                # تكرار داخل نفس الدفعة: يتحسب مكرر، مش يتحذف بصمت
+                before = len(df_final)
+                df_final = df_final.drop_duplicates(subset=['SYS_HASH'], keep='first')
+                outcome.duplicate_rows += before - len(df_final)
+                if df_final.empty:
+                    continue
 
-                    staging_table = "TBL_STAGING_TEMP"
-                    df_final = df_final.loc[:, ~df_final.columns.duplicated()]
+                insert_cols = valid_cols + ['SYS_FOLDER', 'SYS_FILE', 'SYS_CREATED', 'SYS_HASH']
 
-                    cols_list_str = "[" + "], [".join(df_final.columns) + "]"
-                    dtype_mapping = {col: NVARCHAR(None) for col in df_final.columns}
+                self.target.stage(df_final, staging)
+                new_count = self.target.count_new(staging, self.table_name, insert_cols)
+                inserted = self.target.publish(self.table_name, staging, self.table_name, insert_cols)
 
-                    with self.db.engine.begin() as conn:
-                        # 1. Staging
-                        df_final.to_sql(staging_table, conn, if_exists='replace', index=False, dtype=dtype_mapping,
-                                        chunksize=5000)
+                outcome.new_rows += inserted
+                outcome.duplicate_rows += max(0, len(df_final) - new_count)
+                self._log(f"    ➕ دفعة: {inserted} صف جديد، {max(0, len(df_final) - new_count)} مكرر")
 
-                        # 2. Insert into Main Table
-                        # 2. Insert into Main Table
-                        conn.execute(text(f"""
-                                                    INSERT INTO {self.table_name} ({cols_list_str})
-                                                    SELECT DISTINCT {cols_list_str} FROM {staging_table} AS S
-                                                    WHERE NOT EXISTS (SELECT 1 FROM SYS_MASTER_INDEX AS M WHERE M.SYS_HASH = S.SYS_HASH)
-                                                """))
+                if inserted != new_count:
+                    self._log(
+                        f"    ⚠️ فرق بين المتوقع ({new_count}) والمكتوب ({inserted}) — راجع السجل",
+                        "WARNING",
+                    )
 
-                        # 3. Update Index & Get Count
-                        res = conn.execute(text(f"""
-                            INSERT INTO SYS_MASTER_INDEX (SYS_HASH)
-                            SELECT DISTINCT SYS_HASH FROM {staging_table} AS S
-                            WHERE NOT EXISTS (SELECT 1 FROM SYS_MASTER_INDEX AS M WHERE M.SYS_HASH = S.SYS_HASH)
-                        """))
-
-                        # 🔥 التعديل هنا: نحفظ العدد في متغير عشان نطبعه
-                        batch_added = res.rowcount
-                        rows_inserted += batch_added
-
-                    # 🔥 سطر اللوج اللي كان ناقصك:
-                    self._log(f"    ➕ Batch processed. New unique records: {batch_added}")
-
-
-
-                    gc.collect()
-
-                self._log(f"✅ Finished {fname}: {rows_inserted} new rows.")
-
-            except Exception as e:
-                self._log(f"❌ Error {fname}: {e}", "ERROR")
                 gc.collect()
 
-        self.logger.log("\n🏁 JOB DONE.")
+            if outcome.rejects.count:
+                outcome.status = FileOutcome.COMPLETED_WITH_REJECTS
+            elif outcome.new_rows or outcome.duplicate_rows or outcome.filtered_rows:
+                outcome.status = FileOutcome.COMPLETED
+            else:
+                outcome.status = FileOutcome.EMPTY
+
+            if self.stop_event.is_set():
+                outcome.status = FileOutcome.STOPPED
+
+        except Exception as exc:
+            outcome.status = FileOutcome.FAILED
+            outcome.error = str(exc)
+            self._log(f"❌ فشل {fname}: {exc}", "ERROR")
+            gc.collect()
+
+        self._log(f"{'✅' if outcome.ok else '❌'} {outcome.status}: {outcome.summary()}",
+                  "INFO" if outcome.ok else "ERROR")
+        return outcome
+
+    def _record_outcome(self, outcome):
+        """تسجيل نتيجة الملف في SYS_FILES_LOG."""
+        message = outcome.rejects.describe() or outcome.error
+        try:
+            self.target.record_file(
+                self.run_id, outcome.name, outcome.status,
+                outcome.new_rows, outcome.rejects.count, message,
+            )
+        except Exception as exc:
+            self._log(f"⚠️ تعذر تسجيل نتيجة الملف في السجل: {exc}", "WARNING")
+
+    def _cleanup_staging(self):
+        """مسح جداول الـ staging اللي اتفتحت في التشغيل ده."""
+        for table in getattr(self, '_staging_tables', []):
+            try:
+                self.target.drop_table_if_exists(table)
+            except Exception:
+                pass
+
+    def _finish_run(self, report):
+        if report.ok:
+            status = "OK"
+        elif report.stopped:
+            status = "STOPPED"
+        else:
+            status = "PROBLEMS"
+        summary = " | ".join(report.summary_lines())
+        try:
+            self.target.finish_run(self.run_id, status, report.total_new,
+                                   report.total_rejects, summary)
+        except Exception as exc:
+            self._log(f"⚠️ تعذر تحديث سجل التشغيل: {exc}", "WARNING")
+
+    def _log_summary(self, report):
+        """ملخص صادق في الآخر — JOB DONE بس لو مفيش مشاكل ولا رفض."""
+        for line in report.summary_lines():
+            self._log(line, "INFO" if report.ok else "ERROR")
+
+        if report.ok:
+            self._log(f"🏁 JOB DONE. صفوف جديدة: {report.total_new}")
+        else:
+            self._log(
+                "⚠️ العملية خلصت وفيها مشاكل — مفيش JOB DONE. "
+                f"ملفات فشلت: {len(report.failed_files)}، صفوف مرفوضة: {report.total_rejects}",
+                "ERROR",
+            )
+

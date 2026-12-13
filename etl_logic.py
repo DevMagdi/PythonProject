@@ -1,0 +1,290 @@
+# -*- coding: utf-8 -*-
+"""
+etl_logic — منطق الـ ETL النقي (بدون قاعدة بيانات وبدون واجهة).
+
+كل الدوال هنا بتشتغل على pandas فقط، وده اللي بيخليها قابلة للاختبار
+مباشرة من غير SQL Server ولا Windows:
+
+- قراءة الهيدر وتحديد الأعمدة
+- تطبيع الشيت (بدون تخمين أرقام وبدون ضياع الأصفار البادئة)
+- حساب هاش الصفوف بشكل مؤكد (framed) ومرتبط بجدول الوجهة
+- عدّاد الصفوف المرفوضة وأسبابها
+- تقرير تشغيل صادق (RunReport) بدل رسالة JOB DONE اللي مش بتعكس الحقيقة
+"""
+import datetime
+import hashlib
+import math
+import re
+
+import pandas as pd
+
+# ========================================================
+# 📋 القائمة القياسية لأعمدة ملفات الحركة
+# ========================================================
+STANDARD_ORDERED_COLS = [
+    "CBR", "CNO", "CCER", "CGL", "CSB", "CDATT", "CCLNT", "CTYP", "CNAME", "CAMT",
+    "CDAT1", "CSEQ", "CCOD2", "CSNO1", "CDAT2", "CCOD3", "CCOD4", "CCOD5", "CDAT3",
+    "CCOD6", "CCOD7", "CDAT4", "CDAT7", "CDAT8", "CCOD8", "CDAT5", "CDAT9", "CBRT",
+    "CCLNTT", "CAMT1", "CAMT2", "CAMT3", "CDAT12", "CCOD10", "CDAT6", "CAMT4",
+    "CAMT5", "CMCOD", "CCOD9", "CEE", "CDAT10", "CDAT11", "CFLR",
+]
+
+# صفوف مش بيانات: سطور إعدادات Excel أو ترويسة فارغة أو صفوف تجميع
+GARBAGE_PATTERN = r'^[dD],[fF]|[fF][dD][wW]|^\?+|Code|^0$|^0\.0'
+
+NULL_SENTINEL = "\x00NULL"
+
+
+def clean_header(val):
+    """تنظيف اسم عمود جاي من الملف: مسافات ورموز تتحول _."""
+    if val is None or (isinstance(val, float) and math.isnan(val)):
+        return "UNK"
+    if str(val).strip() == "":
+        return "UNK"
+    clean = re.sub(r'[^\w]+', '_', str(val).strip())
+    return clean.strip('_') or "UNK"
+
+
+def is_date_column(name):
+    lowered = str(name).lower()
+    return 'date' in lowered or 'time' in lowered
+
+
+def detect_header_row(df, known_columns, max_scan=20):
+    """
+    بيدور على أول صف فيه أسماء أعمدة معروفة.
+
+    يرجّع (رقم الصف أو None، قائمة الأعمدة النظيفة للصف ده).
+    """
+    known = set(known_columns or ())
+    if df is None or df.empty:
+        return None, []
+    limit = min(max_scan, len(df))
+    for row_index in range(limit):
+        row_vals = [clean_header(x) for x in df.iloc[row_index].tolist()]
+        if known.intersection(row_vals):
+            return row_index, row_vals
+    return None, []
+
+
+def align_columns(df, expected_columns):
+    """
+    بيطابق عدد أعمدة الشيت مع الأعمدة المتوقعة.
+
+    يرجّع (df جاهز، سبب الرفض أو None). لو الأعمدة مش مطابقة بنرفض
+    الصفوف بعددها وسبب واضح بدل ما نتخطاها بصمت.
+    """
+    actual = len(df.columns)
+    expected = len(expected_columns)
+    if actual == expected:
+        out = df.copy()
+        out.columns = list(expected_columns)
+        return out, None
+    reason = f"عدد الأعمدة مختلف: الملف فيه {actual} والمتوقع {expected}"
+    return None, reason
+
+
+def garbage_mask(first_column):
+    """ماسك للصفوف اللي مش بيانات (سطور إعدادات Excel وغيرها)."""
+    return first_column.astype(str).str.contains(GARBAGE_PATTERN, case=False, na=False)
+
+
+def _text_value(value):
+    """تحويل قيمة لتمثيل نصي ثابت للهاش (الفراغ ليه رمز خاص)."""
+    if value is None:
+        return NULL_SENTINEL
+    if isinstance(value, float) and math.isnan(value):
+        return NULL_SENTINEL
+    if value is pd.NaT:
+        return NULL_SENTINEL
+    return str(value)
+
+
+def prepare_chunk(df, columns):
+    """
+    تطبيع الشيت مع الاحتفاظ بالقيم كما هي.
+
+    - كل الأعمدة بتفضل نص زي ما هي: مفيش تخمين أرقام ولا round،
+      فأرقام المستندات وأكواد العملاء بتحتفظ بالأصفار البادئة (000123).
+    - أعمدة التاريخ بس بتتوحد على YYYY-MM-DD، والقيمة الأصلية بتفضل
+      زي ما هي لو مش تاريخ صالح.
+    """
+    if df is None or df.empty:
+        return df
+
+    out = df.copy()
+    for col in list(out.columns):
+        if not is_date_column(col):
+            continue
+        series = out[col]
+        try:
+            parsed = pd.to_datetime(series, errors='coerce')
+        except (ValueError, TypeError):
+            continue
+        formatted = parsed.dt.strftime('%Y-%m-%d')
+        # بنستبدل بس الصفوف اللي اتقرأت كتاريخ فعلاً
+        out[col] = formatted.where(parsed.notna(), series)
+    return out
+
+
+def frame_field(value):
+    """تغليف قيمة بطولها عشان مايحصلش تداخل بين القيم (framing)."""
+    text = _text_value(value)
+    return f"{len(text)}:{text}"
+
+
+def compute_row_hashes(df, destination, columns):
+    """
+    هاش SHA-256 لكل صف، مبني على:
+
+    - اسم جدول الوجهة (عشان نفس الصف في جدولين مختلفين مالوش نفس الهاش)
+    - أسماء الأعمدة وقيمها، كل واحدة ملفوفة بطولها
+
+    التغليف بالطول بيمنع إن قيمتين مختلفتين يطلعوا نفس النص المدموج
+    (مثال: ['AB','C'] و ['A','BC'] زمان كانوا بيطلعوا نفس الهاش).
+    """
+    if df is None or df.empty:
+        return []
+
+    cols = [c for c in columns if c in df.columns]
+    dest_part = f"dest={frame_field(destination)}"
+    name_parts = "|".join(f"{len(str(c))}:{c}" for c in cols)
+
+    hashes = []
+    for row in df[cols].itertuples(index=False, name=None):
+        fields = "|".join(frame_field(v) for v in row)
+        payload = f"{dest_part}|cols={name_parts}|{fields}"
+        hashes.append(hashlib.sha256(payload.encode('utf-8')).hexdigest())
+    return hashes
+
+
+def staging_table_name(destination, run_id):
+    """اسم جدول staging خاص بكل تشغيل (مش جدول واحد مشترك للكل)."""
+    dest = re.sub(r'[^\w]+', '_', str(destination or "TBL")).strip('_') or "TBL"
+    run = re.sub(r'[^\w]+', '_', str(run_id or "RUN")).strip('_') or "RUN"
+    name = f"STG_{dest}_{run}"
+    return name[:120]
+
+
+class RejectLog:
+    """عدّاد الصفوف المرفوضة وأسبابها — بديل التخطي الصامت."""
+
+    def __init__(self):
+        self.count = 0
+        self.reasons = {}
+
+    def add(self, count, reason):
+        count = int(count or 0)
+        if count <= 0:
+            return
+        self.count += count
+        self.reasons[reason] = self.reasons.get(reason, 0) + count
+
+    def merge(self, other):
+        if other is None:
+            return
+        self.count += other.count
+        for reason, value in other.reasons.items():
+            self.reasons[reason] = self.reasons.get(reason, 0) + value
+
+    def describe(self):
+        if not self.reasons:
+            return ""
+        parts = [f"{reason} ({value})" for reason, value in sorted(self.reasons.items())]
+        return "؛ ".join(parts)
+
+
+class FileOutcome:
+    """نتيجة ملف واحد — الحالة اللي بتتكتب في السجل وبتظهر للمستخدم."""
+
+    COMPLETED = "COMPLETED"
+    COMPLETED_WITH_REJECTS = "COMPLETED_WITH_REJECTS"
+    FAILED = "FAILED"
+    EMPTY = "EMPTY"
+    STOPPED = "STOPPED"
+
+    def __init__(self, name, path=""):
+        self.name = name
+        self.path = path
+        self.status = self.EMPTY
+        self.new_rows = 0
+        self.duplicate_rows = 0
+        self.filtered_rows = 0
+        self.chunks = 0
+        self.error = ""
+        self.rejects = RejectLog()
+
+    @property
+    def ok(self):
+        return self.status in (self.COMPLETED, self.EMPTY, self.COMPLETED_WITH_REJECTS)
+
+    @property
+    def is_failure(self):
+        return self.status == self.FAILED
+
+    def summary(self):
+        text = f"{self.name}: {self.new_rows} صف جديد"
+        if self.duplicate_rows:
+            text += f"، {self.duplicate_rows} مكرر"
+        if self.filtered_rows:
+            text += f"، {self.filtered_rows} سطر مش بيانات"
+        if self.rejects.count:
+            text += f"، {self.rejects.count} مرفوض ({self.rejects.describe()})"
+        if self.error:
+            text += f"، خطأ: {self.error}"
+        return text
+
+
+class RunReport:
+    """تقرير التشغيل الكامل — هو المصدر الوحيد لحالة العملية."""
+
+    def __init__(self, run_id):
+        self.run_id = run_id
+        self.started_at = datetime.datetime.now()
+        self.finished_at = None
+        self.files = []
+        self.stopped = False
+        self.fatal_error = ""
+        self.destination = ""
+
+    def add(self, outcome):
+        self.files.append(outcome)
+
+    def close(self):
+        self.finished_at = datetime.datetime.now()
+
+    @property
+    def total_new(self):
+        return sum(f.new_rows for f in self.files)
+
+    @property
+    def total_duplicates(self):
+        return sum(f.duplicate_rows for f in self.files)
+
+    @property
+    def total_rejects(self):
+        return sum(f.rejects.count for f in self.files)
+
+    @property
+    def failed_files(self):
+        return [f for f in self.files if f.is_failure]
+
+    @property
+    def files_with_rejects(self):
+        return [f for f in self.files if f.rejects.count]
+
+    @property
+    def ok(self):
+        """العملية ناجحة بس لو مفيش ملف فشل ومفيش صفوف مرفوضة."""
+        return not self.fatal_error and not self.stopped and not self.failed_files and not self.files_with_rejects
+
+    def summary_lines(self):
+        lines = [
+            f"ملفات: {len(self.files)} | صفوف جديدة: {self.total_new} | "
+            f"مكرر: {self.total_duplicates} | مرفوض: {self.total_rejects}"
+        ]
+        for outcome in self.files:
+            lines.append(f"  - [{outcome.status}] {outcome.summary()}")
+        if self.fatal_error:
+            lines.append(f"  خطأ عام: {self.fatal_error}")
+        return lines
