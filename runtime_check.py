@@ -105,7 +105,8 @@ def pick_sql_driver(drivers, preferred=DEFAULT_SQL_DRIVER):
         return candidates[0], f"الدرايفر [{preferred}] مش موجود، هيتم استخدام [{candidates[0]}]."
     return None, (
         f"مفيش ODBC Driver for SQL Server متثبت على الجهاز. "
-        f"ثبّت [{preferred}] من Microsoft قبل أول اتصال."
+        f"لو انت الأدمن ثبّت [{preferred}] من Microsoft، "
+        "ولو انت مستخدم على سيتركس ابعت الرسالة دي للـ IT."
     )
 
 
@@ -135,8 +136,46 @@ def collect_problems(require_tk=True):
 
     missing = missing_modules()
     if missing:
-        problems.append("مكتبات ناقصة: " + ", ".join(missing) + " — شغّل: pip install -r requirements.txt")
+        problems.append(
+            "مكتبات ناقصة: " + ", ".join(missing)
+            + " — لو انت الأدمن: pip install -r requirements.txt، "
+            "ولو انت مستخدم على سيتركس: ابعت الرسالة دي للـ IT، مش محتاج صلاحيات عندك."
+        )
     return problems
+
+
+def user_space_warnings():
+    """
+    فحص مساحة المستخدم (Citrix): البرنامج بيكتب فيها الإعدادات واللوج.
+
+    بيرجع قائمة تحذيرات — مش مشاكل مانعة، لأن البرنامج بيدور على بديل لوحده.
+    """
+    warnings = []
+    try:
+        import app_paths
+        directory = app_paths.user_data_dir()
+        if not app_paths.is_writable(directory):
+            warnings.append(
+                f"مساحة المستخدم [{directory}] مش قابلة للكتابة — الإعدادات واللوج هيتحفظوا في مساحة مؤقتة. "
+                "كلم الـ IT لو الملفات مش بتتحفظ."
+            )
+    except Exception as exc:
+        warnings.append(f"تعذر فحص مساحة المستخدم: {exc}")
+    return warnings
+
+
+def config_warnings():
+    """تحذير لو البرنامج شغال على النسخة البديلة أو مفيش إعدادات خالص."""
+    try:
+        import config_store
+        source = config_store.resolve_config_source()
+        if source.kind == "missing":
+            return [source.describe()]
+        if source.is_fallback:
+            return [source.describe()]
+        return list(source.warnings)
+    except Exception as exc:
+        return [f"تعذر فحص مصدر الإعدادات: {exc}"]
 
 
 def describe_environment():
@@ -168,5 +207,8 @@ def startup_report(require_tk=True):
     missing_optional = optional_missing()
     if missing_optional:
         warnings.append("مكتبات اختيارية ناقصة: " + ", ".join(missing_optional))
+
+    warnings.extend(user_space_warnings())
+    warnings.extend(config_warnings())
 
     return problems, warnings

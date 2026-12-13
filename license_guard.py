@@ -15,6 +15,16 @@ class LicenseGuard:
     # 🔴 حطينا الرابط بتاعك هنا 🔴
     ONLINE_DB_URL = "https://gist.githubusercontent.com/DevMagdi/60ff8a97aef52fb6b17fbda189ad477b/raw/licenses.json"
     @staticmethod
+    def grace_file_path():
+        """مسار كاش الرخصة — في مساحة المستخدم، مش في مجلد التثبيت."""
+        try:
+            import app_paths
+            directory = app_paths.user_data_dir()
+        except Exception:
+            directory = os.path.dirname(os.path.abspath(__file__))
+        return os.path.join(directory, "sys_grace.dat")
+
+    @staticmethod
     def validate_license_string(license_key_input):
         try:
             parts = license_key_input.strip().split('-')
@@ -46,9 +56,10 @@ class LicenseGuard:
 
     @staticmethod
     def _check_online_status(client_name, offline_expiry_str):
-        # ملف مخفي بنحفظ فيه آخر مرة البرنامج شاف فيها إنترنت
-        current_dir = os.path.dirname(os.path.abspath(__file__))
-        grace_file = os.path.join(current_dir, "sys_grace.dat")
+        # ملف مخفي بنحفظ فيه آخر مرة البرنامج شاف فيها إنترنت.
+        # ⚠️ في مساحة المستخدم مش جنب البرنامج: مجلد التثبيت على سيتركس للقراءة فقط،
+        # وكل مستخدم ليه الكاش بتاعه (نفس الترخيص، نفس النتيجة).
+        grace_file = LicenseGuard.grace_file_path()
 
         try:
             # محاولة جلب البيانات أونلاين
@@ -110,7 +121,12 @@ class LicenseGuard:
 
     @staticmethod
     def get_machine_fingerprint():
-        """جلب بصمة الجهاز (السيريال الخاص باللوحة الأم)"""
+        """
+        جلب بصمة الجهاز (السيريال الخاص باللوحة الأم).
+
+        ⚠️ على سيتركس البصمة دي بتبقى واحدة لكل الجلسات على نفس السيرفر،
+        لأنها بصمة الجهاز مش المستخدم. الترخيص ما اتغيرش هنا بقرار من العميل.
+        """
         try:
             # استخدام أمر الويندوز لجلب سيريال الجهاز (UUID)
             cmd = 'wmic csproduct get uuid'
