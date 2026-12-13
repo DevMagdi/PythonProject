@@ -24,7 +24,7 @@ from tkinter import messagebox
 
 from gui.constants import (
     BG_MAIN, CARD_BG, BOX_BG, TEXT_DARK, TEXT_MUTED, FIB_GOLD, FIB_GOLD_TEXT, FIB_GREEN,
-    FIB_GREEN_DARK, ERROR_RED,
+    FIB_GREEN_DARK, ERROR_RED, DB_UNAVAILABLE_MESSAGE,
 )
 from gui.render_progress import ProgressivePlan
 
