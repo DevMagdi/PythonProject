@@ -35,9 +35,12 @@ ROWS = 200
 BUSINESS_COLUMNS = ["CNO", "CAMT"]
 PUBLISH_COLUMNS = ["CNO", "CAMT", "SYS_FOLDER", "SYS_FILE", "SYS_CREATED", "SYS_HASH"]
 
-DESTINATION = "dbo.TBL_CONC_PUBLISH"
-STAGING_A = "dbo.STG_CONC_A"
-STAGING_B = "dbo.STG_CONC_B"
+# أسماء غير مقترنة بالـ schema: quote_identifier بيقتبس الاسم كله كمعرّف واحد،
+# فتمرير "dbo.X" بيطلب جدول اسمه حرفياً "dbo.X". الـ schema بتتكتب في الـ SQL
+# اللي في الاختبار بس، وده اللي البرنامج بيعمله (self.table_name من غير schema).
+DESTINATION = "TBL_CONC_PUBLISH"
+STAGING_A = "STG_CONC_A"
+STAGING_B = "STG_CONC_B"
 AUDIT_TABLE = "FGS_APP_LOG_CONC"
 
 # كل جملة مكتوبة بنصها بالكامل: مفيش تنسيق ولا تجميع في نص SQL (شوف حارس الحقن).
@@ -126,10 +129,9 @@ def test_two_concurrent_publishes_insert_exactly_one_set(engine):
     # تشخيص واضح لو الـ staging مش موجود وقت النشر: نفشل هنا بالسبب بدل
     # ما نفشل جوه publish برسالة "Invalid object name" مش مفهومة
     with engine.connect() as conn:
-        for table in ("dbo.STG_CONC_A", "dbo.STG_CONC_B"):
+        for table in (STAGING_A, STAGING_B):
             exists = conn.execute(
-                text("SELECT COUNT(*) FROM sys.tables WHERE name = :name"),
-                {"name": table.split(".")[-1]},
+                text("SELECT COUNT(*) FROM sys.tables WHERE name = :name"), {"name": table}
             ).scalar()
             assert int(exists) == 1, f"جدول الـ staging مش موجود بعد الإنشاء: {table}"
 
