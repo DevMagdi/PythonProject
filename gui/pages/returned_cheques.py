@@ -113,7 +113,8 @@ class ReturnedChequesPage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                branch_loader.retry_later(self, 500, load_initial_data)
+                if branch_loader.retry_later(self, 500, load_initial_data) is None:
+                    branch_loader.offer_retry(self, self.cmb_cheque_branch, load_initial_data)
                 return
 
             def fetch_currencies():

@@ -102,9 +102,11 @@ class ClientHistoryInquiryPage(LegacyInquiryPage):
                 self.cmb_history_branch.configure(values=branches)
                 self.cmb_history_branch.set(branches[0])
             else:
-                branch_loader.retry_later(self, 500, load_initial_branches)
+                if branch_loader.retry_later(self, 500, load_initial_branches) is None:
+                    branch_loader.offer_retry(self, self.cmb_history_branch, load_initial_branches)
 
-        branch_loader.retry_later(self, 500, load_initial_branches)
+        if branch_loader.retry_later(self, 500, load_initial_branches) is None:
+            branch_loader.offer_retry(self, self.cmb_history_branch, load_initial_branches)
         self.ent_history_account_no.bind("<Return>", lambda event: execute_search())
 
         def clear_search():

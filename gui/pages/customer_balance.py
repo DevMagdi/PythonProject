@@ -104,7 +104,8 @@ class CustomerBalancePage(LegacyInquiryPage):
             else:
                 if hasattr(self, 'nuwairy_load_branches'):
                     self.nuwairy_load_branches()
-                branch_loader.retry_later(self, 500, load_branches_to_combo)
+                if branch_loader.retry_later(self, 500, load_branches_to_combo) is None:
+                    branch_loader.offer_retry(self, self.cmb_bal_branch, load_branches_to_combo)
 
         load_branches_to_combo()
         self.ent_bal_acc.bind("<Return>", lambda event: execute_search())
