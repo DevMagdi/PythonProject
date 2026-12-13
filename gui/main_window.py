@@ -26,6 +26,7 @@ import pandas as pd
 from sqlalchemy import text
 from PIL import Image
 
+from gui import branch_loader
 from gui.constants import *          # FIB_GREEN, FIB_GOLD, COLOR_*, HAS_PANDAS, resource_path, ...
 from gui.pages import PAGE_REGISTRY  # السجل المركزي للشاشات (Lazy Factory)
 from utils import EnterpriseLogger, safe_table
@@ -982,6 +983,22 @@ class MainWindow(ctk.CTk):
             raise ValueError("صيغة التاريخ غير صحيحة. استخدم YYYY-MM-DD أو YYYYMMDD")
         return s
 
+    def _show_db_error_once(self, title, message):
+        """
+        مودال واحد لنفس رسالة الفشل خلال فترة قصيرة.
+
+        شاشة الحسابات بتنادي تحميل الفروع مرتين عند الفتح (بناء الشاشة +
+        on_show)، وكل نداء بيوصل لنفس الفشل، فالنتيجة كانت مودالين متطابقين
+        فوق بعض في أقل من ثانية.
+        """
+        now = time.monotonic()
+        last = getattr(self, "_last_db_dialog", None)
+        if branch_loader.dialog_is_duplicate(last, message, now):
+            return False
+        self._last_db_dialog = (message, now)
+        messagebox.showerror(title, message)
+        return True
+
     def nuwairy_load_branches(self):
         """تحميل الفروع + ربط كل فرع باسم جدول الحركات بتاعه ديناميكيًا من dbo.TBL_Branches"""
     
@@ -1067,7 +1084,7 @@ class MainWindow(ctk.CTk):
             self.branch_table_mapping = {}
             if hasattr(self, 'sys_logger'):
                 self.sys_logger.log(f"❌ {db_err}", "ERROR")
-            messagebox.showerror("قاعدة البيانات", str(db_err))
+            self._show_db_error_once("قاعدة البيانات", str(db_err))
 
         except Exception as e:
             # رسالة أوضح للمستخدم
@@ -1084,7 +1101,7 @@ class MainWindow(ctk.CTk):
                 self.sys_logger.log(f"❌ خطأ أثناء تحميل الفروع من قاعدة البيانات: {e}", "ERROR")
     
             if "08001" in err or "Login timeout expired" in err or "could not open a connection" in err.lower():
-                messagebox.showerror(
+                self._show_db_error_once(
                     "خطأ اتصال",
                     "الاتصال بسيرفر قاعدة البيانات فشل.\n\n"
                     "اللي بيتأكد منه الأدمن:\n"
@@ -1093,7 +1110,7 @@ class MainWindow(ctk.CTk):
                     f"تفاصيل: {err}"
                 )
             else:
-                messagebox.showerror("خطأ", f"حدث خطأ أثناء تحميل الفروع:\n{err}")
+                self._show_db_error_once("خطأ", f"حدث خطأ أثناء تحميل الفروع:\n{err}")
 
     def start_security_monitor(self):
         """
