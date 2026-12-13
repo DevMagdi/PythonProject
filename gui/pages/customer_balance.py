@@ -12,6 +12,7 @@ import pandas as pd
 
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
+from utils import RequestGate, qualified_table, strip_qualified_name
 
 
 class CustomerBalancePage(LegacyInquiryPage):
@@ -27,6 +28,8 @@ class CustomerBalancePage(LegacyInquiryPage):
         self._branch_info_cache = {}
         self._acc_types_cache = None
         self._currencies_cache = None
+        # كل بحث بياخد رقم، والنتيجة القديمة بتترمي
+        self._search_gate = RequestGate()
 
         # =========================================
         # 🎨 2. الألوان والتنسيق
@@ -132,6 +135,10 @@ class CustomerBalancePage(LegacyInquiryPage):
                 messagebox.showerror("خطأ", "برجاء اختيار فرع صحيح")
                 return
 
+            # رقم الطلب: أي نتيجة مش بتاعته بتترمي، فمستحيل تظهر نتيجة عميل تحت رقم عميل تاني
+            token = self._search_gate.begin()
+            btn_search.configure(state="disabled")
+
             for widget in self.bal_results_scroll.winfo_children():
                 widget.destroy()
 
@@ -146,9 +153,11 @@ class CustomerBalancePage(LegacyInquiryPage):
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
                     if not engine:
-                        raise Exception("لم يتم العثور على دالة الاتصال بقاعدة البيانات.")
+                        raise Exception(
+                            "مفيش اتصال بقاعدة البيانات. راجع الإعدادات أو جرّب Test Connection."
+                        )
 
-                    # 1. تحميل جداول العملات وأنواع الحسابات مرة واحدة في الذاكرة لتجنب بطء LEFT JOIN
+                    # 1. تحميل جداول العملات وأنواع الحسابات مرة واحدة في الذاكرة
                     if self._acc_types_cache is None:
                         try:
                             acc_df = pd.read_sql("SELECT ccod, CNM FROM [dbo].[TBL_AccTypes] WITH (NOLOCK)", engine)
@@ -189,14 +198,14 @@ class CustomerBalancePage(LegacyInquiryPage):
 
                         self._branch_info_cache[branch_name] = (branch_code, target_table)
 
-                    clean_tbl = target_table if "[" in target_table else f"[dbo].[{target_table}]"
+                    # اسم الجدول من الـ metadata بيتحقق منه وياخد quote — مش بيتلزق في الاستعلام
+                    clean_tbl = qualified_table(strip_qualified_name(target_table))
 
-                    # 3. توليد احتمالات رقم العميل (مع وبدون أصفار) لاستخدام الـ Indexes مباشرة بدون دوال SQL
+                    # 3. توليد احتمالات رقم العميل (مع وبدون أصفار) لاستخدام الـ Indexes مباشرة
                     clean_acc = str(acc_num).strip()
                     acc_variants = list({clean_acc, clean_acc.lstrip('0'), clean_acc.zfill(6), clean_acc.zfill(7)})
                     placeholders = ",".join(["?"] * len(acc_variants))
 
-                    # استبدال OR بـ UNION لتفعيل Index الـ BCLNT و Index الـ PCLNT في أجزاء من الثانية
                     sql = f"""
                         SELECT PGL, PCLNT, PCUR, PBAL, PAMTM, BNAME
                         FROM {clean_tbl} WITH (NOLOCK)
@@ -217,16 +226,28 @@ class CustomerBalancePage(LegacyInquiryPage):
                             lambda x: self._currencies_cache.get(str(x).replace('.0', '').strip(), 'غير معرف') if pd.notna(x) else 'غير معرف'
                         )
 
-                    self.after(0, lambda: update_results_ui(df, target_table, branch_code))
+                    self.after(0, lambda d=df, t=target_table, b=branch_code, a=acc_num:
+                               _finish(token, d, t, b, a))
 
                 except Exception as e:
                     error_msg = str(e)
                     logging.error(f"Error fetching client balances: {error_msg}")
-                    self.after(0, lambda msg=error_msg: update_results_ui(pd.DataFrame(), "", "", error=msg))
+                    self.after(0, lambda msg=error_msg, a=acc_num:
+                               _finish(token, None, "", "", a, error=msg))
 
             threading.Thread(target=fetch_data, daemon=True).start()
 
-        def update_results_ui(df, table_used, branch_code, error=None):
+        def _finish(token, df, table_used, branch_code, acc_num, error=None):
+            """بيستقبل النتيجة ويتأكد إنها لسه بتاعة أحدث بحث."""
+            if not self._search_gate.is_current(token):
+                return  # نتيجة قديمة — مش بتتعرض
+            btn_search.configure(state="normal")
+            update_results_ui(df, table_used, branch_code, acc_num, error)
+
+        def update_results_ui(df, table_used, branch_code, acc_num, error=None):
+            """عرض النتيجة لرقم العميل اللي اتبحث عنه فعلاً (مش اللي في الخانة دلوقتي)."""
+            acc_num_val = str(acc_num or "").strip()
+
             for widget in self.bal_results_scroll.winfo_children():
                 widget.destroy()
 
@@ -238,10 +259,10 @@ class CustomerBalancePage(LegacyInquiryPage):
                 ).pack(pady=40)
                 return
 
-            if df.empty:
+            if df is None or df.empty:
                 ctk.CTkLabel(
                     self.bal_results_scroll,
-                    text=f"🔍 لا توجد نتائج لرقم العميل ({self.ent_bal_acc.get()}) في جدول [{table_used}]",
+                    text=f"🔍 لا توجد نتائج لرقم العميل ({acc_num_val}) في جدول [{table_used}]",
                     font=("Segoe UI", 18, "bold"), text_color=TEXT_MUTED
                 ).pack(pady=60)
                 return
@@ -249,7 +270,6 @@ class CustomerBalancePage(LegacyInquiryPage):
             # 🔍 استخراج اسم العميل الموحد
             valid_cust_names = df[df['BNAME'].notna() & (df['BNAME'].astype(str).str.strip() != '')]['BNAME']
             global_cust_name = str(valid_cust_names.iloc[0]).strip() if not valid_cust_names.empty else "غير مدون"
-            acc_num_val = self.ent_bal_acc.get().strip()
 
             # ============================================
             # 👑 كارت بيانات العميل الثابت (فوق خالص)
