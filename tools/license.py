@@ -204,9 +204,7 @@ def verify_file(path, expect_client_id=None, private_key=None, public_key=None):
                 "مفيش مفتاح عام للفحص: اكتب المفتاح في license_public_key.py "
                 "(keygen --write-public) أو مرّر --private-key."
             )
-    status = license_verify.check_license(
-        path=path, public_key=public_key, track_time=False, use_cache=False
-    )
+    status = license_verify.check_license(path=path, public_key=public_key)
     if status.ok and expect_client_id:
         expected = str(expect_client_id).strip().casefold()
         actual = str(status.client_id or "").strip().casefold()
@@ -226,19 +224,18 @@ def self_test():
     try:
         private_path = os.path.join(directory, "private.json")
         seed, public_key = generate_keypair(private_path)
-        state = os.path.join(directory, "state.txt")
         today = utc_today()
 
         good_payload = build_payload("اختبار", "SELFTEST", today + datetime.timedelta(days=30))
         good = write_license(good_payload, seed, os.path.join(directory, "good.json"))
-        status = license_verify.check_license(path=str(good), public_key=public_key, state_file=state, use_cache=False)
+        status = license_verify.check_license(path=str(good), public_key=public_key)
         if not status.ok:
             raise LicenseToolError(f"ترخيص سليم اتقفل في الاختبار: {status.reason} {status.detail}")
 
         expired_payload = build_payload("اختبار", "SELFTEST", today - datetime.timedelta(days=1),
                                         issued=today - datetime.timedelta(days=30))
         expired = write_license(expired_payload, seed, os.path.join(directory, "expired.json"))
-        status = license_verify.check_license(path=str(expired), public_key=public_key, state_file=state, use_cache=False)
+        status = license_verify.check_license(path=str(expired), public_key=public_key)
         if status.ok or status.reason != "expired":
             raise LicenseToolError(f"ترخيص منتهي عدّى: {status.reason}")
 
@@ -246,13 +243,13 @@ def self_test():
         document["payload"]["expires"] = "2099-12-31"
         tampered = os.path.join(directory, "tampered.json")
         pathlib.Path(tampered).write_text(json.dumps(document), encoding="utf-8")
-        status = license_verify.check_license(path=tampered, public_key=public_key, state_file=state, use_cache=False)
+        status = license_verify.check_license(path=tampered, public_key=public_key)
         if status.ok or status.reason != "bad_signature":
             raise LicenseToolError(f"ترخيص متلاعب فيه عدّى: {status.reason}")
 
         other_seed, other_public = generate_keypair(os.path.join(directory, "other.json"))
         wrong_key = write_license(good_payload, other_seed, os.path.join(directory, "wrong-key.json"))
-        status = license_verify.check_license(path=str(wrong_key), public_key=public_key, state_file=state, use_cache=False)
+        status = license_verify.check_license(path=str(wrong_key), public_key=public_key)
         if status.ok or status.reason != "bad_signature":
             raise LicenseToolError(f"ترخيص بمفتاح تاني عدّى: {status.reason}")
 
@@ -260,8 +257,7 @@ def self_test():
                                       machine="MACHINE-A")
         bound = write_license(bound_payload, seed, os.path.join(directory, "bound.json"))
         status = license_verify.check_license(path=str(bound), public_key=public_key,
-                                              state_file=state, machine="MACHINE-B",
-                                              use_cache=False)
+                                              machine="MACHINE-B")
         if status.ok or status.reason != "wrong_machine":
             raise LicenseToolError(f"ترخيص مربوط بجهاز تاني عدّى: {status.reason}")
 

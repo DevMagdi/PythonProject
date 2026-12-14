@@ -57,8 +57,6 @@ def _isolate(monkeypatch, tmp_path):
     import license_public_key
 
     monkeypatch.setattr(license_public_key, "PUBLIC_KEY_HEX", DATA["public_key_hex"], raising=False)
-    monkeypatch.setattr(license_verify, "state_path", lambda: str(tmp_path / "state.txt"))
-    monkeypatch.setattr(license_verify, "cache_path", lambda: str(tmp_path / "cache.json"))
 
 
 @pytest.mark.parametrize("which,reason", [
@@ -107,7 +105,8 @@ def test_a_valid_licence_opens_the_app(monkeypatch, tmp_path):
     assert record["license_data"]["client"].startswith("بنك اختبار")
 
 
-def test_a_valid_licence_is_used_from_the_cache_when_the_share_is_gone(monkeypatch, tmp_path):
+def test_a_share_that_goes_away_blocks_immediately(monkeypatch, tmp_path):
+    """مفيش نسخة محفوظة على الجهاز: الشير راح يعني البرنامج قفل في نفس اللحظة."""
     _isolate(monkeypatch, tmp_path)
     record = {}
     monkeypatch.setitem(sys.modules, "gui", _fake_gui(record))
@@ -115,12 +114,12 @@ def test_a_valid_licence_is_used_from_the_cache_when_the_share_is_gone(monkeypat
 
     good = _write_licence(tmp_path)
     assert startup.main(license_path=good, license_screen_module=screen) == 0
-    assert (tmp_path / "cache.json").is_file()
 
     record.clear()
+    screen.shown.clear()
     pathlib.Path(good).unlink()
     code = startup.main(license_path=good, license_screen_module=screen)
 
-    assert code == 0, "شير وقع قفل البرنامج — ده اللي ممنوع يحصل"
-    assert record.get("built")
-    assert not screen.shown
+    assert code == startup.BLOCKED_EXIT_CODE
+    assert screen.shown and screen.shown[0].reason == "missing"
+    assert not record.get("built")

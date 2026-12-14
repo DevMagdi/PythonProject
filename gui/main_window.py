@@ -36,6 +36,7 @@ from version import version_label
 
 import app_paths
 import config_store
+import license_footer
 from audit_log import (
     LEVEL_ERROR, LEVEL_STEP, LEVEL_WARN, configure as configure_audit,
     current_context, get_step_logger, mask_value,
@@ -469,6 +470,21 @@ class MainWindow(ctk.CTk):
         self.lbl_status_text.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
         self.lbl_dot.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
 
+        # 📅 تاريخ الانتهاء والأيام الباقية.
+        # الاتنين بيتقروا من الترخيص اللي في الذاكرة (``self.lic_data``) — مفيش
+        # قراءة ملف ولا استعلام داتابيز هنا، فالتحديث رخيص على أي شاشة.
+        self.lbl_lic_expiry = ctk.CTkLabel(
+            info_card, text="", font=("Segoe UI", 10), text_color=TEXT_MUTED,
+            justify="center",
+        )
+        self.lbl_lic_expiry.pack(fill="x", padx=10)
+        self.lbl_lic_days = ctk.CTkLabel(
+            info_card, text="", font=("Segoe UI", 11, "bold"), text_color=TEXT_MUTED,
+            justify="center",
+        )
+        self.lbl_lic_days.pack(fill="x", padx=10, pady=(0, 8))
+        self._refresh_license_footer()
+
         # Footer
         ctk.CTkLabel(self.sidebar, text=f"{version_label()} Enterprise © FGS", font=("Segoe UI", 10),
                      text_color=COLOR_TEXT_FOOTER).grid(
@@ -575,6 +591,7 @@ class MainWindow(ctk.CTk):
             self.license_info = status.as_license_data()
             self.lic_data = self.license_info
             status_label.configure(text=self._license_status_text())
+            self._refresh_license_footer()
             if status.ok:
                 self.deactivate_lockdown_mode()
                 popup.destroy()
@@ -585,6 +602,19 @@ class MainWindow(ctk.CTk):
             popup, text="إعادة فحص الملف", fg_color="#C5A059", hover_color="#B58B00",
             command=do_reload,
         ).pack(pady=18)
+
+    def _refresh_license_footer(self):
+        """
+        بيرسم سطرين الترخيص في الفوتر.
+
+        كل البيانات جاية من ``self.lic_data`` اللي في الذاكرة — مفيش قراءة
+        ملف ولا استعلام داتابيز، فالتحديث مالوش أي تكلفة على الشاشة.
+        """
+        expiry_text, days_text, state = license_footer.footer_lines(self.lic_data)
+        self.lbl_lic_expiry.configure(text=expiry_text)
+        self.lbl_lic_days.configure(
+            text=days_text,
+            text_color=COLOR_WARNING if state == license_footer.WARNING else TEXT_MUTED)
 
     def _license_status_text(self):
         """نص حالة الترخيص اللي بيتعرض في نافذة الأدمن."""

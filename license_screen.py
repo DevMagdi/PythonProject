@@ -14,6 +14,7 @@ WINDOW_TITLE = "Faisal Islamic Bank | الترخيص"
 HEADLINE = "الترخيص غير صالح — البرنامج لن يفتح"
 UNREACHABLE_HEADLINE = "مش قادر أوصل لملف الترخيص — البرنامج لن يفتح"
 MISSING_HEADLINE = "ملف الترخيص مش موجود — البرنامج لن يفتح"
+CLOCK_HEADLINE = "تاريخ الجهاز مش مظبوط — البرنامج لن يفتح"
 HINT = "برجاء التواصل مع مسؤول النظام لتجديد الترخيص، وبعدها افتح البرنامج تاني."
 
 BACKGROUND = "#0B1220"
@@ -33,6 +34,8 @@ def headline_for(status):
         return UNREACHABLE_HEADLINE
     if status.reason == "missing":
         return MISSING_HEADLINE
+    if status.reason == "clock_rollback":
+        return CLOCK_HEADLINE
     return HEADLINE
 
 

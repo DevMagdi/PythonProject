@@ -64,9 +64,7 @@ def test_issue_produces_a_file_that_opens(tool, tmp_path):
     _seed, public, private = _keypair(tool, tmp_path)
     expires = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
     payload, path = tool.issue(_args(tool, private, tmp_path, expires=expires))
-    status = license_verify.check_license(
-        path=str(path), public_key=public, track_time=False, use_cache=False
-    )
+    status = license_verify.check_license(path=str(path), public_key=public)
     assert status.ok, status
     assert status.client == "بنك اختبار"
     assert status.client_id == "FIB-CAIRO"
