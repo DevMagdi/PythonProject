@@ -79,6 +79,31 @@ def count_line(shown, total=None, more=False):
 LAST_RESULT_MORE = {"more": False, "did_cap": False}
 
 
+def _keep_clause(original, sql_text):
+    """
+    نفس نوع الجملة اللي جاية، بعد ما السقف اتحط.
+
+    لو اللي جاي `TextClause` (زي `text(query)` في كل الشاشات)، اللي رايح لـpandas
+    لازم يفضل `TextClause` كمان. لو اتحول لنص عادي، pandas بتنفذه بـ
+    `exec_driver_sql`، والأسماء اللي زي `:client_no` بتضيع: pyodbc مابيعرفش غير
+    `?`، فبيشوف الـdict كأنه parameter واحد ويرفض:
+
+        The SQL contains 0 parameter markers, but 1 parameters were supplied
+
+    ودي كانت بتضرب كل استعلام بيتسقّف وفيه parameters — 58 مكان في الشاشات.
+    على SQLite المشكلة دي مخفية، لأن sqlite3 بيقبل `:name` — وعشان كده
+    الاختبارات لازم تحاكي pyodbc مش تكتفي بـSQLite.
+
+    نص عادي بيتساب زي ما هو: بعض اللي بينادي بيدي نص، وساعتها مفيش `text()`
+    يتعاد بناؤه (وده سلوكه من قبل التعديل).
+    """
+    if isinstance(original, str):
+        return sql_text
+    from sqlalchemy import text as _text
+
+    return _text(sql_text)
+
+
 def read_sql(sql, con, *args, notice=None, **kwargs):
     """
     بديل `pd.read_sql` بسقف على السيرفر، وبسطر يقول للمستخدم إن فيه أكتر.
@@ -88,7 +113,8 @@ def read_sql(sql, con, *args, notice=None, **kwargs):
     والاختبارات بتمنع الحالة دي.
     """
     capped_sql, did_cap = capped(str(sql))
-    frame = pd.read_sql(capped_sql if did_cap else sql, con, *args, **kwargs)
+    statement = _keep_clause(sql, capped_sql) if did_cap else sql
+    frame = pd.read_sql(statement, con, *args, **kwargs)
     frame, more = shown_rows(frame, was_capped=did_cap)
     LAST_RESULT_MORE["more"] = more
     LAST_RESULT_MORE["did_cap"] = did_cap
