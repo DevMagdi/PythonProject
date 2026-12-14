@@ -49,6 +49,10 @@ CARD_BG = "#FFFFFF"
 BOX_BG = "#F1F5F9"
 TEXT_DARK = "#0F172A"
 TEXT_MUTED = "#64748B"
+# نص السايد بار: أغمق من TEXT_MUTED عشان يقرا براحة على خلفية فاتحة
+# (طلب العميل: «السطر مش واضح كفاية» — التباين يرتفع، والنص يفضل رمادي هادي)
+TEXT_SIDEBAR_BODY = "#334155"
+TEXT_SIDEBAR_SOFT = "#374151"
 STOP_COLOR = COLOR_WARNING   # نفس توكن التحذير، مستخدم للشيكات الموقوفة
 SECTION_GREEN = FIB_GREEN    # كان #005C34 مكرر — بقى نفس الأخضر المعتمد
 

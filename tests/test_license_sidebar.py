@@ -19,7 +19,7 @@ import ui_display  # noqa: E402
 
 import database  # noqa: E402
 import license_footer  # noqa: E402
-from gui.constants import COLOR_WARNING, TEXT_MUTED  # noqa: E402
+from gui.constants import COLOR_WARNING, TEXT_SIDEBAR_BODY  # noqa: E402
 
 
 def _pump(window, seconds=0.2):
@@ -69,7 +69,7 @@ def test_the_sidebar_shows_the_date_and_the_days_left(build):
     window = build(data)
     assert window.lbl_lic_expiry.cget("text") == f"ينتهي في {data['expiry']}"
     assert window.lbl_lic_days.cget("text").startswith("باقي ")
-    assert window.lbl_lic_days.cget("text_color") == TEXT_MUTED
+    assert window.lbl_lic_days.cget("text_color") == TEXT_SIDEBAR_BODY
 
 
 def test_under_thirty_days_is_rendered_in_the_warning_colour(build):
@@ -80,12 +80,12 @@ def test_under_thirty_days_is_rendered_in_the_warning_colour(build):
 
 def test_exactly_thirty_days_is_still_normal(build):
     window = build(_licence_data(30))
-    assert window.lbl_lic_days.cget("text_color") == TEXT_MUTED
+    assert window.lbl_lic_days.cget("text_color") == TEXT_SIDEBAR_BODY
 
 
 def test_the_footer_updates_after_a_recheck(build):
     window = build(_licence_data(120))
-    assert window.lbl_lic_days.cget("text_color") == TEXT_MUTED
+    assert window.lbl_lic_days.cget("text_color") == TEXT_SIDEBAR_BODY
     window.lic_data = _licence_data(5)
     window._refresh_license_footer()
     assert window.lbl_lic_days.cget("text") == "باقي 5 أيام"
