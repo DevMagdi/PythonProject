@@ -24,10 +24,13 @@ REQUIRED_MODULES = [
     ("PIL", "Pillow"),
     ("bidi", "python-bidi"),
     ("arabic_reshaper", "arabic-reshaper"),
-    ("dotenv", "python-dotenv"),
 ]
 
 OPTIONAL_MODULES = [
+    # python-dotenv مش مطلوبة للتشغيل: مستوردة في config.py بس، والملف ده مش
+    # على مسار التشغيل. كانت مطلوبة هنا فكانت النسخة المبنية بتقفل وتقول
+    # «مكتبات ناقصة» وهي مش محتاجاها.
+    ("dotenv", "python-dotenv", "قراءة .env لو حد استخدم config.py"),
     ("xlrd", "xlrd", "قراءة ملفات .xls القديمة"),
     ("python_calamine", "python-calamine", "قراءة الإكسل بسرعة"),
 ]

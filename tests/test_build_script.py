@@ -30,7 +30,6 @@ EXPECTED_ARGV = [
     "--include-package=openpyxl",
     "--include-package=xlrd",
     "--include-package=python_calamine",
-    "--include-package=dotenv",
     "--include-data-files=Amiri-Regular.ttf=Amiri-Regular.ttf",
     "--include-data-files=logo.png=logo.png",
     "--include-data-files=logo.ico=logo.ico",
