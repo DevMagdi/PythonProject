@@ -213,9 +213,17 @@ def test_a_licence_bound_to_another_machine_is_blocked(tmp_path):
     assert not status.ok and status.reason == "wrong_machine"
 
 
-def test_a_bound_licence_with_no_local_machine_id_is_blocked(tmp_path):
+def test_a_bound_licence_with_no_local_machine_id_opens(tmp_path):
+    """
+    تغيير سلوك مقصود: «مش قادر أحدد الجهاز» ≠ «جهاز تاني».
+
+    قبل كده أي فشل في قراءة البصمة كان بيقفل ترخيص سليم. دلوقتي بيفتح،
+    والمقارنة اللي ماحصلتش بتتسجل في التفاصيل. الفرق متغطّي في
+    ``tests/test_license_machine.py``.
+    """
     status = _check(tmp_path, which="bound", machine="")
-    assert not status.ok and status.reason == "wrong_machine"
+    assert status.ok, status
+    assert status.detail
 
 
 def test_a_build_without_a_public_key_is_blocked(tmp_path):
