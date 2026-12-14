@@ -124,6 +124,10 @@ def report_columns(app, page, rows):
               f"weight={actual.get('weight')}")
     except Exception:
         pass
+    try:
+        print("HEADERS " + " | ".join(str(item) for item in page.sheet.headers()))
+    except Exception as exc:
+        print(f"HEADERS (تعذر القراءة): {exc}")
     widths = list(getattr(page, "_sheet_widths", []))
     headers = [column.title for column in __import__("gui.statement_table", fromlist=["x"]).COLUMNS]
     for index, width in enumerate(widths):

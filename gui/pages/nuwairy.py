@@ -363,9 +363,10 @@ class NuwairyPage(LegacyInquiryPage):
             font=("Segoe UI", 11, "normal"),
             header_font=("Segoe UI", 11, "bold"),
             default_row_height=30,
-            # رأس بارتفاع سطرين: عناوين زي «الحساب الرئيسي» أوسع من عمودها،
-            # فبتتلف بدل ما تتقص.
-            default_header_height=40,
+            # رأس بارتفاع سطرين كاملين: عناوين زي «الحساب الرئيسي» و«نوع المستند»
+            # أوسع من عمودها، فبتتلف على سطرين. 56px بتستوعب سطرين عند 11pt
+            # من غير ما السطر التاني يتقص.
+            default_header_height=56,
             header_wrap="w",
             height=120,
             width=900,
