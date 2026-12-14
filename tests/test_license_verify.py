@@ -290,11 +290,80 @@ def test_there_is_no_local_state_file_any_more():
         assert not hasattr(license_verify, name), name
 
 
-def test_the_share_being_unreachable_blocks_immediately(tmp_path):
+def test_the_share_being_unreachable_blocks_immediately(tmp_path, monkeypatch):
+    """
+    الشير اللي مجلده مش موجود = unreachable، من غير مسار صريح (زي البرنامج).
+    """
+    import config_store
+
+    share = str(tmp_path / "nofolder" / "config.json")
+    monkeypatch.setattr(config_store, "read_config_location", lambda *a, **k: (share, None))
+    monkeypatch.delenv(license_verify.ENV_LICENSE_PATH, raising=False)
+    status = license_verify.check_license(now=NOW, public_key=PUBLIC)
+    assert not status.ok and status.reason == "unreachable", status
+
+
+# --------------------------------------------------------------------------
+# المسار الصريح — بيتقرا زي ما هو على ويندوز وعلى لينكس
+# --------------------------------------------------------------------------
+def test_an_explicit_path_is_never_resolved_through_the_share(tmp_path, monkeypatch):
+    """لما المسار يتحدد صريح، مفيش أي دور للشير — ولا حتى سؤال عن مكانه."""
+    path = _write(tmp_path)
+
+    def boom():
+        raise AssertionError("license_path() اتنده مع إن فيه مسار صريح")
+
+    monkeypatch.setattr(license_verify, "license_path", boom)
+    status = license_verify.check_license(path=path, now=NOW, public_key=PUBLIC)
+    assert status.ok, status
+    assert status.path == path
+
+
+def test_an_explicit_local_path_is_read_without_the_share_budget(tmp_path, monkeypatch):
+    """
+    مدة انتظار الشير مالهاش علاقة بملف محلي موجود.
+
+    ده بالظبط اللي وقع على ويندوز: قراءة ملف محلي اتقفلت عند مدة انتظار الشير
+    ورجعت unreachable والترخيص سليم. الاختبار ده بيثبّت إن ملف محلي موجود
+    بيتقرا حتى لو الشير (افتراضًا) واقع.
+    """
+    path = _write(tmp_path)
+    monkeypatch.setattr(
+        license_verify, "_read_text_with_timeout",
+        lambda *a, **k: ("unreachable", "الشير واقع"),
+    )
+    status = license_verify.check_license(path=path, now=NOW, public_key=PUBLIC)
+    assert status.ok, status
+
+
+def test_a_missing_explicit_path_is_missing_not_unreachable(tmp_path):
+    """مسار صريح في مجلد مش موجود = ملف مش موجود، مش شير واقع."""
     status = license_verify.check_license(
         path=str(tmp_path / "nofolder" / "fgs_license.json"), now=NOW, public_key=PUBLIC,
     )
-    assert not status.ok and status.reason == "unreachable", status
+    assert not status.ok and status.reason == "missing", status
+    assert "nofolder" in status.detail
+
+
+def test_a_windows_shaped_path_is_used_verbatim(tmp_path):
+    """
+    مسار بشكل C:\\... بيتنقل زي ما هو.
+
+    على ويندوز الملف ده مش موجود، وعلى لينكس الاسم ده حرفي. في الحالتين النتيجة
+    «مفيش ملف» والمسار اللي رجع هو نفسه اللي دخل — مش مسار شير.
+    """
+    given = "C:\\FGS-does-not-exist\\fgs_license.json"
+    status = license_verify.check_license(path=given, now=NOW, public_key=PUBLIC)
+    assert not status.ok and status.reason == "missing", status
+    assert status.path == given
+
+
+def test_a_failure_carries_its_detail_in_the_repr(tmp_path):
+    """الـ repr لازم يقول السبب — ده اللي كان ناقص في فشل ويندوز."""
+    status = license_verify.check_license(
+        path=str(tmp_path / "nofolder" / "fgs_license.json"), now=NOW, public_key=PUBLIC,
+    )
+    assert "detail=" in repr(status) and "nofolder" in repr(status)
 
 
 def test_a_missing_file_blocks_immediately(tmp_path):
@@ -314,7 +383,7 @@ def test_nothing_is_written_next_to_the_licence(tmp_path):
 
 
 def test_a_slow_share_gives_up_after_the_timeout(tmp_path, monkeypatch):
-    def slow(path):
+    def slow(path, supplied=False):
         time.sleep(1.0)
         return "ok", "{}"
 
