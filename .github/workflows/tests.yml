@@ -46,8 +46,8 @@ jobs:
 
       - name: تشغيل الاختبارات
         # -W default: التحذيرات تبان في اللوج (اتشالت filterwarnings("ignore") من الكود)
-        # xvfb-run على لينكس: tests/test_pages_smoke.py بيفتح كل صفحة فعلاً، ومن غير
-        # شاشة الاختبار بيتخطّى ومش بيمسك حاجة.
+        # xvfb-run على لينكس: tests/test_screens_construct.py وtest_pages_smoke.py
+        # بيفتحوا كل صفحة فعلاً، ومن غير شاشة الاختبار بيتخطّى ومش بيمسك حاجة.
         shell: bash
         run: |
           if [ "${{ runner.os }}" = "Linux" ]; then
@@ -91,6 +91,12 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends unixodbc-dev msodbcsql18
 
+      # شاشات Tk على السيرفر: نفس سبب وظيفة الـpytest — من غير شاشة الاختبار بيتخطّى
+      - name: تثبيت متطلبات الشاشة
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-tk xvfb
+
       - name: تثبيت الحزم
         run: |
           python -m pip install --upgrade pip
@@ -131,3 +137,11 @@ jobs:
         run: |
           python -m pytest tests/test_sqlserver_concurrency.py -v -W default
           python -m pytest tests/test_capped_queries_parse_on_sqlserver.py -v -W default
+
+      # نفس اختبار الشاشات، بس على SQL Server حقيقي: بيبني كل شاشة والنافذة
+      # الرئيسية الحقيقية، والسقف شغال (TOP) من غير أي إطفاء.
+      - name: بناء كل الشاشات على SQL Server
+        env:
+          FGS_SQLSERVER_DSN: "mssql+pyodbc://sa:Fgs%21CiTest2026@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
+        run: |
+          xvfb-run -a python -m pytest tests/test_screens_construct.py -v -W default
