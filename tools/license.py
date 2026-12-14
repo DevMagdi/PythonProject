@@ -350,7 +350,7 @@ def main(argv=None):
             return 0 if status.ok else 1
         if args.command == "machine-id":
             value = license_verify.machine_id()
-            print(value or "(مش معروف على الجهاز ده)")
+            print(value or "(مش مقروءة على النظام ده — الأمر ده بيتشغّل على جهاز العميل نفسه)")
             return 0 if value else 1
         if args.command == "self-test":
             return self_test()
