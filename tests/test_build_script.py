@@ -23,6 +23,14 @@ EXPECTED_ARGV = [
     "--include-package=customtkinter",
     "--include-package-data=customtkinter",
     "--include-package=gui",
+    # حزم بتتحمّل بالاسم وقت التشغيل: Nuitka مش شايفاها بالتحليل الساكن.
+    # python-dotenv كانت ناقصة والنسخة المبنية كانت بتقفل عند أول تشغيل.
+    "--include-package=pyodbc",
+    "--include-package=sqlalchemy",
+    "--include-package=openpyxl",
+    "--include-package=xlrd",
+    "--include-package=python_calamine",
+    "--include-package=dotenv",
     "--include-data-files=Amiri-Regular.ttf=Amiri-Regular.ttf",
     "--include-data-files=logo.png=logo.png",
     "--include-data-files=logo.ico=logo.ico",

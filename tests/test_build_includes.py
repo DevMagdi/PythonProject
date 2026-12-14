@@ -1,0 +1,101 @@
+# -*- coding: utf-8 -*-
+"""
+حارس البناء: كل مكتبة بيطلبها runtime_check لازم تكون جوه الـ exe.
+
+الباج اللي بيتحرَس: النسخة المبنية كانت بتفتح وتقول «مكتبات ناقصة:
+python-dotenv» وتقفل. السبب إن `dotenv` مستوردة في `config.py` بس — و`config.py`
+مش على مسار التشغيل، فNuitka ماحمّلهاش — بينما `runtime_check` بيطلبها في أول
+تشغيل. المكتبة كانت مطلوبة في الفحص ومش موجودة في البناء.
+
+القاعدة اللي بيفرضها الاختبار: كل مكتبة في `REQUIRED_MODULES` لازم تكون إما
+مستوردة استيراد ثابت في كود التطبيق (فساعتها Nuitka بتلقطها لوحدها)، أو
+مذكورة في `--include-package` في build/build.py. أي مكتبة مش في الاتنين =
+البناء هيطلع ناقص، والاختبار بيفشل هنا قبل ما يوصل للمستخدم.
+"""
+import ast
+import importlib.util
+import pathlib
+import sys
+
+import runtime_check
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SKIP_PARTS = {".git", "__pycache__", "tests", "build", "tools", ".venv"}
+
+
+def _load_build_module():
+    path = ROOT / "build" / "build.py"
+    spec = importlib.util.spec_from_file_location("fgs_build_script", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _included_packages():
+    """الحزم المذكورة في --include-package (بأسمائها العليا)."""
+    build = _load_build_module()
+    included = set()
+    for argument in build.nuitka_argv():
+        if argument.startswith("--include-package="):
+            included.add(argument.split("=", 1)[1].split(".")[0])
+    return included
+
+
+def _static_imports():
+    """كل موديول خارجي مستورد استيراد ثابت في كود التطبيق."""
+    standard = set(sys.stdlib_module_names)
+    local = {path.stem for path in ROOT.glob("*.py")}
+    local |= {path.name for path in ROOT.iterdir() if path.is_dir()}
+    found = set()
+    for path in ROOT.rglob("*.py"):
+        if SKIP_PARTS & set(path.parts):
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (OSError, SyntaxError):
+            continue
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                names = [node.module]
+            else:
+                continue
+            for name in names:
+                top = name.split(".")[0]
+                if top and top not in standard and top not in local:
+                    found.add(top)
+    return found
+
+
+def test_every_required_module_is_inside_the_build():
+    included = _included_packages()
+    static = _static_imports()
+    problems = []
+    for module_name, package_name in runtime_check.REQUIRED_MODULES:
+        top = module_name.split(".")[0]
+        if top in static or top in included:
+            continue
+        problems.append(
+            f"{package_name} (import name: {module_name}) — مش مستوردة استيراد "
+            "ثابت في كود التطبيق ومش في --include-package، فالـ exe هيطلع ناقصها"
+        )
+    assert not problems, "مكتبات مطلوبة في runtime_check ومش داخلة البناء:\n" + "\n".join(problems)
+
+
+def test_the_include_list_covers_packages_loaded_by_name():
+    """
+    الحزم اللي بتتحمّل بالاسم وقت التشغيل (SQLAlchemy → pyodbc، pandas →
+    openpyxl) لازم تكون مذكورة صريح: التحليل الساكن مش شايفها.
+    """
+    included = _included_packages()
+    for package in ("pyodbc", "sqlalchemy", "openpyxl", "dotenv"):
+        assert package in included, f"{package} مش في --include-package"
+
+
+def test_the_build_verifies_its_own_output():
+    """build.py بيفحص المخرجات بعد البناء — الفحص نفسه موجود ومربوط بالبناء."""
+    build = _load_build_module()
+    assert callable(getattr(build, "verify_output", None))
+    missing = build.verify_output(ROOT / "no-such-dist")
+    assert missing, "verify_output لازم يقول إن مجلد مش موجود مش يعدّي بصمت"

@@ -49,6 +49,15 @@ def check_python_version(version=None):
     return None
 
 
+def is_frozen_build():
+    """
+    البرنامج شغال من نسخة مبنية (Nuitka standalone) مش من السورس؟
+
+    Nuitka بتحط ``__compiled__`` في الجلوبالز، وPyInstaller بتحط ``sys.frozen``.
+    """
+    return bool(globals().get("__compiled__")) or bool(getattr(sys, "frozen", False))
+
+
 def missing_modules(importer=None):
     """أسماء المكتبات المطلوبة اللي مش متثبتة."""
     import importlib
@@ -154,11 +163,20 @@ def collect_problems(require_tk=True):
 
     missing = missing_modules()
     if missing:
-        problems.append(
-            "مكتبات ناقصة: " + ", ".join(missing)
-            + " — لو انت الأدمن: pip install -r requirements.txt، "
-            "ولو انت مستخدم على سيتركس: ابعت الرسالة دي للـ IT، مش محتاج صلاحيات عندك."
-        )
+        if is_frozen_build():
+            # النسخة المبنية (Nuitka) فيها بايثون والمكتبات جواها: مفيش pip
+            # يثبت حاجة، والنقص عيب في البناء نفسه مش في جهاز المستخدم.
+            problems.append(
+                "مكتبات ناقصة في نسخة البرنامج: " + ", ".join(missing)
+                + " — النسخة دي مبنية (main.dist) ومفيش pip يثبت فيها حاجة، "
+                "فده عيب في البناء نفسه: ابعت الرسالة دي للمطوّر مع اسم الملف ده."
+            )
+        else:
+            problems.append(
+                "مكتبات ناقصة: " + ", ".join(missing)
+                + " — لو انت الأدمن: pip install -r requirements.txt، "
+                "ولو انت مستخدم على سيتركس: ابعت الرسالة دي للـ IT، مش محتاج صلاحيات عندك."
+            )
     return problems
 
 

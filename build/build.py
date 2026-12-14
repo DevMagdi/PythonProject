@@ -141,6 +141,20 @@ def nuitka_argv():
         # الشاشات بتتحمّل بالاسم من PAGE_REGISTRY بـ importlib، فمش مستوردين
         # استيراد ثابت وNuitka مش شايفاهم — الحزمة كلها لازم تتضمن
         "--include-package=gui",
+        # ===== حزم بتتحمّل بالاسم وقت التشغيل، فتحليل Nuitka الساكن مابيشوفهاش =====
+        # pyodbc: SQLAlchemy بتستوردها بالاسم عند أول اتصال (mssql+pyodbc)، مش
+        # import ثابت. من غيرها البرنامج بيفتح وبيفشل عند الاتصال بقاعدة البيانات.
+        "--include-package=pyodbc",
+        # sqlalchemy: اللهجات (dialects) بتتحمّل بالاسم حسب نوع الاتصال
+        "--include-package=sqlalchemy",
+        # openpyxl: pandas بتستوردها بالاسم في read_excel/to_excel
+        "--include-package=openpyxl",
+        # xlrd وpython-calamine: محرّكات إكسل اختيارية لـpandas، بتتحمّل بالاسم
+        "--include-package=xlrd",
+        "--include-package=python_calamine",
+        # dotenv: مستوردة من config.py، والملف ده مش على مسار التشغيل، فمن غير
+        # السطر ده Nuitka مابتحمّلهاش — وruntime_check بيطلبها في أول تشغيل.
+        "--include-package=dotenv",
         # خط عربي بيستخدمه تصدير PDF وشاشات التقارير وقت التشغيل
         "--include-data-files=Amiri-Regular.ttf=Amiri-Regular.ttf",
         # الشعار اللي بيتحط في التقارير
@@ -150,6 +164,35 @@ def nuitka_argv():
         # ملف التشغيل — آخر راية دايماً
         ENTRY_SCRIPT,
     ]
+
+
+# الملفات/المجلدات اللي لازم تبقى موجودة في main.dist بعد البناء.
+# دي الحزم اللي بتتحمّل بالاسم وقت التشغيل؛ لو واحدة ناقصة البرنامج بيفتح
+# ويقع عند أول استخدام ليها — وده اللي حصل مع python-dotenv.
+REQUIRED_IN_BUILD = {
+    "dotenv": "dotenv",
+    "pyodbc": "pyodbc",
+    "sqlalchemy": "sqlalchemy",
+    "openpyxl": "openpyxl",
+}
+
+
+def verify_output(output_dir):
+    """
+    يفحص main.dist بعد البناء ويتأكد إن الحزم المطلوبة موجودة فعلاً.
+
+    بيرجّع قائمة الناقص. الفحص على الملفات مش على افتراض إن Nuitka شافتهم.
+    """
+    output_dir = pathlib.Path(output_dir)
+    if not output_dir.is_dir():
+        return [f"مجلد المخرجات مش موجود: {output_dir}"]
+    names = {item.name for item in output_dir.iterdir()}
+    missing = []
+    for package, expected in REQUIRED_IN_BUILD.items():
+        candidates = {expected, expected + ".pyd", expected + ".so", expected + ".dll"}
+        if not (names & candidates):
+            missing.append(package)
+    return missing
 
 
 def require_nuitka():
@@ -239,10 +282,22 @@ def main(argv=None):
             raise BuildError(f"البناء فشل (كود الخروج {completed.returncode}).")
 
         output = REPO_ROOT / OUTPUT_DIR_NAME
-        if output.is_dir():
-            print(f"المخرجات: {output}")
-        else:
+        if not output.is_dir():
             print(f"⚠️ مجلد المخرجات مش موجود ({output}) — راجع لوج Nuitka.", file=sys.stderr)
+            return 1
+        print(f"المخرجات: {output}")
+
+        missing_packages = verify_output(output)
+        if missing_packages:
+            raise BuildError(
+                "البناء طلع ناقص — الحزم دي مش موجودة في "
+                f"{output.name}: " + ", ".join(missing_packages) +
+                "\n  دي حزم بتتحمّل بالاسم وقت التشغيل، فمن غيرها البرنامج بيفتح "
+                "وبيقول «مكتبات ناقصة». زوّد --include-package=<الحزمة> في "
+                "nuitka_argv وابنِ تاني."
+            )
+        print("✅ الحزم اللي بتتحمّل بالاسم موجودة في المخرجات: "
+              + ", ".join(sorted(REQUIRED_IN_BUILD)))
         print(
             "متنساش: جنب الـ exe لازم fgs_config_location.json بيشاور على "
             "config.json على الشير. البناء ده مش بيحمل config.json جواه بالتصميم."
