@@ -15,10 +15,14 @@
 
 ## 1) مرة واحدة في عمر المشروع: مفتاحك
 
-على جهازك انت (مش على السيرفر ولا على جهاز أي عميل):
+على جهازك انت (مش على السيرفر ولا على جهاز أي عميل).
 
-```bat
-python tools\license.py keygen --private-key "%USERPROFILE%\.fgs\license-private.json" --write-public
+> **الأوامر هنا PowerShell، كل أمر سطر واحد.** لو بتشتغل على `cmd`، استبدل
+> `$env:USERPROFILE` بـ `%USERPROFILE%` وبس — الباقي زي ما هو. ممنوع `^` في
+> PowerShell: بيكسر الأمر لنصين.
+
+```powershell
+python tools\license.py keygen --private-key "$env:USERPROFILE\.fgs\license-private.json" --write-public
 ```
 
 - الملف اللي بيتولد في `%USERPROFILE%\.fgs\license-private.json` هو **المفتاح
@@ -35,13 +39,21 @@ python tools\license.py keygen --private-key "%USERPROFILE%\.fgs\license-private
 
 ## 2) لكل عميل: إصدار ترخيص
 
-```bat
-python tools\license.py issue ^
-    --private-key "%USERPROFILE%\.fgs\license-private.json" ^
-    --client "بنك فيصل الإسلامي — فرع القاهرة" ^
-    --client-id FIB-CAIRO ^
-    --expires 2027-12-31 ^
-    --out fgs_license.json
+**قبل أي إصدار، اتأكد إن المفتاح العام متسجّل في البرنامج** — لو فاضي، الترخيص
+هيتعمل عادي بس البرنامج هيرفضه برسالة «المفتاح العام مش متظبط»:
+
+```powershell
+python -c "import license_public_key as k; print(len(k.PUBLIC_KEY_HEX))"
+```
+
+لازم يطبع `64` (ده 32 بايت بالنظام الست عشري). لو طبع `0`: شغّل `keygen` في
+القسم اللي فات بـ`--write-public`، أو انسخ قيمة `PUBLIC_KEY_HEX` من النسخة
+اللي فيها المفتاح.
+
+بعد كده أصدر الترخيص:
+
+```powershell
+python tools\license.py issue --private-key "$env:USERPROFILE\.fgs\license-private.json" --client "بنك فيصل الإسلامي — فرع القاهرة" --client-id FIB-CAIRO --expires 2027-12-31 --out fgs_license.json
 ```
 
 - `--client` الاسم اللي هيظهر في شاشة الترخيص والسجل.
@@ -54,7 +66,7 @@ python tools\license.py issue ^
 
 اتأكد قبل ما تبعته:
 
-```bat
+```powershell
 python tools\license.py verify fgs_license.json --expect-client-id FIB-CAIRO
 ```
 
@@ -75,7 +87,7 @@ python tools\license.py verify fgs_license.json --expect-client-id FIB-CAIRO
 | **الترخيص سليم بس ساعة الجهاز ورا تاريخ آخر تعديل للملف على الشير بأكتر من يوم** | شاشة واحدة بتقول للمستخدم يظبط تاريخ الويندوز. الفرق لحد يوم بيتسامح فيه. |
 | **الترخيص منتهي** | شاشة واحدة بعنوان «الترخيص انتهت صلاحيته» والتاريخ. |
 | **الملف اتنسخ على الشير بعد تاريخ انتهائه** | نفس رسالة الانتهاء: المقارنة بتتم بتاريخ الملف على الشير كمان، مش بساعة الجهاز. |
-| **الملف متلاعب فيه / موقّع بمفتاح تاني / مربوط بجهاز تاني** | شاشة واحدة. |
+| **الملف متلاعب فيه / موقّع بمفتاح تاني** | شاشة واحدة. |
 
 **مفيش أي حالة محلية.** الترخيص بيتقرا من الشير في كل تشغيل، ومفيش ملف على
 جهاز العميل يتخزن فيه ترخيص أو تاريخ — يعني مفيش حاجة محلية حد يقدر يعدّلها
