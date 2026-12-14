@@ -99,3 +99,10 @@ def test_the_screen_is_one_window_with_a_close_button(window):
         if isinstance(widget, tk.Button)
     ]
     assert buttons and buttons[0].cget("text") == "إغلاق"
+
+
+def test_a_clock_rollback_gets_its_own_headline(window):
+    root = window(_status("clock_rollback"))
+    joined = " ".join(_texts(root))
+    assert "تاريخ الجهاز" in joined
+    assert "انتهت صلاحيتها" not in joined
