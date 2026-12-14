@@ -111,15 +111,33 @@ def pick_sql_driver(drivers, preferred=DEFAULT_SQL_DRIVER):
 
 
 def check_tk():
-    """Tk مطلوب لفتح الواجهة."""
-    import importlib
+    """
+    Tk مطلوب لفتح الواجهة.
+
+    الرسالة بتفرّق بين حاجتين مختلفتين خالص:
+
+    - tkinter نفسه مش متاح → «ثبّت tkinter».
+    - الفحص نفسه وقع (زي `importlib.util` اللي مكانش مستورد في نسخة قديمة،
+      فطلع AttributeError بدل ما يفحص tkinter) → الرسالة بتقول إن الفحص هو
+      اللي فشل، ومش بتدّعي إن tkinter ناقص.
+
+    قبل كده كان `except Exception` واحد بيحوّل أي غلطة لرسالة «Tk مش متاح»،
+    فأي عيب في الفحص كان بيبعت المستخدم يدوّر في جهازه على سبب مش موجود.
+    """
+    import importlib.util
     try:
         if importlib.util.find_spec("tkinter") is None:
-            raise ImportError("tkinter مش موجود")
+            return "Tk مش متاح في نسخة بايثون دي (tkinter مش موجود). ثبّت tkinter."
         import tkinter  # noqa: F401  (لازم نتأكد إنه بيفتح فعلاً مش بس موجود)
         return None
-    except Exception as exc:
+    except ImportError as exc:
         return f"Tk مش متاح في نسخة بايثون دي ({exc}). ثبّت tkinter."
+    except Exception as exc:  # noqa: BLE001 - أي فشل تاني هو عيب في الفحص
+        return (
+            f"تعذر فحص Tk ({type(exc).__name__}: {exc}). "
+            "دي مشكلة في الفحص نفسه، مش دليل إن tkinter ناقص — "
+            "للتأكد شغّل: python -c \"import tkinter; print(tkinter.TkVersion)\""
+        )
 
 
 def collect_problems(require_tk=True):

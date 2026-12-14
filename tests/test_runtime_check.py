@@ -1,5 +1,9 @@
 # -*- coding: utf-8 -*-
 """اختبارات فحص البيئة واختيار درايفر SQL."""
+import os
+import subprocess
+import sys
+
 import runtime_check
 from runtime_check import (
     check_python_version,
@@ -8,6 +12,8 @@ from runtime_check import (
     pick_sql_driver,
     startup_report,
 )
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class TestPythonVersion:
@@ -89,3 +95,61 @@ class TestStartupReport:
         assert os.environ["DB_DRIVER"] == "ODBC Driver 18 for SQL Server"
         assert problems == []
         assert warnings
+
+
+class TestTkCheck:
+    """
+    الفحص مايسقطش على نفسه.
+
+    الباج اللي الاختبارات دي بتحرسه: `check_tk` كان بيعمل `import importlib`
+    وينده `importlib.util.find_spec`، و`importlib.util` مش موجود كخاصية إلا لو
+    حد استورده قبله. على بايثون نضيف كان بيطلع
+    `module 'importlib' has no attribute 'util'`، و`except Exception` كان
+    بيحوّله لرسالة «Tk مش متاح» — يعني التطبيق كان بيقول للمستخدم إن tkinter
+    ناقص من غير ما يجرّب يفتحه أصلاً.
+
+    الاختبار بيشتغل في subprocess عشان يعيد حالة البدء النضيف: pytest نفسه
+    بيستورد `importlib.util`، فجوه نفس العملية الفحص هينجح لأسباب مش بتاعة
+    الكود.
+    """
+
+    SCRIPT = (
+        "import sys, importlib\n"
+        "sys.modules.pop('importlib.util', None)\n"
+        "if hasattr(importlib, 'util'):\n"
+        "    del importlib.util\n"
+        "import runtime_check\n"
+        "print(runtime_check.check_tk())\n"
+    )
+
+    def _run(self):
+        return subprocess.run(
+            [sys.executable, "-c", self.SCRIPT],
+            cwd=ROOT, capture_output=True, text=True,
+        )
+
+    def test_the_check_works_without_importlib_util_already_imported(self):
+        result = self._run()
+        assert result.returncode == 0, result.stderr
+        output = result.stdout.strip()
+        assert "importlib" not in output, output
+
+    def test_a_fresh_start_reports_tk_honestly(self):
+        """إما None (Tk موجود) أو رسالة بتقول إن tkinter هو الناقص."""
+        result = self._run()
+        output = result.stdout.strip()
+        assert output == "None" or output.startswith("Tk مش متاح في نسخة بايثون دي (tkinter"), output
+
+    def test_a_broken_check_is_never_reported_as_a_missing_tk(self, monkeypatch):
+        """لو الفحص نفسه وقع، الرسالة لازم تقول كده ومش تدّعي إن tkinter ناقص."""
+        import importlib.util as real_util
+
+        def boom(name):
+            raise RuntimeError("فحص مكسور")
+
+        monkeypatch.setattr(real_util, "find_spec", boom)
+        message = runtime_check.check_tk()
+        assert message is not None
+        assert "تعذر فحص Tk" in message
+        assert "ثبّت tkinter" not in message
+        assert "RuntimeError" in message
