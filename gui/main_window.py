@@ -401,8 +401,10 @@ class MainWindow(ctk.CTk):
     # 🧭 السايد بار — يُبنى بالكامل من MENU_STRUCTURE
     # ========================================================
     def setup_sidebar(self):
-        # 1️⃣ عرض السايد بار 280
-        self.sidebar = ctk.CTkFrame(self, width=280, corner_radius=0, fg_color=COLOR_WHITE)
+        # 1️⃣ عرض السايد بار — أضيق من الأول (244 بدل 280) عشان المحتوى ياخد مساحته.
+        # العرض ده محسوب على أطول عنوان في القائمة («الاجازات والاستحقاقات») بخط 11
+        # عريض = 222px، والمتاح 232px، فمفيش نص بيتقص عند حرف الـ RTL.
+        self.sidebar = ctk.CTkFrame(self, width=244, corner_radius=0, fg_color=COLOR_WHITE)
         self.sidebar.grid(row=0, column=1, sticky="nsew")
         self.sidebar.grid_propagate(False)
 
@@ -410,21 +412,21 @@ class MainWindow(ctk.CTk):
 
         # 1. Logo Area
         logo_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        logo_frame.grid(row=0, column=0, pady=(30, 20), padx=10, sticky="ew")
+        logo_frame.grid(row=0, column=0, pady=(20, 14), padx=8, sticky="ew")
 
         try:
             img_path = resource_path("logo.png")
             self.logo_image = ctk.CTkImage(
                 light_image=Image.open(img_path),
                 dark_image=Image.open(img_path),
-                size=(160, 45)
+                size=(132, 38)
             )
             ctk.CTkLabel(logo_frame, text="", image=self.logo_image).pack()
         except Exception:
             ctk.CTkLabel(logo_frame, text="FIB SYSTEM", font=("Arial", 20, "bold"), text_color=FIB_GREEN).pack()
 
-        ctk.CTkFrame(self.sidebar, height=2, fg_color=FIB_GOLD).grid(row=1, column=0, sticky="ew", padx=15,
-                                                                     pady=(0, 10))
+        ctk.CTkFrame(self.sidebar, height=2, fg_color=FIB_GOLD).grid(row=1, column=0, sticky="ew", padx=12,
+                                                                     pady=(0, 8))
 
         # ==========================================
         # 2. Menu Buttons — المصدر الوحيد: MENU_STRUCTURE
@@ -445,23 +447,27 @@ class MainWindow(ctk.CTk):
 
         # 🗂️ مصدر الإعدادات — لازم يبان للمستخدم: مشترك ولا نسخة بديلة محلية
         self.lbl_config_source = ctk.CTkLabel(
-            self.sidebar, text="الإعدادات: ...", font=("Segoe UI", 11, "bold"), text_color=TEXT_MUTED,
-            justify="center", wraplength=240,
+            self.sidebar, text="الإعدادات: ...", font=("Segoe UI", 12, "bold"), text_color=TEXT_SIDEBAR_BODY,
+            justify="center", wraplength=210, height=34,
         )
-        self.lbl_config_source.grid(row=10, column=0, padx=10, pady=(4, 0), sticky="ew")
+        self.lbl_config_source.grid(row=10, column=0, padx=12, pady=(2, 0), sticky="ew")
         self._refresh_config_status()
 
-        info_card = ctk.CTkFrame(self.sidebar, fg_color="#F8F9FA", corner_radius=10, border_width=1,
-                                 border_color="#E0E0E0")
-        info_card.grid(row=11, column=0, padx=10, pady=(10, 5), sticky="ew")
+        info_card = ctk.CTkFrame(self.sidebar, fg_color="#F8F9FA", corner_radius=8, border_width=1,
+                                 border_color="#DDE3EA")
+        info_card.grid(row=11, column=0, padx=12, pady=(6, 4), sticky="ew")
 
+        # الكارت على قد محتواه: هامش عادي (8/10) مش صندوق كبير بسطرين جواه
         status_row = ctk.CTkFrame(info_card, fg_color="transparent")
-        status_row.pack(fill="x", padx=10, pady=8)
+        status_row.pack(fill="x", padx=10, pady=(8, 2))
 
-        self.lbl_dot = ctk.CTkLabel(status_row, text="●", font=("Arial", 16), text_color=status_color)
+        self.lbl_dot = ctk.CTkLabel(status_row, text="●", font=("Arial", 14), text_color=status_color, height=20)
         self.lbl_dot.pack(side="left")
-        self.lbl_status_text = ctk.CTkLabel(status_row, text=status_text, font=("Segoe UI", 10, "bold"),
-                                            text_color=status_color)
+        # wraplength + height كفاية لسطرين: النص الأحمر «غير مفعّل — نسخة تجريبية»
+        # أطول من عرض السايد بار، وبيرتاح على سطرين بدل ما يتقص.
+        self.lbl_status_text = ctk.CTkLabel(status_row, text=status_text, font=("Segoe UI", 12, "bold"),
+                                            text_color=status_color, height=22, wraplength=140,
+                                            justify="right")
         self.lbl_status_text.pack(side="left", padx=5)
 
         info_card.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
@@ -473,13 +479,13 @@ class MainWindow(ctk.CTk):
         # الاتنين بيتقروا من الترخيص اللي في الذاكرة (``self.lic_data``) — مفيش
         # قراءة ملف ولا استعلام داتابيز هنا، فالتحديث رخيص على أي شاشة.
         self.lbl_lic_expiry = ctk.CTkLabel(
-            info_card, text="", font=("Segoe UI", 10), text_color=TEXT_MUTED,
-            justify="center",
+            info_card, text="", font=("Segoe UI", 12), text_color=TEXT_SIDEBAR_SOFT,
+            justify="center", height=20,
         )
         self.lbl_lic_expiry.pack(fill="x", padx=10)
         self.lbl_lic_days = ctk.CTkLabel(
-            info_card, text="", font=("Segoe UI", 11, "bold"), text_color=TEXT_MUTED,
-            justify="center",
+            info_card, text="", font=("Segoe UI", 12, "bold"), text_color=TEXT_SIDEBAR_BODY,
+            justify="center", height=22,
         )
         self.lbl_lic_days.pack(fill="x", padx=10, pady=(0, 8))
         self._refresh_license_footer()
@@ -487,13 +493,14 @@ class MainWindow(ctk.CTk):
         # Footer
         ctk.CTkLabel(self.sidebar, text=f"{version_label()} Enterprise © FGS", font=("Segoe UI", 10),
                      text_color=COLOR_TEXT_FOOTER).grid(
-            row=12, column=0, pady=(0, 10)
+            row=12, column=0, pady=(0, 8)
         )
 
     def create_collapsible_menu(self, category_text, items):
         # حاوية رئيسية لكل قسم
         category_container = ctk.CTkFrame(self.menu_container, fg_color="transparent")
-        category_container.pack(fill="x", pady=2, padx=5)
+        # مسافة واحدة متساوية بين كل قسم والتاني — التنفّس من بره مش من جوه
+        category_container.pack(fill="x", pady=4, padx=6)
 
         sub_frame = ctk.CTkFrame(category_container, fg_color="transparent")
         self.sub_menus[category_text] = sub_frame
@@ -502,13 +509,13 @@ class MainWindow(ctk.CTk):
         main_btn = ctk.CTkButton(
             category_container,
             text=f"{category_text} ◀",
-            font=("Segoe UI", 13, "bold"),
+            font=("Segoe UI", 11, "bold"),
             anchor="e",
-            fg_color="#E2E8F0", text_color="#333333", hover_color="#CBD5E1",
-            height=34, corner_radius=6,
+            fg_color="#E2E8F0", text_color="#1F2937", hover_color="#CBD5E1",
+            height=32, corner_radius=8,
             command=lambda c=category_text: self.toggle_menu(c)
         )
-        main_btn.pack(fill="x", padx=0, pady=2)
+        main_btn.pack(fill="x", padx=0, pady=(0, 2))
         self.sub_menus[f"{category_text}_btn"] = main_btn
 
         # إنشاء الزراير الفرعية للشاشات + تسجيلها في nav_buttons للإبراز/الإخفاء
@@ -518,11 +525,12 @@ class MainWindow(ctk.CTk):
                 text=text,
                 font=("Segoe UI", 11, "bold"),
                 anchor="e",  # المحاذاة لليمين تماماً
-                fg_color="transparent", text_color="#475569", hover_color="#F0F9F4",
-                height=30, corner_radius=6,
+                fg_color="transparent", text_color="#334155", hover_color="#F0F9F4",
+                height=28, corner_radius=8,
                 command=lambda p=page_name: self.show_page(p)
             )
-            sub_btn.pack(fill="x", padx=(0, 5), pady=1)
+            # نفس المسافة بين كل عنصر والتاني (2) — مفيش عنصر لازق في التاني
+            sub_btn.pack(fill="x", padx=(0, 6), pady=2)
 
             # السجل المركزي للأزرار — لا حاجة لsetattr(self, f"btn_{page_name}")
             self.nav_buttons[page_name] = sub_btn
@@ -613,7 +621,20 @@ class MainWindow(ctk.CTk):
         self.lbl_lic_expiry.configure(text=expiry_text)
         self.lbl_lic_days.configure(
             text=days_text,
-            text_color=COLOR_WARNING if state == license_footer.WARNING else TEXT_MUTED)
+            text_color=COLOR_WARNING if state == license_footer.WARNING else TEXT_SIDEBAR_BODY)
+        # الكارت على قد محتواه في الحالتين: لو مفيش تاريخ ولا أيام (ترخيص غير مفعّل)
+        # السطرين بيتشالوا بدل ما ياخدوا مساحة فاضية.
+        for label, text, padding in (
+            (self.lbl_lic_expiry, expiry_text, (0, 0)),
+            (self.lbl_lic_days, days_text, (0, 8)),
+        ):
+            try:
+                if text and not label.winfo_ismapped():
+                    label.pack(fill="x", padx=10, pady=padding)
+                elif not text:
+                    label.pack_forget()
+            except Exception:
+                continue
 
     def _license_status_text(self):
         """نص حالة الترخيص اللي بيتعرض في نافذة الأدمن."""
