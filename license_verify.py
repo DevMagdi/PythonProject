@@ -11,9 +11,9 @@ license_verify — فحص ملف الترخيص محلياً، من غير أي 
 
 قاعدتان مش بتتغير:
 
-1. **ترخيص سليم ممنوع يتقفل.** أي شك في أجهزة المساعدة (ملف الحالة، الساعة،
-   صلاحيات الكتابة) بيتجاهل، ومش بيقفل الترخيص. القرار بيتاخد من التوقيع
-   والتاريخ بس.
+1. **مفيش حالة محلية ومفيش سماح.** الترخيص بيتقرا من الشير في كل تشغيل. لو
+   الشير مش متاح أو الملف مش موجود، البرنامج بيقفل — مفيش نسخة محفوظة على
+   الجهاز تشتغل بدالها، ومفيش حاجة محلية حد يعدّلها.
 2. **مفيش شبكة ولا داتابيز ولا واجهة في الملف ده.** منطق خالص بيتختبر لوحده.
 
 التوقيع نفسه Ed25519 زي ما هو في RFC 8032، ومكتوب هنا ببايثون القياسية عشان
@@ -21,7 +21,6 @@ license_verify — فحص ملف الترخيص محلياً، من غير أي 
 بمتجهات الاختبار الرسمية في RFC 8032 (§7.1) وتوقيعات من مكتبة مرجعية تانية.
 
 الملف اللي بيتقرأ: ``fgs_license.json`` جنب البرنامج (أو ``FGS_LICENSE_PATH``).
-ملف الحالة (أعلى تاريخ اتشاف): في مساحة المستخدم (أو ``FGS_LICENSE_STATE``).
 """
 import base64
 import datetime
@@ -32,39 +31,30 @@ import threading
 
 FORMAT = "fgs-license-v1"
 LICENSE_FILE_NAME = "fgs_license.json"
-STATE_FILE_NAME = "license_state.json"
 ENV_LICENSE_PATH = "FGS_LICENSE_PATH"
-ENV_LICENSE_STATE = "FGS_LICENSE_STATE"
-ENV_LICENSE_CACHE = "FGS_LICENSE_CACHE"
-CACHE_FILE_NAME = "license_cache.json"
 
 # أقصى وقت نستناه لقراءة الملف من الشير. الشير الميت بيعلّق ويندوز دقايق،
-# والبرنامج مش هيفتح متأخر عشان ترخيص: بعد المدة دي بنروح للنسخة المحفوظة.
+# والبرنامج مش هيفتح متأخر عشان ترخيص: بعد المدة دي بيتقفل برسالة واضحة.
 SHARE_READ_TIMEOUT = 2.0
 
-# أقصى تراجع في تاريخ الجهاز بنسمح بيه من غير ما نقفل الترخيص.
-# 3 أيام عشان غلطة تايم زون أو تصحيح ساعة مش تقفل عميل سليم.
-CLOCK_TOLERANCE = datetime.timedelta(days=3)
-
-# 72 ساعة شغل من غير وصول للشير، وبعدها البرنامج بيقفل لحد ما الشير يرجع.
-# السبب: 72 ساعة بتغطي عطلة نهاية الأسبوع (جمعة وسبت) أو صيانة شير من غير ما
-# توقف البنك، وفي نفس الوقت مابتسمحش لحد يقفل الشبكة ويشتغل شهور. نفس السماح
-# اللي كان في النسخة القديمة (3 أيام) — يعني مفيش تغيير على العميل.
-OFFLINE_GRACE = datetime.timedelta(hours=72)
+# أقصى فرق بنسمح بيه بين ساعة الجهاز وتاريخ آخر تعديل لملف الترخيص على الشير.
+# 24 ساعة: كفاية تستوعب فرق ساعة حقيقي (ساعة الجهاز مش متزامنة، أو إعداد
+# تايم زون غلط — أقصى فرق تايم زون ممكن 14 ساعة)، وضيّقة كفاية إن أي تراجع
+# حقيقي في الساعة بيتقفل. رجوع الساعة لورا عشان يمدّد ترخيص منتهي محتاج
+# شهور أو سنين، مش ساعات.
+CLOCK_TOLERANCE = datetime.timedelta(hours=24)
 
 MESSAGES = {
     "ok": "الترخيص ساري.",
     "missing": "مفيش ملف ترخيص في المكان المتوقع.",
     "unreachable": "مفيش وصول لمكان ملف الترخيص على الشبكة.",
     "unreadable": "مش قادر أقرا ملف الترخيص.",
-    "ok_cached": "الترخيص ساري (اتقرأ من نسخة محفوظة على الجهاز — الشير مش متاح دلوقتي).",
-    "grace_expired": "البرنامج مش قادر يوصل لملف الترخيص من أكتر من 72 ساعة.",
     "bad_format": "ملف الترخيص مش سليم.",
     "no_key": "النسخة دي مش متظبطة بمفتاح ترخيص.",
     "bad_signature": "ملف الترخيص مش سليم (التوقيع مش مطابق).",
     "wrong_machine": "الترخيص ده مش بتاع الجهاز ده.",
     "expired": "الترخيص انتهت صلاحيته.",
-    "clock_rollback": "تاريخ الجهاز أقدم من آخر تشغيل للبرنامج.",
+    "clock_rollback": "تاريخ الجهاز أقدم من تاريخ آخر تعديل لملف الترخيص على الشير.",
 }
 
 
@@ -275,33 +265,6 @@ def license_path():
     return os.path.join(install_dir(), LICENSE_FILE_NAME)
 
 
-def state_path():
-    override = str(os.environ.get(ENV_LICENSE_STATE) or "").strip()
-    if override:
-        return os.path.abspath(override)
-    try:
-        import app_paths
-
-        directory = app_paths.user_data_dir()
-    except Exception:
-        directory = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(directory, STATE_FILE_NAME)
-
-
-def cache_path():
-    """نسخة محفوظة من آخر ترخيص سليم — عشان انقطاع الشير مايقفلش البنك."""
-    override = str(os.environ.get(ENV_LICENSE_CACHE) or "").strip()
-    if override:
-        return os.path.abspath(override)
-    try:
-        import app_paths
-
-        directory = app_paths.user_data_dir()
-    except Exception:
-        directory = os.path.dirname(os.path.abspath(__file__))
-    return os.path.join(directory, CACHE_FILE_NAME)
-
-
 def machine_id():
     """
     بصمة الجهاز اللي ممكن الترخيص يتربط بيها (اختياري).
@@ -405,63 +368,6 @@ def _parse_date(text, field):
 # ==========================================================================
 # ملف الحالة (حماية من رجوع تاريخ الجهاز)
 # ==========================================================================
-def _read_state(path):
-    """
-    (أعلى تاريخ اتشاف, وقت آخر فحص سليم).
-
-    الملف بقى JSON، وبنقبل الشكل القديم (تاريخ لوحده) عشان الترقية ماتقفلش حد.
-    """
-    highest, verified = None, None
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            raw = handle.read().strip()
-    except Exception:
-        return None, None
-    if not raw:
-        return None, None
-    if raw.startswith("{"):
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            return None, None
-        if not isinstance(data, dict):
-            return None, None
-        try:
-            highest = datetime.date.fromisoformat(str(data.get("highest_seen") or ""))
-        except Exception:
-            highest = None
-        try:
-            verified = datetime.datetime.fromisoformat(str(data.get("last_verified") or ""))
-            if verified.tzinfo is None:
-                verified = verified.replace(tzinfo=datetime.timezone.utc)
-        except Exception:
-            verified = None
-        return highest, verified
-    try:
-        return datetime.date.fromisoformat(raw), None
-    except Exception:
-        return None, None
-
-
-def _write_state(path, moment):
-    """يسجّل أعلى تاريخ ووقت آخر فحص سليم. أي فشل بيتجاهل — مابيقفلش ترخيص سليم."""
-    try:
-        highest, _verified = _read_state(path)
-        today = moment.date()
-        if highest is not None and today < highest:
-            today = highest
-        directory = os.path.dirname(os.path.abspath(path))
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        data = {"highest_seen": today.isoformat(), "last_verified": moment.isoformat()}
-        temporary = path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(data))
-        os.replace(temporary, path)
-    except Exception:
-        return
-
-
 # ==========================================================================
 # قراءة الملف — من الشير، وبمدة انتظار قصيرة
 # ==========================================================================
@@ -528,53 +434,31 @@ def _load(path):
 # ==========================================================================
 # النسخة المحفوظة محلياً
 # ==========================================================================
-def _write_cache(document, verified_at, path=None):
-    """يحفظ نسخة من آخر ترخيص سليم + وقت التحقق. أي فشل بيتجاهل — مش بيقفل حد."""
-    try:
-        path = path or cache_path()
-        payload, signature = document
-        data = {
-            "format": FORMAT,
-            "payload": payload,
-            "signature": base64.b64encode(signature).decode("ascii"),
-            "verified_at": verified_at.isoformat() if verified_at else "",
-        }
-        directory = os.path.dirname(os.path.abspath(path))
-        if directory:
-            os.makedirs(directory, exist_ok=True)
-        temporary = path + ".tmp"
-        with open(temporary, "w", encoding="utf-8") as handle:
-            handle.write(json.dumps(data, ensure_ascii=False, indent=2) + "\n")
-        os.replace(temporary, path)
-    except Exception:
-        return
+def _file_anchor(path):
+    """
+    وقت آخر تعديل لملف الترخيص على الشير، بتوقيت UTC.
 
-
-def _read_cached(path=None):
-    """((payload, signature), وقت آخر تحقق) من النسخة المحفوظة، أو (None, None)."""
+    ده المرجع الوحيد اللي العميل مش قادر يزوّره: الملف بيتحط على السيرفر،
+    والمستخدم العادي على جهازه مش قادر يغيّر تاريخ تعديل ملف على الشير.
+    لو الملف اتنسخ على الشير من مكان تاني، تاريخ التعديل بيتغيّر — وده مقصود:
+    النسخ بيثبت إن الترخيص لسه بيتقرا من الشير مش من نسخة قديمة محفوظة.
+    """
     try:
-        path = path or cache_path()
-        with open(path, "r", encoding="utf-8-sig") as handle:
-            raw = handle.read()
-        document = _load_text(raw)
-        verified = None
-        try:
-            data = json.loads(raw)
-            verified = datetime.datetime.fromisoformat(str(data.get("verified_at") or ""))
-            if verified.tzinfo is None:
-                verified = verified.replace(tzinfo=datetime.timezone.utc)
-        except Exception:
-            verified = None
-        return document, verified
-    except Exception:
-        return None, None
+        stamp = os.path.getmtime(path)
+    except OSError:
+        return None
+    return datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc)
 
 
 # ==========================================================================
 # الفحص
 # ==========================================================================
-def _evaluate(document, path, moment, public_key, machine, state, track_time, source="share"):
-    """فحص مستند اتقرأ فعلاً: صيغة → توقيع → ربط الجهاز → الساعة → الانتهاء."""
+def _evaluate(document, path, moment, public_key, machine, anchor, source="share"):
+    """
+    فحص مستند اتقرأ فعلاً: صيغة → توقيع → ربط الجهاز → الساعة → الانتهاء.
+
+    ``anchor`` هو تاريخ آخر تعديل للملف على الشير — مرجع مش من عند العميل.
+    """
     payload, signature = document
     client = str(payload.get("client") or "").strip()
     client_id = str(payload.get("client_id") or "").strip()
@@ -612,13 +496,24 @@ def _evaluate(document, path, moment, public_key, machine, state, track_time, so
                 path=path, source=source,
             )
 
-    # التاريخ الأول: لو الساعة رجعت لورا، فحص الانتهاء نفسه مالوش معنى
-    highest, _verified = _read_state(state) if track_time else (None, None)
-    if highest is not None and moment.date() < highest - CLOCK_TOLERANCE:
-        return LicenseStatus(
-            False, "clock_rollback", client=client, expires=expires, license_id=license_id,
-            detail=f"آخر تاريخ اتشاف: {highest.isoformat()}", path=path, source=source,
-        )
+    # الساعة الأول: لو ساعة الجهاز ورا تاريخ الملف على الشير، فحص الانتهاء
+    # نفسه مالوش معنى — العميل بيقدر يرجّع ساعته ويخلّي ترخيص منتهي يبان سليم.
+    if anchor is not None:
+        if moment < anchor - CLOCK_TOLERANCE:
+            return LicenseStatus(
+                False, "clock_rollback", client=client, expires=expires,
+                license_id=license_id, path=path, source=source,
+                detail=f"آخر تعديل لملف الترخيص: {anchor.date().isoformat()}",
+            )
+        # ونفس المرجع للانتهاء: ملف اتنسخ على الشير بعد تاريخ انتهائه مرفوض،
+        # حتى لو ساعة الجهاز متظبطة. كده المقارنة مش معتمدة على ساعة العميل لوحدها.
+        if anchor.date() > expires:
+            return LicenseStatus(
+                False, "expired", client=client, expires=expires, license_id=license_id,
+                path=path, source=source,
+                detail=(f"الملف اتعدّل على الشير في {anchor.date().isoformat()} "
+                        f"بعد تاريخ الانتهاء"),
+            )
 
     if moment.date() > expires:
         return LicenseStatus(False, "expired", client=client, expires=expires, license_id=license_id,
@@ -628,76 +523,40 @@ def _evaluate(document, path, moment, public_key, machine, state, track_time, so
                          license_id=license_id, client_id=client_id, source=source)
 
 
-def check_license(path=None, now=None, public_key=None, state_file=None, track_time=True,
-                  machine=None, use_cache=True, cache_file=None, timeout=None):
+def check_license(path=None, now=None, public_key=None, machine=None, timeout=None):
     """
     الفحص الكامل اللي البرنامج بيعمله عند الفتح.
 
-    الترتيب:
-    1. اقرا الملف من مكانه (الشير جنب الكونفج، أو المسار اللي بيحدده ``path``).
-    2. اتقرأ؟ → افحصه. سليم يفتح، ومش سليم يقفل — ومفيش رجوع لنسخة محفوظة،
-       لأن ده عيب حقيقي في الترخيص مش مشكلة شبكة.
-    3. ماتقراش (الشير وقع / الملف اتشال / القراءة اتأخرت)؟ → استخدم آخر نسخة
-       سليمة محفوظة محلياً. دي حالة شبكة، مش حالة ترخيص.
-    4. مفيش ولا نسخة محفوظة؟ → قفل، برسالة بتقول المشكلة الحقيقية.
+    مفيش حالة محلية ومفيش سماح: الترخيص بيتقرا من الشير كل مرة، ولو الشير
+    مش متاح أو الملف ناقص أو مش سليم، البرنامج بيقفل فوراً. مفيش نسخة محفوظة
+    على الجهاز — يعني مفيش حاجة محلية حد يقدر يعدّلها.
 
-    ``path`` و``public_key`` و``state_file`` و``machine`` و``cache_file``
-    و``timeout`` بيتحطّوا في الاختبارات والأدوات بس.
+    ``path`` و``public_key`` و``machine`` و``timeout`` بيتحطّوا في الاختبارات
+    والأدوات بس.
     """
     path = path or license_path()
     moment = now or datetime.datetime.now(datetime.timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
     moment = moment.astimezone(datetime.timezone.utc)
-    state = state_file or state_path()
     wait = SHARE_READ_TIMEOUT if timeout is None else timeout
 
     kind, text = _read_text_with_timeout(path, wait)
-    if kind == "ok":
-        try:
-            document = _load_text(text)
-        except ValueError as exc:
-            return LicenseStatus(False, "bad_format", detail=str(exc), path=path)
-        status = _evaluate(document, path, moment, public_key, machine, state, track_time)
-        if status.ok:
-            if track_time:
-                _write_state(state, moment)
-            if use_cache:
-                _write_cache(document, moment, cache_file)
-        return status
+    if kind != "ok":
+        if kind == "missing":
+            reason = "missing"
+        elif kind == "unreachable":
+            reason = "unreachable"
+        else:
+            reason = "unreadable"
+        return LicenseStatus(False, reason, detail=text, path=path)
 
-    # مش قادرين نقرا الملف: دي مشكلة وصول، مش ترخيص منتهي
-    if kind == "missing":
-        reason = "missing"
-    elif kind == "unreachable":
-        reason = "unreachable"
-    else:
-        reason = "unreadable"
+    try:
+        document = _load_text(text)
+    except ValueError as exc:
+        return LicenseStatus(False, "bad_format", detail=str(exc), path=path)
 
-    if use_cache:
-        cached, cached_verified = _read_cached(cache_file)
-        if cached is not None:
-            status = _evaluate(cached, path, moment, public_key, machine, state, track_time,
-                               source="cache")
-            if status.ok:
-                # مدة السماح: 72 ساعة من آخر مرة اتأكدنا من الملف على الشير.
-                # بناخد الأقدم بين وقت الكاش ووقت ملف الحالة، عشان تعديل ملف
-                # واحد مايمدّدش المدة.
-                _highest, state_verified = _read_state(state) if track_time else (None, None)
-                stamps = [value for value in (cached_verified, state_verified) if value is not None]
-                last_seen = min(stamps) if stamps else None
-                if last_seen is None or moment - last_seen > OFFLINE_GRACE:
-                    return LicenseStatus(
-                        False, "grace_expired", client=status.client, expires=status.expires,
-                        license_id=status.license_id, path=path,
-                        detail=(f"آخر مرة اتأكدنا من الملف: {last_seen.isoformat()}"
-                                if last_seen else "مفيش وقت تحقق معروف"),
-                    )
-                status.reason = "ok_cached"
-                status.detail = text
-                return status
-
-    return LicenseStatus(False, reason, detail=text, path=path)
+    return _evaluate(document, path, moment, public_key, machine, _file_anchor(path))
 
 
 def describe(status):
