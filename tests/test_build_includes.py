@@ -16,6 +16,7 @@ import ast
 import importlib.util
 import pathlib
 import sys
+import types
 
 import runtime_check
 
@@ -114,3 +115,55 @@ def test_the_build_verifies_its_own_output():
     assert callable(getattr(build, "verify_output", None))
     missing = build.verify_output(ROOT / "no-such-dist")
     assert missing, "verify_output لازم يقول إن مجلد مش موجود مش يعدّي بصمت"
+
+
+def test_required_in_build_is_a_subset_of_the_includes():
+    """
+    اللي بنتحقق منه في المخرجات ممنوع يطلب حزمة مش في --include-package.
+
+    دي القايمة الوحيدة اللي الفحص المسبق بيضمن إنها متثبتة عند اللي بيبني،
+    فأي حزمة برّاها ممكن Nuitka تسيبها بره الـ exe بصمت — وطلبها هنا بيحوّل
+    ده لفشل بناء على جهاز سليم.
+    """
+    build = _load_build_module()
+    included = _included_packages()
+    extra = sorted(set(build.REQUIRED_IN_BUILD) - included)
+    assert not extra, (
+        "حزم متطلوبة في verify_output ومش في --include-package: " + ", ".join(extra)
+    )
+
+
+def test_required_in_build_keys_are_import_names():
+    """مفتاح القايمة هو اسم الاستيراد اللي Nuitka بتسمّي بيه الملف."""
+    build = _load_build_module()
+    wrong = {package: expected for package, expected in build.REQUIRED_IN_BUILD.items()
+             if package != expected}
+    assert not wrong, f"اسم الحزمة لازم يطابق اسم الاستيراد: {wrong}"
+
+
+def test_a_build_python_without_dotenv_passes_both_checks(tmp_path, monkeypatch):
+    """
+    بايثون البناء من غير python-dotenv: الفحص المسبق بيعدّي، وverify_output
+    بيعدّي كمان — لأن dotenv مش داخلة البناء، وruntime_check بيعتبرها اختيارية.
+    """
+    build = _load_build_module()
+    real_find_spec = importlib.util.find_spec
+
+    def find_spec(name, *args, **kwargs):
+        if str(name).split(".")[0] == "dotenv":
+            return None
+        return real_find_spec(name, *args, **kwargs)
+
+    monkeypatch.setattr(
+        build, "importlib",
+        types.SimpleNamespace(util=types.SimpleNamespace(find_spec=find_spec)),
+    )
+    assert "dotenv" not in build.missing_include_packages()
+
+    # شجرة مخرجات زي اللي Nuitka بتعملها في الحالة دي: الحزم اللي في
+    # --include-package بس، ومفيش dotenv لأنها مش متثبتة عند اللي بيبني.
+    output = tmp_path / "main.dist"
+    output.mkdir()
+    for expected in _included_packages():
+        (output / f"{expected}.pyd").write_bytes(b"")
+    assert build.verify_output(output) == [], "verify_output لسه بيطلب dotenv"
