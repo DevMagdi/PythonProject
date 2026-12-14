@@ -106,7 +106,6 @@ class MainWindow(ctk.CTk):
         if license_data is None:
             self.lic_data = {
                 "active": False,
-                "mid": "UNKNOWN",
                 "expiry": "N/A"
             }
         else:
