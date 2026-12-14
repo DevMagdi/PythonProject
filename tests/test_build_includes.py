@@ -89,8 +89,23 @@ def test_the_include_list_covers_packages_loaded_by_name():
     openpyxl) لازم تكون مذكورة صريح: التحليل الساكن مش شايفها.
     """
     included = _included_packages()
-    for package in ("pyodbc", "sqlalchemy", "openpyxl", "dotenv"):
+    for package in ("pyodbc", "sqlalchemy", "openpyxl"):
         assert package in included, f"{package} مش في --include-package"
+
+
+def test_the_build_refuses_to_start_when_an_include_is_not_installed():
+    """
+    Nuitka بتتخطى `--include-package` لحزمة مش متثبتة بهدوء. الفحص المسبق
+    بيوقف البناء ويقول اسم الحزمة، بدل نسخة ناقصة تطلع «ناجحة».
+    """
+    build = _load_build_module()
+    assert callable(build.missing_include_packages)
+    original = build.INCLUDE_PACKAGES
+    build.INCLUDE_PACKAGES = ("no_such_package_xyz",)
+    try:
+        assert build.missing_include_packages() == ["no_such_package_xyz"]
+    finally:
+        build.INCLUDE_PACKAGES = original
 
 
 def test_the_build_verifies_its_own_output():

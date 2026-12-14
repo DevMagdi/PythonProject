@@ -1,6 +1,11 @@
 import os
 
-from dotenv import load_dotenv
+try:  # اختيارية: البرنامج مابيستوردش config.py أصلاً، ولو حد استوردها بدون
+    # python-dotenv مثبتة، لازم تقوم بالافتراضات الافتراضية مش ترمي استثناء.
+    from dotenv import load_dotenv
+except Exception:  # pragma: no cover - مسار الاحتياط
+    def load_dotenv(*args, **kwargs):
+        return False
 
 from version import __version__
 

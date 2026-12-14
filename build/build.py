@@ -43,6 +43,7 @@ ENTRY_SCRIPT = "main.py"
 # Nuitka --standalone بيعمل مجلد <اسم السكربت>.dist جنب مكان التشغيل
 OUTPUT_DIR_NAME = pathlib.Path(ENTRY_SCRIPT).stem + ".dist"
 REQUIREMENTS_FILE = "requirements-build.txt"
+REQUIREMENTS_FILE_MAIN = "requirements.txt"
 REQUIRED_INPUTS = ("Amiri-Regular.ttf", "logo.png", "logo.ico")
 
 
@@ -120,6 +121,18 @@ def public_key_configured(root=REPO_ROOT):
     return False, "PUBLIC_KEY_HEX مش موجود"
 
 
+# حزم بتتحمّل بالاسم وقت التشغيل (مش import ثابت)، فNuitka لازم تتحط صريح.
+# دي كمان اللي بيتأكد إنها متثبتة في نسخة بايثون اللي بتبني — لأن Nuitka
+# بتتخطى أي --include-package مش موجودة عندها بهدوء، والنتيجة نسخة ناقصة.
+INCLUDE_PACKAGES = (
+    "pyodbc",          # SQLAlchemy بتستوردها بالاسم عند أول اتصال
+    "sqlalchemy",      # اللهجات (dialects) بتتحمّل بالاسم
+    "openpyxl",        # pandas بتستوردها في read_excel/to_excel
+    "xlrd",            # محرّك .xls اختياري لـpandas
+    "python_calamine", # محرّك إكسل سريع اختياري لـpandas
+)
+
+
 def nuitka_argv():
     """
     رايات Nuitka بنفس ترتيب الأمر اللي بيتبني بيه البرنامج، من غير config.json.
@@ -141,20 +154,8 @@ def nuitka_argv():
         # الشاشات بتتحمّل بالاسم من PAGE_REGISTRY بـ importlib، فمش مستوردين
         # استيراد ثابت وNuitka مش شايفاهم — الحزمة كلها لازم تتضمن
         "--include-package=gui",
-        # ===== حزم بتتحمّل بالاسم وقت التشغيل، فتحليل Nuitka الساكن مابيشوفهاش =====
-        # pyodbc: SQLAlchemy بتستوردها بالاسم عند أول اتصال (mssql+pyodbc)، مش
-        # import ثابت. من غيرها البرنامج بيفتح وبيفشل عند الاتصال بقاعدة البيانات.
-        "--include-package=pyodbc",
-        # sqlalchemy: اللهجات (dialects) بتتحمّل بالاسم حسب نوع الاتصال
-        "--include-package=sqlalchemy",
-        # openpyxl: pandas بتستوردها بالاسم في read_excel/to_excel
-        "--include-package=openpyxl",
-        # xlrd وpython-calamine: محرّكات إكسل اختيارية لـpandas، بتتحمّل بالاسم
-        "--include-package=xlrd",
-        "--include-package=python_calamine",
-        # dotenv: مستوردة من config.py، والملف ده مش على مسار التشغيل، فمن غير
-        # السطر ده Nuitka مابتحمّلهاش — وruntime_check بيطلبها في أول تشغيل.
-        "--include-package=dotenv",
+        # ===== حزم بتتحمّل بالاسم وقت التشغيل (القايمة فوق) =====
+        *[f"--include-package={package}" for package in INCLUDE_PACKAGES],
         # خط عربي بيستخدمه تصدير PDF وشاشات التقارير وقت التشغيل
         "--include-data-files=Amiri-Regular.ttf=Amiri-Regular.ttf",
         # الشعار اللي بيتحط في التقارير
@@ -177,6 +178,25 @@ REQUIRED_IN_BUILD = {
 }
 
 
+def missing_include_packages():
+    """
+    الحزم اللي في INCLUDE_PACKAGES ومش متثبتة في نسخة بايثون اللي بتبني.
+
+    Nuitka بتتخطى `--include-package` لحزمة مش موجودة **بهدوء** وتكمّل البناء
+    بنجاح، فالنسخة تطلع ناقصة من غير ما حد ياخد باله. الفحص ده بيوقف البناء
+    قبل ما يبدأ ويقول اسم الحزمة وأمر التثبيت.
+    """
+    missing = []
+    for package in INCLUDE_PACKAGES:
+        try:
+            spec = importlib.util.find_spec(package)
+        except Exception:
+            spec = None
+        if spec is None:
+            missing.append(package)
+    return missing
+
+
 def verify_output(output_dir):
     """
     يفحص main.dist بعد البناء ويتأكد إن الحزم المطلوبة موجودة فعلاً.
@@ -186,10 +206,15 @@ def verify_output(output_dir):
     output_dir = pathlib.Path(output_dir)
     if not output_dir.is_dir():
         return [f"مجلد المخرجات مش موجود: {output_dir}"]
-    names = {item.name for item in output_dir.iterdir()}
+    # بحث في الشجرة كلها مش في المستوى الأول بس: Nuitka بتحط الحزمة المترجمة
+    # كملف .pyd أو كمجلد، وممكن تبقى جوه مجلد فرعي.
+    names = set()
+    for item in output_dir.rglob("*"):
+        names.add(item.name)
+        names.add(item.stem)
     missing = []
     for package, expected in REQUIRED_IN_BUILD.items():
-        candidates = {expected, expected + ".pyd", expected + ".so", expected + ".dll"}
+        candidates = {expected, expected + ".pyd", expected + ".so", expected + ".dll", expected + ".py"}
         if not (names & candidates):
             missing.append(package)
     return missing
@@ -265,6 +290,16 @@ def main(argv=None):
                 "  شغّل مرة واحدة: python tools\\license.py keygen "
                 "--private-key \"%USERPROFILE%\\.fgs\\license-private.json\" --write-public\n"
                 "  نسخة تطلع للناس من غير مفتاح معناها كل عميل بيتقفل."
+            )
+
+        absent = missing_include_packages()
+        if absent:
+            raise BuildError(
+                "البناء مرفوض: الحزم دي لازم تتحمّل بالاسم ومش متثبتة في نسخة "
+                f"بايثون اللي بتبني ({sys.executable}): " + ", ".join(absent) +
+                "\n  Nuitka بتتخطى أي --include-package مش موجودة بهدوء، فالنسخة "
+                "تطلع ناقصة. ثبّتها في نفس النسخة دي:\n"
+                f"  {sys.executable} -m pip install -r {REQUIREMENTS_FILE_MAIN}"
             )
 
         require_nuitka()
