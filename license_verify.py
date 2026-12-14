@@ -220,9 +220,12 @@ class LicenseStatus:
         }
 
     def __repr__(self):
+        # ``detail`` جزء من الـ repr عن قصد: من غيره الفشل بيقول «unreachable»
+        # ومحدش عارف السبب (مجلد مش موجود؟ قراءة اتأخرت؟ إيه بالظبط).
         return (
             f"LicenseStatus(ok={self.ok}, reason={self.reason!r}, "
-            f"client={self.client!r}, expires={self.expires_text!r})"
+            f"client={self.client!r}, expires={self.expires_text!r}, "
+            f"path={self.path!r}, detail={self.detail!r})"
         )
 
 
@@ -339,28 +342,66 @@ def _parse_date(text, field):
 # ==========================================================================
 # قراءة الملف — من الشير، وبمدة انتظار قصيرة
 # ==========================================================================
-def _read_text(path):
+# أنواع الدرايف في ويندوز (GetDriveTypeW).
+_DRIVE_REMOVABLE = 2
+_DRIVE_FIXED = 3
+
+
+def _is_network_location(path):
+    """
+    True لو المسار على شبكة (UNC أو درايف موصول بشير).
+
+    ده اللي بيحدد إذا كان المسار محتاج مدة انتظار ولا لأ. أي شك بيرجّع True:
+    الأمان هنا إننا نستنى بمدة بدل ما نعلّق البرنامج، مش العكس.
+
+    على غير ويندوز كل المسارات بتتحسب محلية — البرنامج ده بيتشحن لويندوز بس،
+    وساعتها اللي بيحدد المدة هو ``timeout`` اللي بيتحدد صريح.
+    """
+    try:
+        text = str(path)
+        if text.startswith("\\\\") or text.startswith("//"):
+            return True
+        if os.name != "nt":
+            return False
+        drive = os.path.splitdrive(os.path.abspath(text))[0]
+        if not drive:
+            return True
+        import ctypes
+
+        kind = ctypes.windll.kernel32.GetDriveTypeW(drive + os.sep)
+        return kind not in (_DRIVE_REMOVABLE, _DRIVE_FIXED)
+    except Exception:
+        return True
+
+
+def _read_text(path, supplied=False):
     """
     (نوع, نص) — نوع واحد من: ok / missing / unreachable / error.
 
     بيفرّق بين «الملف مش موجود» و«المكان نفسه مش متاح» عشان الرسالة تبقى صادقة.
+
+    ``supplied`` معناه إن المسار جه من اللي بينادي، مش من الشير. في الحالة دي
+    «مفيش مجلد» معناها إن الملف اللي اتطلب مش موجود — مش إن الشير واقع. كلمة
+    unreachable بتتقال على مكان الشير بس.
     """
     if not os.path.exists(path):
         parent = os.path.dirname(os.path.abspath(path))
-        if parent and not os.path.isdir(parent):
+        if not supplied and parent and not os.path.isdir(parent):
             return "unreachable", f"مجلد الترخيص مش متاح: {parent}"
+        if parent and not os.path.isdir(parent):
+            return "missing", f"مفيش ملف في {path} (ومفيش مجلد {parent})"
         return "missing", f"مفيش ملف في {path}"
     with open(path, "r", encoding="utf-8-sig") as handle:
         return "ok", handle.read()
 
 
-def _read_text_with_timeout(path, timeout):
+def _read_text_with_timeout(path, timeout, supplied=False):
     """نفس ``_read_text`` بس بمدة انتظار — الشير الميت بيعلّق القراءة دقايق."""
     outcome = {}
 
     def worker():
         try:
-            outcome["value"] = _read_text(path)
+            outcome["value"] = _read_text(path, supplied=supplied)
         except Exception as exc:
             outcome["value"] = ("error", f"{type(exc).__name__}: {exc}")
 
@@ -502,15 +543,35 @@ def check_license(path=None, now=None, public_key=None, timeout=None):
 
     ``path`` و``public_key`` و``timeout`` بيتحطّوا في الاختبارات
     والأدوات بس.
+
+    عقد ``path``:
+
+    - لما يتحدد، بيتقرا زي ما هو بالظبط على ويندوز وعلى لينكس: مفيش أي دور
+      للشير ولا لمدة انتظار الشير فيه، ولو مش موجود فالنتيجة «مفيش ملف».
+    - لما ميتحددش، الشير هو اللي بيحدد المكان، وسلوكه زي ما كان بالظبط
+      (بمدة انتظار، و«مفيش وصول» لو المجلد نفسه مش متاح).
+    - ``unreachable`` بتتقال على مكان الشير بس، مش على ملف اتطلب بالاسم.
     """
-    path = path or license_path()
+    supplied = path is not None and str(path).strip() != ""
+    path = str(path) if supplied else license_path()
     moment = now or datetime.datetime.now(datetime.timezone.utc)
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=datetime.timezone.utc)
     moment = moment.astimezone(datetime.timezone.utc)
     wait = SHARE_READ_TIMEOUT if timeout is None else timeout
 
-    kind, text = _read_text_with_timeout(path, wait)
+    # مدة الانتظار للشير بس. مسار صريح على قرص محلي بيتقرا على الترابط الحالي:
+    # ملف موجود على الجهاز مش ممكن «يوصل متأخر»، ومدة انتظار الشير لو اتحطت
+    # عليه بتخلي أول قراءة على جهاز بطيء (أو مضاد فيروسات لسه بيفحص الملف)
+    # تبان شير واقع، والبرنامج يقفل على عميل ترخيصه سليم.
+    bounded = timeout is not None or not supplied or _is_network_location(path)
+    if bounded:
+        kind, text = _read_text_with_timeout(path, wait, supplied=supplied)
+    else:
+        try:
+            kind, text = _read_text(path, supplied=supplied)
+        except Exception as exc:
+            kind, text = "error", f"{type(exc).__name__}: {exc}"
     if kind != "ok":
         if kind == "missing":
             reason = "missing"
