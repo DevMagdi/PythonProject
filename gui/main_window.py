@@ -440,54 +440,39 @@ class MainWindow(ctk.CTk):
             self.create_collapsible_menu(category, items)
 
         # ==========================================
-        # 🆔 ACTIVATION & LICENSE CARD
-        # ==========================================
-        status_color = FIB_GREEN if getattr(self, 'lic_data', {}).get("active") else COLOR_RED_ALERT
-        status_text = "الترخيص ساري" if getattr(self, 'lic_data', {}).get("active") else "غير مفعّل — نسخة تجريبية"
-
-        # 🗂️ مصدر الإعدادات — لازم يبان للمستخدم: مشترك ولا نسخة بديلة محلية
+        # 🆔 الإعدادات والترخيص — سطرين نص بس في آخر السايد بار:
+        #   1) حالة الإعدادات   2) الترخيص (تاريخ الانتهاء + الأيام الباقية)
+        # من غير كارت ولا إطار ولا خلفية ولا صندوق — النص على خلفية السايد بار
+        # مباشرة، عشان ماياكلش مساحة من الشاشة.
         self.lbl_config_source = ctk.CTkLabel(
-            self.sidebar, text="الإعدادات: ...", font=("Segoe UI", 12, "bold"), text_color=TEXT_SIDEBAR_BODY,
-            justify="center", wraplength=210, height=34,
+            self.sidebar, text="الإعدادات: ...", font=("Segoe UI", 10), text_color=TEXT_SIDEBAR_SOFT,
+            justify="center", wraplength=214, height=18,
         )
-        self.lbl_config_source.grid(row=10, column=0, padx=12, pady=(2, 0), sticky="ew")
+        self.lbl_config_source.grid(row=10, column=0, padx=14, pady=(0, 2), sticky="ew")
         self._refresh_config_status()
 
-        info_card = ctk.CTkFrame(self.sidebar, fg_color="#F8F9FA", corner_radius=8, border_width=1,
-                                 border_color="#DDE3EA")
-        info_card.grid(row=11, column=0, padx=12, pady=(6, 4), sticky="ew")
+        # 📅 سطر الترخيص: تاريخ الانتهاء والأيام الباقية جنب بعض في سطر واحد.
+        # الاتنين بيتقروا من ``self.lic_data`` اللي في الذاكرة — مفيش قراءة ملف
+        # ولا استعلام داتابيز، فالتحديث مالوش أي تكلفة على الشاشة.
+        # height صغير مقصود: CTkFrame الافتراضي 200px، ولو السطرين فاضيين
+        # (ترخيص غير مفعّل) الإطار كان هياخد 200px فاضية ويزق الفوتر لتحت.
+        self.lic_line = ctk.CTkFrame(self.sidebar, fg_color="transparent", height=18)
+        self.lic_line.grid(row=11, column=0, padx=14, pady=(0, 6), sticky="ew")
 
-        # الكارت على قد محتواه: هامش عادي (8/10) مش صندوق كبير بسطرين جواه
-        status_row = ctk.CTkFrame(info_card, fg_color="transparent")
-        status_row.pack(fill="x", padx=10, pady=(8, 2))
-
-        self.lbl_dot = ctk.CTkLabel(status_row, text="●", font=("Arial", 14), text_color=status_color, height=20)
-        self.lbl_dot.pack(side="left")
-        # wraplength + height كفاية لسطرين: النص الأحمر «غير مفعّل — نسخة تجريبية»
-        # أطول من عرض السايد بار، وبيرتاح على سطرين بدل ما يتقص.
-        self.lbl_status_text = ctk.CTkLabel(status_row, text=status_text, font=("Segoe UI", 12, "bold"),
-                                            text_color=status_color, height=22, wraplength=140,
-                                            justify="right")
-        self.lbl_status_text.pack(side="left", padx=5)
-
-        info_card.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
-        status_row.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
-        self.lbl_status_text.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
-        self.lbl_dot.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
-
-        # 📅 تاريخ الانتهاء والأيام الباقية.
-        # الاتنين بيتقروا من الترخيص اللي في الذاكرة (``self.lic_data``) — مفيش
-        # قراءة ملف ولا استعلام داتابيز هنا، فالتحديث رخيص على أي شاشة.
         self.lbl_lic_expiry = ctk.CTkLabel(
-            info_card, text="", font=("Segoe UI", 12), text_color=TEXT_SIDEBAR_SOFT,
-            justify="center", height=20,
+            self.lic_line, text="", font=("Segoe UI", 10), text_color=TEXT_SIDEBAR_SOFT,
+            justify="right", height=18,
         )
-        self.lbl_lic_expiry.pack(fill="x", padx=10)
+        self.lbl_lic_expiry.pack(side="right", padx=(0, 6))
         self.lbl_lic_days = ctk.CTkLabel(
-            info_card, text="", font=("Segoe UI", 12, "bold"), text_color=TEXT_SIDEBAR_BODY,
-            justify="center", height=22,
+            self.lic_line, text="", font=("Segoe UI", 10), text_color=TEXT_SIDEBAR_BODY,
+            justify="right", height=18,
         )
-        self.lbl_lic_days.pack(fill="x", padx=10, pady=(0, 8))
+        self.lbl_lic_days.pack(side="right")
+
+        for widget in (self.lic_line, self.lbl_lic_expiry, self.lbl_lic_days):
+            widget.bind("<Double-1>", lambda e: self.show_admin_activation_popup())
+
         self._refresh_license_footer()
 
         # Footer
@@ -624,13 +609,21 @@ class MainWindow(ctk.CTk):
             text_color=COLOR_WARNING if state == license_footer.WARNING else TEXT_SIDEBAR_BODY)
         # الكارت على قد محتواه في الحالتين: لو مفيش تاريخ ولا أيام (ترخيص غير مفعّل)
         # السطرين بيتشالوا بدل ما ياخدوا مساحة فاضية.
+        # لو مفيش تاريخ ولا أيام، السطر كله بيتشال — مفيش صف فاضي في السايد بار
+        try:
+            if expiry_text or days_text:
+                self.lic_line.grid()
+            else:
+                self.lic_line.grid_remove()
+        except Exception:
+            pass
         for label, text, padding in (
-            (self.lbl_lic_expiry, expiry_text, (0, 0)),
-            (self.lbl_lic_days, days_text, (0, 8)),
+            (self.lbl_lic_expiry, expiry_text, (0, 6)),
+            (self.lbl_lic_days, days_text, 0),
         ):
             try:
                 if text and not label.winfo_ismapped():
-                    label.pack(fill="x", padx=10, pady=padding)
+                    label.pack(side="right", padx=padding)
                 elif not text:
                     label.pack_forget()
             except Exception:
