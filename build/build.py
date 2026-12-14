@@ -35,6 +35,7 @@ import importlib.util
 import os
 import pathlib
 import subprocess
+import xml.etree.ElementTree as ET
 import sys
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -42,8 +43,14 @@ VERSION_FILE = "version.py"
 ENTRY_SCRIPT = "main.py"
 # Nuitka --standalone بيعمل مجلد <اسم السكربت>.dist جنب مكان التشغيل
 OUTPUT_DIR_NAME = pathlib.Path(ENTRY_SCRIPT).stem + ".dist"
+# مجلد البناء اللي Nuitka بتكمّل فيه كل موديول (module.<name>.c/.o).
+# ده الدليل إن الحزمة اتجمّعت، حتى لو مالهاش أي ملف في main.dist.
+BUILD_DIR_NAME = pathlib.Path(ENTRY_SCRIPT).stem + ".build"
 REQUIREMENTS_FILE = "requirements-build.txt"
 REQUIREMENTS_FILE_MAIN = "requirements.txt"
+# تقرير Nuitka: بيقول كل موديول اتضم للبناء فعلاً، وهو المرجع الوحيد
+# للمكتبات اللي بتتحوّل كود جوه الـ exe (مش ملفات في main.dist).
+REPORT_FILE = "build-report.xml"
 REQUIRED_INPUTS = ("Amiri-Regular.ttf", "logo.png", "logo.ico")
 
 
@@ -142,6 +149,8 @@ def nuitka_argv():
     return [
         # نسخة مستقلة فيها بايثون والمكتبات — السيرفر مش محتاج بايثون متثبت
         "--standalone",
+        # تقرير كامل بالموديولات اللي اتضمت — الفحص بعد البناء بيقراه
+        f"--report={REPORT_FILE}",
         # برنامج واجهة: مفيش كونسول أسود بيظهر ورا الشاشة
         "--windows-console-mode=disable",
         # أيقونة الـ exe نفسها
@@ -204,27 +213,125 @@ def missing_include_packages():
     return missing
 
 
-def verify_output(output_dir):
+def packages_in_report(report_path):
     """
-    يفحص main.dist بعد البناء ويتأكد إن الحزم المطلوبة موجودة فعلاً.
+    أسماء الحزم العليا اللي Nuitka ضمّها فعلاً، من تقرير البناء.
 
-    بيرجّع قائمة الناقص. الفحص على الملفات مش على افتراض إن Nuitka شافتهم.
+    ده المرجع الصح: Nuitka بتخزّن موديولات البايثون الصافية **جوه الـ exe**،
+    فمش بتبان كملفات في main.dist خالص — والبحث في المجلد كان بيقول «ناقصة»
+    وهي موجودة. ``None`` معناها إن التقرير مش موجود أو مش مقروء.
+    """
+    path = pathlib.Path(report_path)
+    try:
+        tree = ET.parse(path)
+    except (OSError, ET.ParseError):
+        return None
+    packages = set()
+    for module in tree.getroot().iter("module"):
+        name = module.get("name") or ""
+        if name:
+            packages.add(name.split(".")[0])
+    return packages
+
+
+def build_module_packages(build_dir):
+    """
+    الحزم اللي Nuitka كمّلت موديولاتها في مجلد البناء (module.<name>.c/.o).
+
+    ده اللي بيثبت إن الحزمة اتجمّعت جوه الـ exe. ``None`` معناها إن المجلد
+    مش موجود.
+    """
+    directory = pathlib.Path(build_dir)
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return None
+    packages = set()
+    for item in entries:
+        name = item.name
+        if not name.startswith("module."):
+            continue
+        stem = name[len("module."):]
+        if "." not in stem:
+            continue
+        stem = stem.rsplit(".", 1)[0] if stem.rsplit(".", 1)[1] in ("c", "o", "const") else stem
+        packages.add(stem.split(".")[0])
+    return packages or None
+
+
+def verify_output(output_dir, report_path=None, build_dir=None):
+    """
+    يفحص البناء ويتأكد إن الحزم المطلوبة اتجمّعت فعلاً.
+
+    Nuitka بتحوّل موديولات البايثون الصافية كود جوه الـ exe، وبتكتب في
+    main.dist ملفات للامتدادات المترجمة (‎.pyd/.so) والبيانات بس. يعني حزمة
+    صافية زي openpyxl مالهاش أي أثر باسمها في main.dist وهي موجودة في البرنامج.
+    عشان كده بنعتبر الحزمة موجودة لو ظهرت في أي دليل من التلاتة:
+
+    - ``main.build``: موديولات اتكمّلت (module.<name>.c/.o) — الدليل المباشر.
+    - تقرير Nuitka (``report_path``) لو موجود.
+    - شجرة main.dist: للامتدادات والملفات المتنقولة.
+
+    وبس لما التلاتة ميبانش فيهم حاجة، بنقول إنها ناقصة.
     """
     output_dir = pathlib.Path(output_dir)
     if not output_dir.is_dir():
         return [f"مجلد المخرجات مش موجود: {output_dir}"]
-    # بحث في الشجرة كلها مش في المستوى الأول بس: Nuitka بتحط الحزمة المترجمة
-    # كملف .pyd أو كمجلد، وممكن تبقى جوه مجلد فرعي.
+
+    from_report = packages_in_report(report_path) if report_path else None
+    from_build = build_module_packages(build_dir) if build_dir else None
+
     names = set()
     for item in output_dir.rglob("*"):
         names.add(item.name)
         names.add(item.stem)
+
     missing = []
     for package, expected in REQUIRED_IN_BUILD.items():
+        if from_build and package in from_build:
+            continue
+        if from_report and package in from_report:
+            continue
         candidates = {expected, expected + ".pyd", expected + ".so", expected + ".dll", expected + ".py"}
-        if not (names & candidates):
-            missing.append(package)
+        if names & candidates:
+            continue
+        missing.append(package)
     return missing
+
+
+def dist_top_level(output_dir, limit=40):
+    """أسماء أول مستوى في مجلد المخرجات — عشان رسالة الفشل تقول هي شافت إيه."""
+    try:
+        names = sorted(item.name for item in pathlib.Path(output_dir).iterdir())
+    except OSError as exc:
+        return [f"مش قادر أقرا {output_dir}: {exc}"]
+    if len(names) > limit:
+        names = names[:limit] + [f"... و{len(names) - limit} غيرهم"]
+    return names
+
+
+def missing_packages_message(output_dir, missing_packages):
+    """
+    رسالة فشل verify_output: الناقص، والرايات اللي اتبعتت، واللي موجود فعلاً.
+
+    من غير التلاتة دول الرسالة القديمة كانت بتقول «زوّد --include-package»
+    حتى لما الراية كانت موجودة وواصلة — وده اللي ضيّع وقت في تشخيص البناء.
+    """
+    flags = " ".join(f"--include-package={package}" for package in INCLUDE_PACKAGES)
+    return (
+        "البناء طلع ناقص — الحزم دي مش موجودة في "
+        f"{pathlib.Path(output_dir).name}: " + ", ".join(missing_packages) +
+        "\n  دي حزم بتتحمّل بالاسم وقت التشغيل، فمن غيرها البرنامج بيفتح "
+        "وبيقول «مكتبات ناقصة»." +
+        f"\n  الرايات اللي اتبعتت لNuitka: {flags}" +
+        f"\n  اللي موجود في {pathlib.Path(output_dir).name} (أول مستوى): "
+        + ", ".join(dist_top_level(output_dir)) +
+        "\n  اللي اتفحص: مجلد البناء (موديولات متكمّلة)، وتقرير Nuitka، وشجرة "
+        f"{pathlib.Path(output_dir).name}" +
+        "\n  قارن ده بلوج Nuitka فوق: لو فيه سطر Included للحزمة الناقصة "
+        "يبقى Nuitka ضمّها وضاعت بعد كده، ولو مفيش سطر خالص يبقى الراية "
+        "موصلتش أو الإصدار مختلف."
+    )
 
 
 def require_nuitka():
@@ -257,14 +364,23 @@ def installed_nuitka_version():
         return None
 
 
-def warn_if_version_differs():
-    """تنبيه مش خطأ: إصدار مختلف معناه بناء مختلف، والمفروض يبقى بقرار."""
+def require_pinned_nuitka_version():
+    """
+    إصدار Nuitka المثبت لازم يطابق المثبت في requirements-build.txt.
+
+    إصدار مختلف معناه شكل مختلف لـmain.dist والـplugins، فالبناء مش زي البناء
+    المعتاد ومش ينفع نقارنه بيه — وده بالظبط اللي بيخلي حزمة تختفي من غير
+    سبب واضح. التنبيه مش كفاية، فبنوقف ونقول الإصدارين وأمر التثبيت.
+    """
     pinned, installed = pinned_nuitka_version(), installed_nuitka_version()
-    if pinned and installed and pinned != installed:
-        print(
-            f"⚠️ إصدار Nuitka المثبت ({installed}) مختلف عن المثبت في "
-            f"{REQUIREMENTS_FILE} ({pinned}) — البناء ده مش زي البناء المعتاد.",
-            file=sys.stderr,
+    if not pinned or not installed:
+        return
+    if pinned != installed:
+        raise BuildError(
+            f"إصدار Nuitka المثبت ({installed}) مختلف عن المثبت في "
+            f"{REQUIREMENTS_FILE} ({pinned}).\n"
+            "  البناء بإصدار تاني بيطلع بشكل مختلف، فمش بنكمّل. ثبّت المطلوب:\n"
+            f'  {sys.executable} -m pip install "nuitka=={pinned}"'
         )
 
 
@@ -310,7 +426,7 @@ def main(argv=None):
             )
 
         require_nuitka()
-        warn_if_version_differs()
+        require_pinned_nuitka_version()
 
         command = [sys.executable, "-m", "nuitka", *nuitka_argv()]
         print("هنشغّل الأمر ده:\n  " + " ".join(command))
@@ -329,15 +445,11 @@ def main(argv=None):
             return 1
         print(f"المخرجات: {output}")
 
-        missing_packages = verify_output(output)
+        missing_packages = verify_output(
+            output, REPO_ROOT / REPORT_FILE, REPO_ROOT / BUILD_DIR_NAME
+        )
         if missing_packages:
-            raise BuildError(
-                "البناء طلع ناقص — الحزم دي مش موجودة في "
-                f"{output.name}: " + ", ".join(missing_packages) +
-                "\n  دي حزم بتتحمّل بالاسم وقت التشغيل، فمن غيرها البرنامج بيفتح "
-                "وبيقول «مكتبات ناقصة». زوّد --include-package=<الحزمة> في "
-                "nuitka_argv وابنِ تاني."
-            )
+            raise BuildError(missing_packages_message(output, missing_packages))
         print("✅ الحزم اللي بتتحمّل بالاسم موجودة في المخرجات: "
               + ", ".join(sorted(REQUIRED_IN_BUILD)))
         print(
