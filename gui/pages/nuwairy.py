@@ -420,7 +420,9 @@ class NuwairyPage(LegacyInquiryPage):
             return
         if width < 200:
             return
-        layout = statement_table.widths_for(width - 18)  # هامش السكرول الرأسي
+        # هامش السكرول الرأسي والحدود: من غيره سطر واحد زيادة بيرجّع
+        # السكرول الأفقي حتى لو الأعمدة مفروض إنها مناسبة.
+        layout = statement_table.widths_for(width - 30)
         if list(layout.widths) == getattr(self, "_sheet_widths", None):
             return
         self._sheet_widths = list(layout.widths)
