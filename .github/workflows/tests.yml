@@ -145,3 +145,44 @@ jobs:
           FGS_SQLSERVER_DSN: "mssql+pyodbc://sa:Fgs%21CiTest2026@localhost:1433/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes"
         run: |
           xvfb-run -a python -m pytest tests/test_screens_construct.py -v -W default
+
+  # صورة وزمن جدول كشف الحساب: Tk محتاج شاشة، فبيتشغل تحت xvfb على مقاس
+  # 1280×800 بالظبط (نفس نافذة المستخدم، بالسايد بار) ويرفع الصورة كـartifact.
+  statement-render:
+    name: statement table render
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/heads/render/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: تثبيت متطلبات الشاشة
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-tk xvfb imagemagick unixodbc-dev
+
+      - name: تثبيت الحزم
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: صورة ١١٧ صف
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            python tools/render_statement_table.py --rows 117 \
+            --label "${{ github.sha }}" --out "$PWD/shot-117.png"
+
+      - name: قياس الزمن
+        run: |
+          xvfb-run -a -s "-screen 0 1280x800x24" \
+            python tools/render_statement_table.py --bench 100,1000,10000 \
+            --label "${{ github.sha }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: statement-shot
+          path: shot-117.png

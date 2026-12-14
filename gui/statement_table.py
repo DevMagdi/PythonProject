@@ -1,0 +1,125 @@
+# -*- coding: utf-8 -*-
+"""
+حساب أعمدة جدول الكشف — دوال خالصة، من غير Tk، عشان تتختبر من غير شاشة.
+
+الشاشة كانت بتحدد عرض كل عمود برقم ثابت (1860px مجموعها)، والمساحة الحقيقية
+عند المستخدم حوالي 970px، فالسكرول الأفقي كان مضمون وكل عمود مضغوط.
+
+القاعدة هنا: الأعمدة بتتقسم على المساحة الفعلية بنسب، مع حد أدنى لكل عمود.
+لو المساحة مش كفاية للحد الأدنى، بنرجّع `fits=False` — وساعتها السكرول الأفقي
+هو الإجابة الصادقة بدل ما نضغط النص لحد ما يبقى مش مقروء.
+"""
+from typing import List, NamedTuple, Sequence
+
+
+class Column(NamedTuple):
+    """عمود: الحد الأدنى بالبكسل، ووزنه في المساحة الزيادة."""
+
+    title: str
+    minimum: int
+    weight: int
+
+
+# ترتيب الأعمدة هو ترتيب `nuwairy` نفسه (RTL: العمود 0 على اليمين).
+# الأوزان بتدي «البيان» أكبر نصيب، والتاريخ والأرقام حدودها معروفة.
+COLUMNS: Sequence[Column] = (
+    Column("التاريخ", 76, 2),            # 0
+    Column("البيان", 150, 12),           # 1
+    Column("دائن", 84, 3),               # 2
+    Column("مدين", 84, 3),               # 3
+    Column("الرصيد", 92, 4),             # 4
+    Column("اسم الحركة", 84, 3),         # 5
+    Column("الحساب الرئيسي", 62, 2),      # 6
+    Column("الحساب الفرعي", 62, 2),       # 7
+    Column("رقم النمارة", 56, 2),        # 8
+    Column("كود المستند", 40, 1),         # 9
+    Column("نوع المستند", 62, 2),         # 10
+)
+
+# أقل مساحة نعرض بيها كل الأعمدة بحدودها الدنيا.
+MIN_TOTAL = sum(column.minimum for column in COLUMNS)
+
+# أعمدة الأرقام والتاريخ: محاذاة يمين مع أرقام ثابتة العرض.
+RIGHT_ALIGNED = (0, 2, 3, 4, 8, 9)
+CENTER_ALIGNED = (10,)
+
+
+class Layout(NamedTuple):
+    widths: List[int]
+    fits: bool
+
+
+def widths_for(available: int) -> Layout:
+    """
+    توزيع `available` بكسل على الأعمدة.
+
+    بيوزّع الحد الأدنى أولاً، والباقي بالنسبة للأوزان. لو المساحة أقل من
+    `MIN_TOTAL` بترجع الحد الأدنى زي ما هو و`fits=False` عشان الشاشة تعرف
+    إن السكرول الأفقي بقى ضروري.
+    """
+    try:
+        available = int(available)
+    except (TypeError, ValueError):
+        available = 0
+    minimums = [column.minimum for column in COLUMNS]
+    if available <= 0:
+        return Layout(minimums, False)
+    if available < MIN_TOTAL:
+        return Layout(minimums, False)
+
+    extra = available - MIN_TOTAL
+    weight_total = sum(column.weight for column in COLUMNS) or 1
+    widths = [column.minimum for column in COLUMNS]
+
+    # توزيع صحيح مع إعطاء الباقي لأكبر وزن، عشان المجموع يساوي المساحة بالظبط
+    shares = [(column.weight * extra) // weight_total for column in COLUMNS]
+    widths = [base + share for base, share in zip(widths, shares)]
+    remainder = available - sum(widths)
+    if remainder:
+        order = sorted(range(len(COLUMNS)), key=lambda index: COLUMNS[index].weight, reverse=True)
+        for step in range(remainder):
+            widths[order[step % len(order)]] += 1
+    return Layout(widths, True)
+
+
+def ellipsize(text: str, width_px: int, measure) -> str:
+    """
+    قص النص بـ«…» على مقاس البكسل، بـ`measure` اللي بيقيس عرض النص.
+
+    `measure` دالة بترجع عرض النص بالبكسل (من tkinter.font.Font.measure)،
+    فالدالة دي نفسها بتتختبر من غير شاشة بدالة قياس مزيّفة.
+    """
+    text = "" if text is None else str(text)
+    if not text or width_px <= 0:
+        return text
+    if measure(text) <= width_px:
+        return text
+    ellipsis = "…"
+    budget = width_px - measure(ellipsis)
+    if budget <= 0:
+        return ellipsis
+    low, high = 0, len(text)
+    while low < high:
+        middle = (low + high + 1) // 2
+        if measure(text[:middle]) <= budget:
+            low = middle
+        else:
+            high = middle - 1
+    return text[:low].rstrip() + ellipsis
+
+
+def display_rows(rows, widths, measure, ellipsis_columns=(1, 5, 6, 7, 10)):
+    """
+    نسخة العرض من الصفوف: بتقص النصوص الطويلة على عرض عمودها.
+
+    الصفوف الأصلية مابتتغيرش — التصدير لـExcel وPDF بياخد النص الكامل.
+    """
+    out = []
+    for row in rows:
+        display = list(row)
+        for index in ellipsis_columns:
+            if index < len(display) and index < len(widths):
+                # هامش بسيط عشان النص مايلزقش في حدود الخلية
+                display[index] = ellipsize(display[index], max(1, widths[index] - 12), measure)
+        out.append(display)
+    return out
