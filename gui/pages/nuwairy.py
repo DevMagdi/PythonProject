@@ -348,6 +348,9 @@ class NuwairyPage(LegacyInquiryPage):
         from tkinter import font as tkfont
 
         self._cell_font = tkfont.Font(family="Segoe UI", size=11)
+        # الحد الأدنى لكل عمود بيتقاس بالخط الفعلي: التاريخ والأرقام مالهاش قص،
+        # فلو العمود ضاق بتفقد خانة كاملة (ده اللي حصل: «2010-01-» من غير يوم).
+        self._column_minimums = statement_table.measured_minimums(self._cell_font.measure)
         self.sheet = Sheet(
             parent,
             show_x_scrollbar=True,
@@ -360,7 +363,10 @@ class NuwairyPage(LegacyInquiryPage):
             font=("Segoe UI", 11, "normal"),
             header_font=("Segoe UI", 11, "bold"),
             default_row_height=30,
-            default_header_height=32,
+            # رأس بارتفاع سطرين: عناوين زي «الحساب الرئيسي» أوسع من عمودها،
+            # فبتتلف بدل ما تتقص.
+            default_header_height=40,
+            header_wrap="w",
             height=120,
             width=900,
             outline_thickness=1,
@@ -382,7 +388,7 @@ class NuwairyPage(LegacyInquiryPage):
         )
 
         self.sheet.headers([column.title for column in statement_table.COLUMNS])
-        self._sheet_widths = list(statement_table.widths_for(900).widths)
+        self._sheet_widths = list(statement_table.widths_for(900, self._column_minimums).widths)
         self.sheet.set_column_widths(self._sheet_widths)
         self._apply_sheet_alignment()
         self._hover_row = None
@@ -427,7 +433,9 @@ class NuwairyPage(LegacyInquiryPage):
             return
         # هامش السكرول الرأسي والحدود: من غيره سطر واحد زيادة بيرجّع
         # السكرول الأفقي حتى لو الأعمدة مفروض إنها مناسبة.
-        layout = statement_table.widths_for(width - 22)  # هامش السكرول الرأسي
+        layout = statement_table.widths_for(
+            width - 22, getattr(self, "_column_minimums", None)
+        )  # هامش السكرول الرأسي
         if list(layout.widths) == getattr(self, "_sheet_widths", None):
             return
         self._sheet_widths = list(layout.widths)
