@@ -111,6 +111,31 @@ def fill_sheet(app, page, rows):
     return time.perf_counter() - started
 
 
+def report_columns(app, page, rows):
+    """
+    لكل عمود: عرضه الفعلي مقابل أوسع نص فيه وأوسع عنوان — والفرق.
+
+    ده اللي بيقول بالظبط أي عمود بيقص وكام، بدل التخمين من صورة مشكّلة.
+    """
+    measure = page._cell_font.measure
+    try:
+        actual = page._cell_font.actual()
+        print(f"FONT family={actual.get('family')} size={actual.get('size')} "
+              f"weight={actual.get('weight')}")
+    except Exception:
+        pass
+    widths = list(getattr(page, "_sheet_widths", []))
+    headers = [column.title for column in __import__("gui.statement_table", fromlist=["x"]).COLUMNS]
+    for index, width in enumerate(widths):
+        widest_cell = max((measure(str(row[index])) for row in rows if index < len(row)), default=0)
+        header = measure(headers[index]) if index < len(headers) else 0
+        print(
+            f"COL {index:2d} {headers[index] if index < len(headers) else '?':<16} "
+            f"width={width:4d} widest_cell={widest_cell:4d} header={header:4d} "
+            f"slack_cell={width - widest_cell:+5d} slack_header={width - header:+5d}"
+        )
+
+
 def capture(app, path):
     """صورة للنافذة: Pillow لو عرفت، وإلا ImageMagick على الجذر."""
     app.update_idletasks()
@@ -155,6 +180,7 @@ def main(argv=None):
         rows = sample_rows(args.rows)
         elapsed = fill_sheet(app, page, rows)
         print(f"BENCH rows={len(rows)} seconds={elapsed:.4f} label={args.label}")
+        report_columns(app, page, rows)
         out = args.out or os.path.join(tempfile.gettempdir(), f"statement-{args.label or 'now'}.png")
         capture(app, out)
         print(f"SHOT {out}")

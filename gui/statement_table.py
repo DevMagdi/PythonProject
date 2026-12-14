@@ -49,7 +49,7 @@ class Layout(NamedTuple):
     fits: bool
 
 
-def widths_for(available: int) -> Layout:
+def widths_for(available: int, minimums: Sequence[int] = None) -> Layout:
     """
     توزيع `available` بكسل على الأعمدة.
 
@@ -61,15 +61,18 @@ def widths_for(available: int) -> Layout:
         available = int(available)
     except (TypeError, ValueError):
         available = 0
-    minimums = [column.minimum for column in COLUMNS]
+    minimums = list(minimums) if minimums else [column.minimum for column in COLUMNS]
+    if len(minimums) != len(COLUMNS):
+        minimums = [column.minimum for column in COLUMNS]
+    total_minimum = sum(minimums)
     if available <= 0:
         return Layout(minimums, False)
-    if available < MIN_TOTAL:
+    if available < total_minimum:
         return Layout(minimums, False)
 
-    extra = available - MIN_TOTAL
+    extra = available - total_minimum
     weight_total = sum(column.weight for column in COLUMNS) or 1
-    widths = [column.minimum for column in COLUMNS]
+    widths = list(minimums)
 
     # توزيع صحيح مع إعطاء الباقي لأكبر وزن، عشان المجموع يساوي المساحة بالظبط
     shares = [(column.weight * extra) // weight_total for column in COLUMNS]
@@ -123,3 +126,31 @@ def display_rows(rows, widths, measure, ellipsis_columns=(1, 5, 6, 7, 10)):
                 display[index] = ellipsize(display[index], max(1, widths[index] - 12), measure)
         out.append(display)
     return out
+
+
+# نصوص مرجعية بتتقاس بالخط الحقيقي وقت التشغيل: الحد الأدنى لأي عمود لازم
+# يستوعب أوسع قيمة متوقعة، وإلا اليوم في التاريخ بيتقص زي ما حصل فعلاً.
+REFERENCE_TEXTS = {
+    0: "2088-12-31",      # التاريخ — ١٠ خانات، اليوم مايتقصّش أبداً
+    2: "9,999,999.99",    # دائن
+    3: "9,999,999.99",    # مدين
+    4: "9,999,999.99",    # الرصيد
+    8: "9999999",         # رقم النمارة
+}
+
+
+def measured_minimums(measure, padding: int = 16) -> List[int]:
+    """
+    الحد الأدنى لكل عمود مقاس بالخط الفعلي (tkinter.font.Font.measure).
+
+    التاريخ والأرقام مالهاش قص: لو ضاقت بتفقد خانة كاملة، فحدّها الأدنى
+    بيتقاس من أوسع قيمة ممكنة + هامش الخلية.
+    """
+    minimums = [column.minimum for column in COLUMNS]
+    for index, reference in REFERENCE_TEXTS.items():
+        try:
+            width = int(measure(reference)) + padding
+        except Exception:
+            continue
+        minimums[index] = max(minimums[index], width)
+    return minimums
