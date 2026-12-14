@@ -108,14 +108,26 @@ def test_signature_with_whitespace_is_accepted(tmp_path):
     assert status.ok, status
 
 
-def test_an_unbound_licence_opens_on_any_machine(tmp_path):
-    status = _check(tmp_path, machine="ANY-MACHINE")
+def test_a_licence_opens_with_no_machine_involved(tmp_path):
+    """مفيش ربط بجهاز خلاص: الترخيص بيفتح على أي جهاز."""
+    assert _check(tmp_path).ok
+
+
+def test_a_leftover_machine_field_is_ignored(tmp_path):
+    """
+    ترخيص قديم فيه حقل ``machine``: الترخيص بيتقرا والتوقيع بيتحقق عادي،
+    والحقل بيتجاهل — مفيش قفل ومفيش رسالة.
+    """
+    entry = DATA["licences"]["bound"]          # فيه machine = MACHINE-A
+    status = _check(tmp_path, which="bound")
     assert status.ok, status
+    assert "machine" not in status.detail
+    assert entry["payload"]["machine"] == "MACHINE-A"   # الحقل لسه في الملف
 
 
-def test_a_bound_licence_opens_on_its_own_machine(tmp_path):
-    assert _check(tmp_path, which="bound", machine="MACHINE-A").ok
-    assert _check(tmp_path, which="bound", machine="machine-a").ok
+def test_a_leftover_machine_field_does_not_block_on_another_machine(tmp_path):
+    """نفس الترخيص على جهاز تاني: برضه بيفتح، لأن الحقل مابيتقريش."""
+    assert _check(tmp_path, which="bound").ok
 
 
 # --------------------------------------------------------------------------
@@ -206,24 +218,6 @@ def test_one_flipped_byte_in_the_payload_text_is_blocked(tmp_path):
 def test_a_licence_signed_by_another_key_is_blocked(tmp_path):
     status = _check(tmp_path, which="other_key")
     assert not status.ok and status.reason == "bad_signature"
-
-
-def test_a_licence_bound_to_another_machine_is_blocked(tmp_path):
-    status = _check(tmp_path, which="bound", machine="MACHINE-B")
-    assert not status.ok and status.reason == "wrong_machine"
-
-
-def test_a_bound_licence_with_no_local_machine_id_opens(tmp_path):
-    """
-    تغيير سلوك مقصود: «مش قادر أحدد الجهاز» ≠ «جهاز تاني».
-
-    قبل كده أي فشل في قراءة البصمة كان بيقفل ترخيص سليم. دلوقتي بيفتح،
-    والمقارنة اللي ماحصلتش بتتسجل في التفاصيل. الفرق متغطّي في
-    ``tests/test_license_machine.py``.
-    """
-    status = _check(tmp_path, which="bound", machine="")
-    assert status.ok, status
-    assert status.detail
 
 
 def test_a_build_without_a_public_key_is_blocked(tmp_path):

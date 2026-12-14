@@ -11,7 +11,6 @@
         --client "بنك فيصل الإسلامي — فرع القاهرة" --client-id FIB-CAIRO --expires 2027-12-31 ^
         --out fgs_license.json
     python tools\\license.py verify fgs_license.json
-    python tools\\license.py machine-id
     python tools\\license.py self-test
 """
 import argparse
@@ -135,7 +134,7 @@ def write_public_key(public_key):
 # --------------------------------------------------------------------------
 # الإصدار
 # --------------------------------------------------------------------------
-def build_payload(client, client_id, expires, issued=None, license_id=None, machine=None):
+def build_payload(client, client_id, expires, issued=None, license_id=None):
     issued = issued or utc_today()
     payload = {
         "license_id": license_id or f"FGS-{issued.strftime('%Y%m%d')}-{secrets.token_hex(2).upper()}",
@@ -144,8 +143,6 @@ def build_payload(client, client_id, expires, issued=None, license_id=None, mach
         "issued": issued.isoformat(),
         "expires": expires.isoformat(),
     }
-    if machine:
-        payload["machine"] = str(machine).strip()
     return payload
 
 
@@ -182,7 +179,7 @@ def issue(args):
         raise LicenseToolError("رقم/كود العميل مطلوب (--client-id) — ده اللي بيفرّق عميل عن عميل.")
     seed = load_private_seed(args.private_key)
     payload = build_payload(args.client, args.client_id, expires, issued=issued,
-                            license_id=args.license_id, machine=args.machine)
+                            license_id=args.license_id)
     path = write_license(payload, seed, args.out)
     return payload, path
 
@@ -253,20 +250,21 @@ def self_test():
         if status.ok or status.reason != "bad_signature":
             raise LicenseToolError(f"ترخيص بمفتاح تاني عدّى: {status.reason}")
 
-        bound_payload = build_payload("اختبار", "SELFTEST", today + datetime.timedelta(days=30),
-                                      machine="MACHINE-A")
-        bound = write_license(bound_payload, seed, os.path.join(directory, "bound.json"))
-        status = license_verify.check_license(path=str(bound), public_key=public_key,
-                                              machine="MACHINE-B")
-        if status.ok or status.reason != "wrong_machine":
-            raise LicenseToolError(f"ترخيص مربوط بجهاز تاني عدّى: {status.reason}")
+        leftover_payload = build_payload("اختبار", "SELFTEST",
+                                         today + datetime.timedelta(days=30))
+        leftover_payload["machine"] = "OLD-MACHINE-BINDING"
+        leftover = write_license(leftover_payload, seed, os.path.join(directory, "leftover.json"))
+        status = license_verify.check_license(path=str(leftover), public_key=public_key)
+        if not status.ok:
+            raise LicenseToolError(
+                f"ترخيص فيه حقل machine قديم اتقفل: {status.reason} {status.detail}")
 
         print("✅ الاختبار الذاتي نجح:")
         print("   • ترخيص سليم → بيفتح")
         print("   • ترخيص منتهي → بيتقفل (expired)")
         print("   • ملف متلاعب فيه → بيتقفل (bad_signature)")
         print("   • ترخيص موقّع بمفتاح تاني → بيتقفل (bad_signature)")
-        print("   • ترخيص مربوط بجهاز تاني → بيتقفل (wrong_machine)")
+        print("   • حقل machine قديم جوه الترخيص → بيتجاهل والترخيص بيفتح")
         print(f"   المفتاح العام في الاختبار: {key_id_for(public_key)}")
         return 0
     finally:
@@ -303,7 +301,6 @@ def build_parser():
     issue_parser.add_argument("--expires", required=True, help="تاريخ الانتهاء YYYY-MM-DD")
     issue_parser.add_argument("--issued", help="تاريخ الإصدار YYYY-MM-DD (افتراضي: النهاردة)")
     issue_parser.add_argument("--license-id", help="رقم الترخيص (افتراضي: بيتولّد)")
-    issue_parser.add_argument("--machine", help="بصمة الجهاز لو عايز تربط الترخيص بجهاز واحد")
     issue_parser.add_argument("--out", default=DEFAULT_OUT, help="ملف الترخيص الناتج")
 
     verify = sub.add_parser("verify", help="فحص ملف ترخيص موجود")
@@ -311,7 +308,6 @@ def build_parser():
     verify.add_argument("--expect-client-id", help="اتأكد إن الترخيص للعميل ده بالتحديد")
     verify.add_argument("--private-key", help="المفتاح الخاص (لو عايز تفحص من غير المفتاح المشحون)")
 
-    sub.add_parser("machine-id", help="اطبع بصمة الجهاز الحالي (للربط بترخيص)")
     sub.add_parser("self-test", help="اختبار الدورة كاملة بمفتاح مؤقت")
     return parser
 
@@ -338,8 +334,6 @@ def main(argv=None):
             print(f"   رقم الترخيص: {payload['license_id']}")
             print(f"   العميل: {payload['client']} ({payload['client_id']})")
             print(f"   من {payload['issued']} إلى {payload['expires']}")
-            if payload.get("machine"):
-                print(f"   مربوط بالجهاز: {payload['machine']}")
             print(f"   حط الملف جنب البرنامج باسم {license_verify.LICENSE_FILE_NAME}")
             return 0
         if args.command == "verify":
@@ -348,10 +342,6 @@ def main(argv=None):
             for line in license_verify.describe(status):
                 print(line)
             return 0 if status.ok else 1
-        if args.command == "machine-id":
-            value = license_verify.machine_id()
-            print(value or "(مش مقروءة على النظام ده — الأمر ده بيتشغّل على جهاز العميل نفسه)")
-            return 0 if value else 1
         if args.command == "self-test":
             return self_test()
         raise LicenseToolError(f"أمر غير معروف: {args.command}")
