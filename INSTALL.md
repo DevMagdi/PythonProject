@@ -48,13 +48,13 @@
 **الخطوة، مرة واحدة على كل سيرفر تطبيق** (مش على جهاز الأدمن — DPAPI مربوط
 بالجهاز، فملف مشفّر على جهاز الأدمن مش هيتقرا على السيرفر):
 
-```bat
+```powershell
 python install_migration.py --seal-password --db-password "<الباسورد>"
 ```
 
 أو من الكونفج المشترك لو الباسورد لسه موجود فيه نص صريح:
 
-```bat
+```powershell
 python install_migration.py --seal-password --shared "\\fileserver\share\FGS\config.json"
 ```
 
@@ -72,12 +72,20 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 - لو ملف السر المحلي تالف أو مش مقروء، البرنامج بيقوله في السايد بار
   (`باسورد قاعدة البيانات مش مقروء`) وفي اللوج — مش «فشل تسجيل الدخول» بس.
 
-### ملاحظة مقصودة: مفيش نسخة محلية بديلة
+### ملاحظة مقصودة: النسخة المحلية بديل، مش الهدف
 
-البناء مش بيحمل `config.json` جواه، ومفيش نسخة محلية بتتوزّع جنب الـ exe. يعني
-الشير بقى **شرط للتشغيل**: لو الشبكة وقعت أو المسار غلط، البرنامج بيفتح بـ
-`CONFIG: MISSING` من غير إعدادات ولا رخصة ولا داتابيز. ده سلوك مقصود — إعدادات
-واحدة على الشير بإيد الأدمن، مش نسخة على كل سيرفر بتتشعب مع الوقت.
+البناء مش بيحمل `config.json` جواه، ومفيش نسخة محلية بتتوزّع جنب الـ exe. الهدف
+إن الإعدادات تبقى **واحدة على الشير بإيد الأدمن**، مش نسخة على كل سيرفر بتتشعب
+مع الوقت.
+
+بس البرنامج **مابيقفلش** لو الشير مش متاح: بيكمل على `config.json` المحلي
+(لو موجود جنب البرنامج) وبيكتب في السايد بار بالبرتقالي
+`الإعدادات: نسخة محلية بديلة`، وبيسجل سبب فشل الشير في اللوج. لو مفيش محلي
+كمان، الحالة تبقى `الإعدادات: مش موجودة` بالأحمر — وساعتها مفيش إعدادات ولا
+داتابيز، والرخصة بتتحقق لوحدها في `startup` قبل أي شاشة.
+
+يعني الشير **شرط للنشر الصح**، مش شرط لفتح البرنامج. الفرق مهم عند التشخيص:
+شريط برتقالي «نسخة محلية بديلة» معناه إعدادات محلية شغالة، مش عطل.
 
 ### مفتاح التقنيع (`mask_key.bin`) — خطوة الأدمن
 
@@ -91,13 +99,13 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 1. شغّل البرنامج مرة واحدة بحساب عنده صلاحية كتابة على مجلد الكونفج المشترك.
    البرنامج هيعمل `mask_key.bin` (٣٢ بايت عشوائي) ويكتب خطوة `mask_key` في
    السجل. أو اعملها بنفسك بأمر واحد على سيرفر عنده الملف:
-   ```bat
+   ```powershell
    python -c "import audit_log; print(audit_log.ensure_mask_key(create=True))"
    ```
 2. اتأكد إن الملف **مقروء لكل المستخدمين اللي بيشغلوا البرنامج، ومش مكتوب
    إلا للأدمن**. البرنامج بيحاول يعمل الملف بصلاحية `0640`، لكن على ويندوز
    الصلاحيات دي (ACL) **مش بتتحدد من كود بايثون** — لازم تتظبط من الـ IT:
-   ```bat
+   ```powershell
    icacls "\\fileserver\share\FGS\mask_key.bin" /inheritance:r /grant:r "FGS_ETL_Users:(R)" "Domain Admins:(F)" "SYSTEM:(R)" "Administrators:(F)"
    ```
 
@@ -111,7 +119,8 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 النسخة المحلية `config.json` جنب البرنامج.
 
 لو الـ share مش متاح، البرنامج بيكمل على النسخة المحلية **وبيقول ده بصراحة**
-(شريط في السايد بار: `CONFIG: LOCAL FALLBACK`) وبيسجله في اللوج. البرنامج
+(شريط في السايد بار بالعربي: `الإعدادات: نسخة محلية بديلة`، أو
+`الإعدادات: مش موجودة` لو مفيش محلي كمان) وبيسجله في اللوج. البرنامج
 **عمره ما بيكتب على الـ share من نفسه**؛ الحفظ هناك بيحصل بس لما أدمن يدوس حفظ
 وعنده صلاحية كتابة، وبياخد نسخة احتياطية قبلها.
 
@@ -125,8 +134,8 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
    ```
    الصلاحيات — **مجموعة مخصصة، مش `Domain Users`**:
    ```
-   icacls "\\fileserver\share\FGS" /inheritance:r ^
-          /grant:r "FGS_ETL_Users:(OI)(CI)(R)" ^
+   icacls "\\fileserver\share\FGS" /inheritance:r `
+          /grant:r "FGS_ETL_Users:(OI)(CI)(R)" `
           /grant:r "Domain Admins:(OI)(CI)(F)" "SYSTEM:(OI)(CI)(F)"
    ```
    ليه: الملف ده فيه إعدادات الاتصال بالداتابيز. `Domain Users` = قراءة معناها
@@ -141,7 +150,7 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 
 3. **شغّل أداة الترقية/التهيئة** من موجّه الأوامر بصلاحية أدمن (لو مش عندك نسخة قديمة،
    هتقولك «مفيش تثبيت قديم اتلقى» — عادي، كمّل بالخطوة 4):
-   ```bat
+   ```powershell
    cd "C:\Program Files\FGS Smart ETL"
    python install_migration.py --shared "\\fileserver\share\FGS\config.json" --dry-run
    ```
@@ -191,7 +200,7 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 
 7. **جرّب التشغيل** بمستخدم عادي (مش أدمن) على السيرفر:
    - البرنامج يفتح من غير أي رسالة خطأ.
-   - السايد بار يقول `CONFIG: SHARED (READ-ONLY)`.
+   - السايد بار يقول `الإعدادات: مشتركة (قراءة فقط)` بالأخضر.
    - شاشة الإعدادات: بيانات الاتصال ظاهرة لكن **مش قابلة للتعديل** (المستخدم مش أدمن).
    - دوس «Test Connection» → رسالة نجاح.
    - اعمل استعلام واحد، وبعدها في SQL:
@@ -218,9 +227,9 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 | `deploy/sql/create_system_tables.sql` | يعمل `FGS_APP_LOG` و`SYS_ROW_INDEX` و`SYS_FILES_LOG` و`SYS_RUNS` و`SYS_REJECTED_ROWS` و`SYS_COLUMN_LABELS` والفهارس | الأدمن، مرة واحدة لكل قاعدة بيانات |
 | `deploy/sql/least_privilege.sql` | يعمل login + دور `FGS_RUNTIME` (كتابة/قراءة/تنضيف السجل، وقراءة/كتابة جداول النظام) + دور `FGS_SUPPORT_READER` لقراءة السجل | الأدمن |
 
-```bat
+```powershell
 sqlcmd -S SQL-SERVER\INSTANCE -d FIB -i deploy\sql\create_system_tables.sql -E
-sqlcmd -S SQL-SERVER\INSTANCE -d FIB -i deploy\sql\least_privilege.sql -E ^
+sqlcmd -S SQL-SERVER\INSTANCE -d FIB -i deploy\sql\least_privilege.sql -E `
        -v AppLogin="FGS_APP" AppPassword="<كلمة سر قوية>"
 ```
 
@@ -251,7 +260,7 @@ sqlcmd -S SQL-SERVER\INSTANCE -d FIB -i deploy\sql\least_privilege.sql -E ^
 مكمّلة على شاشات أرصدة. بديله الصح هو تشغيل `READ_COMMITTED_SNAPSHOT` على قاعدة
 البيانات مرة واحدة:
 
-```bat
+```powershell
 sqlcmd -S SQL-SERVER\INSTANCE -d master -i deploy\sql\read_committed_snapshot.sql -E -v DbName="FIB"
 ```
 
@@ -343,7 +352,7 @@ FROM dbo.SYS_ROW_INDEX GROUP BY DESTINATION ORDER BY DESTINATION;
    C:\Program Files\FGS Smart ETL 3.6.0\
    ```
 2. من موجّه أوامر **بصلاحية أدمن**:
-   ```bat
+   ```powershell
    cd "C:\Program Files\FGS Smart ETL 3.6.0"
    python install_migration.py --shared "\\fileserver\share\FGS\config.json" --dry-run
    ```
@@ -406,9 +415,9 @@ FROM dbo.SYS_ROW_INDEX GROUP BY DESTINATION ORDER BY DESTINATION;
 2. شيل ملف الإشارة من مجلد النسخة الجديدة (اختياري، مش مؤثر على القديمة).
 
 **رجوع الكونفج المشترك (لو اتحفظت فيه قيم غلط):**
-```bat
+```powershell
 cd "C:\Program Files\FGS Smart ETL 3.6.0"
-python install_migration.py --shared "\\fileserver\share\FGS\config.json" ^
+python install_migration.py --shared "\\fileserver\share\FGS\config.json" `
        --rollback "\\fileserver\share\FGS\config.json.bak_20261213_151500"
 ```
 كل حفظ للكونفج المشترك بياخد نسخة احتياطية باسم `config.json.bak_<التاريخ>_<الوقت>`
@@ -420,8 +429,8 @@ python install_migration.py --shared "\\fileserver\share\FGS\config.json" ^
 
 | اللي بتشوفه | السبب | الحل |
 | --- | --- | --- |
-| `CONFIG: LOCAL FALLBACK` في السايد بار | الـ share مش متاح، وفيه `config.json` محلي جنب الـ exe (البناء مش بيحمله — حد حطّه بقصد) | اتأكد من الشبكة والمسار، أو صحّح `fgs_config_location.json`، أو شيل الملف المحلي لو مش عايزه |
-| `CONFIG: MISSING` | مفيش كونفج مشترك ولا نسخة محلية | شغّل `install_migration.py --shared ...` بصلاحية أدمن |
+| `الإعدادات: نسخة محلية بديلة` في السايد بار (برتقالي) | الـ share مش متاح، وفيه `config.json` محلي جنب الـ exe (البناء مش بيحمله — حد حطّه بقصد) | اتأكد من الشبكة والمسار، أو صحّح `fgs_config_location.json`، أو شيل الملف المحلي لو مش عايزه |
+| `الإعدادات: مش موجودة` (أحمر) | مفيش كونفج مشترك ولا نسخة محلية | شغّل `install_migration.py --shared ...` بصلاحية أدمن |
 | «بيانات الاتصال محتاجة حساب أدمن» | المستخدم مش أدمن على الـ share | التعديل شغال في الجلسة بس؛ الحفظ للأدمن |
 | «مفيش صلاحية كتابة في مجلد الكونفج المشترك» | صلاحيات الـ share | `Domain Admins` = تعديل، الباقي قراءة |
 | «مفيش ODBC Driver for SQL Server» | الدرايفر مش متثبت على السيرفر | الـ IT يثبّته — المستخدم مالوش صلاحية |
@@ -488,13 +497,13 @@ python build\build.py --dry-run    ← يطبع أمر Nuitka ويتأكد من 
    والإعدادات بتيجي من الشير عن طريق `fgs_config_location.json`.
 2. **قبل النسخ، اتأكد إن التلاتة موجودين:** `config.json` و`mask_key.bin` في نفس
    المجلد على الشير، و`fgs_config_location.json` جنب الـ exe. لو واحدة ناقصة،
-   البرنامج بيفتح بـ `CONFIG: MISSING` أو بصمات `nokey` (شوف القسم 6).
+   البرنامج بيفتح بـ `الإعدادات: مش موجودة` (أحمر) أو بصمات `nokey` (شوف القسم 6).
 3. **حساب التشغيل في SQL يبقى دور `FGS_RUNTIME` من `deploy/sql/least_privilege.sql`،
    مش `sysadmin` ولا `db_owner`.** حساب أدمن معناه إن أي مستخدم على سيتركس عنده
    صلاحية مسح جداول إنتاج.
 4. **انشر بصمة الملف (sha256) مع الـ exe**، واللي بيستلم الملف يتأكد منها قبل النسخ:
 
-   ```bat
+   ```powershell
    certutil -hashfile main.exe SHA256
    ```
 
