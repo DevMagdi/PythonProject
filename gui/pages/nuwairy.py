@@ -21,6 +21,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
 import statement_balance
+from gui import statement_table
 from utils import safe_table
 from bidi.algorithm import get_display
 from PIL import Image
@@ -259,7 +260,9 @@ class NuwairyPage(LegacyInquiryPage):
         info_card.pack(fill="x", padx=10, pady=(0, 12))
 
         info_inner = ctk.CTkFrame(info_card, fg_color="transparent")
-        info_inner.pack(fill="x", padx=16, pady=14)
+        # 8 بدل 14: الكارت ده كان بياخد ~110px لتلات سطور قصيرة، والمساحة دي
+        # كانت بتتخصم من الجدول اللي تحته مباشرة.
+        info_inner.pack(fill="x", padx=16, pady=8)
 
         # 5. التعديل هنا: محاذاة النص لليمين (anchor="e")
         ctk.CTkLabel(
@@ -278,7 +281,7 @@ class NuwairyPage(LegacyInquiryPage):
             anchor="e",  # التعديل هنا لليمين
             wraplength=900
         )
-        self.lbl_branch_info.pack(anchor="e", pady=(6, 0))
+        self.lbl_branch_info.pack(anchor="e", pady=(2, 0))
 
         # =========================
         # Results (Excel-like Sheet) + Toolbar
@@ -335,40 +338,52 @@ class NuwairyPage(LegacyInquiryPage):
         self.nuwairy_load_branches()
 
     def _init_nuwairy_sheet(self, parent):
+        """
+        جدول الكشف: خط مقروء، صفوف أعلى، رأس ثابت، تخطيط صفوف، وأعمدة على
+        مقاس المساحة الفعلية بدل قايمة عروض ثابتة (كانت 1860px في ~970px).
+
+        كل الأعمدة الحداشر بتفضل معروضة. النص الطويل بيتقص بـ«…» في نسخة العرض
+        بس — `self._sheet_rows` بيفضل كامل للتصدير.
+        """
+        from tkinter import font as tkfont
+
+        self._cell_font = tkfont.Font(family="Segoe UI", size=11)
         self.sheet = Sheet(
             parent,
             show_x_scrollbar=True,
             show_y_scrollbar=True,
             show_row_index=False,
             show_top_left=False,
-            align="e",  # 👈 التعديل الأول: محاذاة البيانات لليمين
-            header_align="e",  # 👈 التعديل الثاني: محاذاة العناوين لليمين
-            height=450,
+            show_header=True,
+            align="e",
+            header_align="e",
+            font=("Segoe UI", 11, "normal"),
+            header_font=("Segoe UI", 11, "bold"),
+            default_row_height=30,
+            default_header_height=32,
+            height=120,
             width=900,
             outline_thickness=1,
             outline_color="#E6E8EB",
-            grid_color="#E5E7EB",
+            grid_color="#EDEFF1",
+            table_bg="#FFFFFF",
+            table_fg="#111827",
+            header_bg="#F3F6F4",
+            header_fg="#0B3D2C",
+            header_grid_fg="#DDE3E0",
             selected_cells_bg="#DDEFE8",
             selected_cells_fg="#111827",
+            tooltip_hover_delay=400,
         )
 
-        # الهيدر لازم يطابق عدد عناصر الصف = 11
-        headers = [
-            "التاريخ",
-            "البيان",
-            "دائن",
-            "مدين",
-            "الرصيد",
-            "اسم الحركة",
-            "الحساب الرئيسي",
-            "الحساب الفرعي",
-            "رقم النمارة",
-            "كود المستند",   # ncod2 — الكود اللي بيتحول لاسم المستند
-            "نوع المستند",   # الاسم المقروء للمستند
-        ]
-        self.sheet.headers(headers)
+        self.sheet.headers([column.title for column in statement_table.COLUMNS])
+        self._sheet_widths = list(statement_table.widths_for(900).widths)
+        self.sheet.set_column_widths(self._sheet_widths)
+        self._apply_sheet_alignment()
+        self._hover_row = None
 
-        self.sheet.set_column_widths([120, 460, 130, 130, 150, 180, 170, 140, 90, 90, 200])
+        self.sheet.bind("<Configure>", self._on_sheet_resize, add="+")
+        self.sheet.bind("<Motion>", self._on_sheet_hover, add="+")
 
         # سطر الحقيقة تحت الجدول: عدد الحركات والإجماليات والرصيد الختامي.
         # مفيش سقف صامت: لو الكشف أطول من المعروض، السطر بيقولها بالأرقام.
@@ -381,6 +396,78 @@ class NuwairyPage(LegacyInquiryPage):
         self._sheet_rows = []
 
         self.sheet.pack(fill="both", expand=True)
+
+    def _apply_sheet_alignment(self):
+        """محاذاة لكل عمود بدل `align="e"` واحد على كل حاجة."""
+        right = {index: "e" for index in statement_table.RIGHT_ALIGNED}
+        center = {index: "center" for index in statement_table.CENTER_ALIGNED}
+        if right:
+            self.sheet.align_columns(right, align_header=True)
+        if center:
+            self.sheet.align_columns(center, align_header=True)
+
+    def _on_sheet_resize(self, event=None):
+        """
+        الأعمدة بتتحسب من عرض الجدول الفعلي، مش من رقم ثابت.
+
+        لو المساحة أقل من الحد الأدنى لكل الأعمدة، السكرول الأفقي بيرجع —
+        وده أصدق من ضغط النص لحد ما يبقى مش مقروء.
+        """
+        width = getattr(event, "width", None) or self.sheet.winfo_width()
+        try:
+            width = int(width)
+        except (TypeError, ValueError):
+            return
+        if width < 200:
+            return
+        layout = statement_table.widths_for(width - 18)  # هامش السكرول الرأسي
+        if list(layout.widths) == getattr(self, "_sheet_widths", None):
+            return
+        self._sheet_widths = list(layout.widths)
+        self.sheet.set_column_widths(self._sheet_widths)
+        self._redraw_sheet_rows()
+
+    def _redraw_sheet_rows(self):
+        """يعيد رسم نسخة العرض بنفس الصفوف الكاملة بعد تغيّر عرض الأعمدة."""
+        rows = getattr(self, "_sheet_rows", None)
+        if not rows:
+            return
+        self._paint_sheet(rows)
+
+    def _paint_sheet(self, rows):
+        """نسخة العرض + تخطيط الصفوف + الصف تحت المؤشر."""
+        display = statement_table.display_rows(
+            rows, getattr(self, "_sheet_widths", []), self._cell_font.measure
+        )
+        self.sheet.set_sheet_data(display, reset_col_positions=False, reset_row_positions=True)
+        self._apply_zebra(len(display))
+        self._hover_row = None
+
+    def _apply_zebra(self, count):
+        """صف بإتنين بلون فاتح — عشان العين تتابع سطر طويل من غير ما تتوه."""
+        self.sheet.dehighlight_rows("all")
+        if count > 1:
+            self.sheet.highlight_rows(
+                range(1, count, 2), bg="#F7F9FA", highlight_index=False, redraw=False
+            )
+
+    def _on_sheet_hover(self, event=None):
+        """الصف اللي تحت المؤشر بيفضل مميّز، وبيرجع للتخطيط لما نسيب الصف."""
+        try:
+            row = self.sheet.identify_row(event)
+        except Exception:
+            return
+        if row == self._hover_row:
+            return
+        previous, self._hover_row = self._hover_row, row
+        if isinstance(previous, int) and previous >= 0:
+            if previous % 2 == 1:
+                self.sheet.highlight_rows(previous, bg="#F7F9FA", highlight_index=False, redraw=False)
+            else:
+                self.sheet.dehighlight_rows([previous], redraw=False)
+        if isinstance(row, int) and row >= 0:
+            self.sheet.highlight_rows(row, bg="#EAF4EE", highlight_index=False, redraw=False)
+        self.sheet.redraw()
 
     def nuwairy_fetch_accounts(self, event=None):
 
@@ -834,8 +921,7 @@ class NuwairyPage(LegacyInquiryPage):
             display_rows = rows
             self._sheet_rows = display_rows
             self._timing_rows = len(display_rows)
-            self.after(0, lambda d=display_rows: self.sheet.set_sheet_data(
-                d, reset_col_positions=False, reset_row_positions=True))
+            self.after(0, lambda d=display_rows: self._paint_sheet(d))
 
             # سطر واحد تحت الجدول: الإجماليات على الكشف كامل، والفلتر بيضيف
             # «معروض X من Y» جنبه من غير ما يغيّر الأرقام.

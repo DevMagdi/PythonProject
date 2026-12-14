@@ -21,6 +21,29 @@ def read(name):
         return handle.read()
 
 
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def statement_headers():
+    """
+    عناوين أعمدة الكشف من مصدرها الوحيد: `gui/statement_table.py`.
+
+    العناوين اتقالت من `nuwairy` لملف `statement_table` عشان العروض والمحاذاة
+    والقص كلهم يبقوا على نفس القايمة. الاختبار بيتابع نفس القايمة، مش نص قديم.
+    """
+    import ast
+
+    with open(os.path.join(ROOT, "gui", "statement_table.py"), encoding="utf-8") as handle:
+        tree = ast.parse(handle.read())
+    titles = []
+    for node in ast.walk(tree):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                and node.func.id == "Column" and node.args
+                and isinstance(node.args[0], ast.Constant)):
+            titles.append(node.args[0].value)
+    return titles
+
+
 class TestGeneralAccountsHasNoBalance:
     source = read("gl_inquiry.py")
 
@@ -63,10 +86,11 @@ class TestStatementShowsDocumentCode:
     source = read("nuwairy.py")
 
     def test_sheet_has_a_document_code_column(self):
-        assert "كود المستند" in self.source
-        headers_block = self.source.split("headers = [", 1)[1].split("]", 1)[0]
-        assert "كود المستند" in headers_block
-        assert "رقم النمارة" in headers_block
+        headers = statement_headers()
+        assert "كود المستند" in headers
+        assert "رقم النمارة" in headers
+        # والعمود موجود فعلاً في هيدر الشيت (الشيت بياخد العناوين من نفس القايمة)
+        assert "self.sheet.headers([column.title for column in statement_table.COLUMNS])" in self.source
 
     def test_row_carries_the_code_next_to_the_document_number(self):
         row_block = self.source.split("item['nseq'],", 1)[1].split("])", 1)[0]
@@ -105,29 +129,24 @@ class TestStatementColumnsAreAligned:
     def _parts(self):
         import ast
 
+        headers = statement_headers()
         tree = ast.parse(read("nuwairy.py"))
-        headers = row = widths = None
+        row = None
         for node in ast.walk(tree):
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name) and target.id == "headers" and isinstance(node.value, ast.List):
-                        headers = [ast.literal_eval(element) for element in node.value.elts]
             if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                     and node.func.attr == "append" and isinstance(node.func.value, ast.Name)
                     and node.func.value.id == "rows" and node.args and isinstance(node.args[0], ast.List)):
                 row = node.args[0].elts
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "set_column_widths"):
-                widths = node.args[0]
-        return headers, row, widths
+        return headers, row
 
     def test_header_row_and_width_counts_match(self):
-        headers, row, widths = self._parts()
-        assert headers and row and widths is not None
-        assert len(headers) == len(row) == len(widths.elts)
+        headers, row = self._parts()
+        assert headers and row
+        # عدد الأعمدة = عدد العناوين = عدد قيم كل صف، والعروض بتتحسب من نفس القايمة
+        assert len(headers) == len(row)
 
     def test_document_code_sits_right_after_the_document_number(self):
-        headers, row, _widths = self._parts()
+        headers, row = self._parts()
         assert headers.index("كود المستند") == headers.index("رقم النمارة") + 1
         import ast
 
