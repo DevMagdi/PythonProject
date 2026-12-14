@@ -374,6 +374,11 @@ class NuwairyPage(LegacyInquiryPage):
             selected_cells_bg="#DDEFE8",
             selected_cells_fg="#111827",
             tooltip_hover_delay=400,
+            # tksheet بيخفي السكرول الأفقي لما العرض الكلي يبقى أصغر من
+            # (المساحة - empty_horizontal)، والافتراضي 50px فكان بيسيب السكرول
+            # ظاهر على الفاضي. صفر معناه: احسب على العرض الحقيقي بس.
+            empty_horizontal=0,
+            empty_vertical=0,
         )
 
         self.sheet.headers([column.title for column in statement_table.COLUMNS])
@@ -422,7 +427,7 @@ class NuwairyPage(LegacyInquiryPage):
             return
         # هامش السكرول الرأسي والحدود: من غيره سطر واحد زيادة بيرجّع
         # السكرول الأفقي حتى لو الأعمدة مفروض إنها مناسبة.
-        layout = statement_table.widths_for(width - 30)
+        layout = statement_table.widths_for(width - 22)  # هامش السكرول الرأسي
         if list(layout.widths) == getattr(self, "_sheet_widths", None):
             return
         self._sheet_widths = list(layout.widths)
