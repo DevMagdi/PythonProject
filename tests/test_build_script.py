@@ -17,6 +17,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 # يفشل لو حد زوّد راية أو شالها أو غيّر ترتيبها، لأن ده تغيير في شكل البناء.
 EXPECTED_ARGV = [
     "--standalone",
+    "--report=build-report.xml",
     "--windows-console-mode=disable",
     "--windows-icon-from-ico=logo.ico",
     "--enable-plugin=tk-inter",
