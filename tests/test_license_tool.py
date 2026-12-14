@@ -80,7 +80,6 @@ def _args(tool, private, tmp_path, **overrides):
         "expires": (datetime.date.today() + datetime.timedelta(days=30)).isoformat(),
         "issued": None,
         "license_id": None,
-        "machine": None,
         "out": str(tmp_path / "fgs_license.json"),
     }
     values.update(overrides)
@@ -138,7 +137,6 @@ def test_the_cli_runs_end_to_end(tool, tmp_path, capsys):
     assert tool.main(["verify", out, "--private-key", private,
                       "--expect-client-id", "OTHER-BANK"]) == 1
     assert tool.main(["self-test"]) == 0
-    assert tool.main(["machine-id"]) in (0, 1)
 
 
 def test_write_public_key_updates_the_module(tool, tmp_path, monkeypatch):

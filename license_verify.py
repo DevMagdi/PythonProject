@@ -55,7 +55,6 @@ MESSAGES = {
     "bad_format": "ملف الترخيص مش سليم.",
     "no_key": "النسخة دي مش متظبطة بمفتاح ترخيص.",
     "bad_signature": "ملف الترخيص مش سليم (التوقيع مش مطابق).",
-    "wrong_machine": "الترخيص ده مش بتاع الجهاز ده.",
     "expired": "الترخيص انتهت صلاحيته.",
     "clock_rollback": "تاريخ الجهاز أقدم من تاريخ آخر تعديل لملف الترخيص على الشير.",
 }
@@ -217,7 +216,6 @@ class LicenseStatus:
             "client": self.client,
             "client_id": self.client_id,
             "license_id": self.license_id,
-            "mid": "",
             "key_str": "",
         }
 
@@ -266,45 +264,6 @@ def license_path():
     if share:
         return os.path.join(os.path.dirname(os.path.abspath(share)), LICENSE_FILE_NAME)
     return os.path.join(install_dir(), LICENSE_FILE_NAME)
-
-
-def machine_identity():
-    """
-    (بصمة الجهاز, مصدرها).
-
-    المصدر واحد من اتنين بس:
-
-    - ``"registry"``: ``MachineGuid`` من ريجستري ويندوز. دي البصمة الحقيقية،
-      وهي اللي الترخيص بيتربط بيها.
-    - ``"none"``: مش قادرين نقراها — النظام مش ويندوز، المفتاح مش موجود،
-      صلاحيات ممنوعة، أو القيمة فاضية.
-
-    **مفيش بديل بالاسم (hostname).** الاسم بيتغيّر، ومابيطابقش بصمة اترخيص
-    اتبنى على ``MachineGuid``، فاستخدامه كان بيقفل أجهزة سليمة. و«مش قادر
-    أقرا البصمة» مش دليل إن الجهاز غلط — دول حاجتين مختلفتين، والفرق بينهم
-    متثبت في ``tests/test_license_machine.py``.
-    """
-    try:
-        import winreg
-
-        with winreg.OpenKey(
-            winreg.HKEY_LOCAL_MACHINE,
-            r"SOFTWARE\Microsoft\Cryptography",
-            0,
-            winreg.KEY_READ | getattr(winreg, "KEY_WOW64_64KEY", 0),
-        ) as key:
-            value, _kind = winreg.QueryValueEx(key, "MachineGuid")
-        value = str(value or "").strip()
-        if value:
-            return value, "registry"
-    except Exception:
-        pass
-    return "", "none"
-
-
-def machine_id():
-    """بصمة الجهاز الحالية، أو ``""`` لو مش مقروءة. (للأدوات والإصدار.)"""
-    return machine_identity()[0]
 
 
 # ==========================================================================
@@ -473,7 +432,7 @@ def _file_anchor(path):
 # ==========================================================================
 # الفحص
 # ==========================================================================
-def _evaluate(document, path, moment, public_key, machine, anchor, source="share"):
+def _evaluate(document, path, moment, public_key, anchor, source="share"):
     """
     فحص مستند اتقرأ فعلاً: صيغة → توقيع → ربط الجهاز → الساعة → الانتهاء.
 
@@ -506,28 +465,6 @@ def _evaluate(document, path, moment, public_key, machine, anchor, source="share
                              license_id=license_id, detail="التوقيع مش مطابق للمحتوى",
                              path=path, source=source)
 
-    # الربط بالجهاز: بيمنع بس لما نكون **عارفين** إن الجهاز مختلف.
-    # «مش قادر أقرا البصمة» مش سبب لقفل ترخيص سليم — كده أي عطل في قراءة
-    # الريجستري كان بيقفل البنك كله. البصمة البديلة بالاسم اتشالت خلاص.
-    bound_machine = str(payload.get("machine") or "").strip()
-    machine_note = ""
-    if bound_machine:
-        if machine is not None:
-            local_machine, identity_source = str(machine).strip(), "explicit"
-        else:
-            local_machine, identity_source = machine_identity()
-        if identity_source == "none" or not local_machine:
-            machine_note = (
-                f"بصمة الجهاز مش مقروءة على النظام ده، فمقارنتها بـ {bound_machine} "
-                "ماحصلتش. الترخيص مفتوح."
-            )
-        elif local_machine.casefold() != bound_machine.casefold():
-            return LicenseStatus(
-                False, "wrong_machine", client=client, expires=expires, license_id=license_id,
-                detail=f"الترخيص مربوط بـ {bound_machine} والجهاز ده {local_machine}",
-                path=path, source=source,
-            )
-
     # الساعة الأول: لو ساعة الجهاز ورا تاريخ الملف على الشير، فحص الانتهاء
     # نفسه مالوش معنى — العميل بيقدر يرجّع ساعته ويخلّي ترخيص منتهي يبان سليم.
     if anchor is not None:
@@ -552,11 +489,10 @@ def _evaluate(document, path, moment, public_key, machine, anchor, source="share
                              detail=f"انتهى في {expires.isoformat()}", path=path, source=source)
 
     return LicenseStatus(True, "ok", client=client, expires=expires, path=path,
-                         license_id=license_id, client_id=client_id, source=source,
-                         detail=machine_note)
+                         license_id=license_id, client_id=client_id, source=source)
 
 
-def check_license(path=None, now=None, public_key=None, machine=None, timeout=None):
+def check_license(path=None, now=None, public_key=None, timeout=None):
     """
     الفحص الكامل اللي البرنامج بيعمله عند الفتح.
 
@@ -564,7 +500,7 @@ def check_license(path=None, now=None, public_key=None, machine=None, timeout=No
     مش متاح أو الملف ناقص أو مش سليم، البرنامج بيقفل فوراً. مفيش نسخة محفوظة
     على الجهاز — يعني مفيش حاجة محلية حد يقدر يعدّلها.
 
-    ``path`` و``public_key`` و``machine`` و``timeout`` بيتحطّوا في الاختبارات
+    ``path`` و``public_key`` و``timeout`` بيتحطّوا في الاختبارات
     والأدوات بس.
     """
     path = path or license_path()
@@ -589,7 +525,7 @@ def check_license(path=None, now=None, public_key=None, machine=None, timeout=No
     except ValueError as exc:
         return LicenseStatus(False, "bad_format", detail=str(exc), path=path)
 
-    return _evaluate(document, path, moment, public_key, machine, _file_anchor(path))
+    return _evaluate(document, path, moment, public_key, _file_anchor(path))
 
 
 def describe(status):
