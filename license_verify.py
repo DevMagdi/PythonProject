@@ -44,6 +44,9 @@ SHARE_READ_TIMEOUT = 2.0
 # شهور أو سنين، مش ساعات.
 CLOCK_TOLERANCE = datetime.timedelta(hours=24)
 
+# تاريخ تعديل أقدم من كده مستحيل لملف ترخيص حقيقي، فبيتجاهل كمرجع.
+ANCHOR_FLOOR = datetime.datetime(2000, 1, 1, tzinfo=datetime.timezone.utc)
+
 MESSAGES = {
     "ok": "الترخيص ساري.",
     "missing": "مفيش ملف ترخيص في المكان المتوقع.",
@@ -265,12 +268,21 @@ def license_path():
     return os.path.join(install_dir(), LICENSE_FILE_NAME)
 
 
-def machine_id():
+def machine_identity():
     """
-    بصمة الجهاز اللي ممكن الترخيص يتربط بيها (اختياري).
+    (بصمة الجهاز, مصدرها).
 
-    على ويندوز: MachineGuid من الريجستري (مش محتاج صلاحيات). على سيتركس دي
-    بصمة السيرفر — نفسها لكل الجلسات عليه، وده مقصود.
+    المصدر واحد من اتنين بس:
+
+    - ``"registry"``: ``MachineGuid`` من ريجستري ويندوز. دي البصمة الحقيقية،
+      وهي اللي الترخيص بيتربط بيها.
+    - ``"none"``: مش قادرين نقراها — النظام مش ويندوز، المفتاح مش موجود،
+      صلاحيات ممنوعة، أو القيمة فاضية.
+
+    **مفيش بديل بالاسم (hostname).** الاسم بيتغيّر، ومابيطابقش بصمة اترخيص
+    اتبنى على ``MachineGuid``، فاستخدامه كان بيقفل أجهزة سليمة. و«مش قادر
+    أقرا البصمة» مش دليل إن الجهاز غلط — دول حاجتين مختلفتين، والفرق بينهم
+    متثبت في ``tests/test_license_machine.py``.
     """
     try:
         import winreg
@@ -284,18 +296,15 @@ def machine_id():
             value, _kind = winreg.QueryValueEx(key, "MachineGuid")
         value = str(value or "").strip()
         if value:
-            return value
+            return value, "registry"
     except Exception:
         pass
-    try:
-        import platform
+    return "", "none"
 
-        node = str(platform.node() or "").strip()
-        if node:
-            return node
-    except Exception:
-        pass
-    return ""
+
+def machine_id():
+    """بصمة الجهاز الحالية، أو ``""`` لو مش مقروءة. (للأدوات والإصدار.)"""
+    return machine_identity()[0]
 
 
 # ==========================================================================
@@ -446,8 +455,19 @@ def _file_anchor(path):
     try:
         stamp = os.path.getmtime(path)
     except OSError:
+        # مش قادرين نقرا التاريخ (صلاحيات، شير بيسقط في نص القراءة، نظام ملفات
+        # مش بيدعمه): بنتجاهل المرجع ونكمل بفحص الانتهاء بس. غياب المرجع مش
+        # سبب لقفل عميل سليم.
         return None
-    return datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc)
+    try:
+        moment = datetime.datetime.fromtimestamp(stamp, datetime.timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+    if moment < ANCHOR_FLOOR:
+        # تاريخ مستحيل (1970، أو قيمة صفر) — ده ملف اتنسخ بأداة بايظة،
+        # مش دليل على عبث. بنتجاهله.
+        return None
+    return moment
 
 
 # ==========================================================================
@@ -486,13 +506,25 @@ def _evaluate(document, path, moment, public_key, machine, anchor, source="share
                              license_id=license_id, detail="التوقيع مش مطابق للمحتوى",
                              path=path, source=source)
 
+    # الربط بالجهاز: بيمنع بس لما نكون **عارفين** إن الجهاز مختلف.
+    # «مش قادر أقرا البصمة» مش سبب لقفل ترخيص سليم — كده أي عطل في قراءة
+    # الريجستري كان بيقفل البنك كله. البصمة البديلة بالاسم اتشالت خلاص.
     bound_machine = str(payload.get("machine") or "").strip()
+    machine_note = ""
     if bound_machine:
-        local_machine = machine if machine is not None else machine_id()
-        if not local_machine or local_machine.casefold() != bound_machine.casefold():
+        if machine is not None:
+            local_machine, identity_source = str(machine).strip(), "explicit"
+        else:
+            local_machine, identity_source = machine_identity()
+        if identity_source == "none" or not local_machine:
+            machine_note = (
+                f"بصمة الجهاز مش مقروءة على النظام ده، فمقارنتها بـ {bound_machine} "
+                "ماحصلتش. الترخيص مفتوح."
+            )
+        elif local_machine.casefold() != bound_machine.casefold():
             return LicenseStatus(
                 False, "wrong_machine", client=client, expires=expires, license_id=license_id,
-                detail=f"الترخيص مربوط بـ {bound_machine} والجهاز ده {local_machine or 'مش معروف'}",
+                detail=f"الترخيص مربوط بـ {bound_machine} والجهاز ده {local_machine}",
                 path=path, source=source,
             )
 
@@ -520,7 +552,8 @@ def _evaluate(document, path, moment, public_key, machine, anchor, source="share
                              detail=f"انتهى في {expires.isoformat()}", path=path, source=source)
 
     return LicenseStatus(True, "ok", client=client, expires=expires, path=path,
-                         license_id=license_id, client_id=client_id, source=source)
+                         license_id=license_id, client_id=client_id, source=source,
+                         detail=machine_note)
 
 
 def check_license(path=None, now=None, public_key=None, machine=None, timeout=None):
