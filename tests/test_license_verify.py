@@ -9,6 +9,7 @@
 import base64
 import datetime
 import json
+import os
 import pathlib
 import time
 
@@ -33,15 +34,23 @@ def _document(which="good", payload=None, signature=None):
     }
 
 
-def _write(tmp_path, which="good", payload=None, signature=None, name="fgs_license.json", text=None):
+def _write(tmp_path, which="good", payload=None, signature=None, name="fgs_license.json", text=None,
+           mtime=None):
     path = tmp_path / name
     if text is None:
         text = json.dumps(_document(which, payload, signature), ensure_ascii=False, indent=2)
     path.write_text(text, encoding="utf-8")
+    _stamp(path, NOW if mtime is None else mtime)
     return str(path)
 
 
-def _check(tmp_path, which="good", now=NOW, use_cache=False, **kwargs):
+def _stamp(path, moment):
+    """تاريخ آخر تعديل الملف على الشير — ده المرجع اللي بنقارن بيه الساعة."""
+    stamp = moment.timestamp()
+    os.utime(path, (stamp, stamp))
+
+
+def _check(tmp_path, which="good", now=NOW, mtime=None, **kwargs):
     path = kwargs.pop("path", None)
     if path is None:
         path = _write(
@@ -49,16 +58,10 @@ def _check(tmp_path, which="good", now=NOW, use_cache=False, **kwargs):
             payload=kwargs.pop("payload", None),
             signature=kwargs.pop("signature", None),
             text=kwargs.pop("text", None),
+            mtime=now if mtime is None else mtime,
         )
     kwargs.setdefault("public_key", PUBLIC)
-    return license_verify.check_license(
-        path=path,
-        now=now,
-        state_file=str(tmp_path / "state.txt"),
-        cache_file=str(tmp_path / "cache.json"),
-        use_cache=use_cache,
-        **kwargs,
-    )
+    return license_verify.check_license(path=path, now=now, **kwargs)
 
 
 # --------------------------------------------------------------------------
@@ -81,7 +84,8 @@ def test_a_licence_expiring_today_still_opens(tmp_path):
 
 
 def test_a_licence_expiring_tomorrow_opens(tmp_path):
-    status = _check(tmp_path, now=NOW - datetime.timedelta(days=1))
+    status = _check(tmp_path, now=NOW - datetime.timedelta(days=1),
+                    mtime=NOW - datetime.timedelta(days=1))
     assert status.ok, status
 
 
@@ -132,8 +136,6 @@ def test_the_day_after_expiry_is_blocked(tmp_path):
 def test_a_missing_file_is_blocked(tmp_path):
     status = license_verify.check_license(
         path=str(tmp_path / "nothing.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=False,
     )
     assert not status.ok and status.reason == "missing"
 
@@ -151,8 +153,6 @@ def test_a_missing_file_is_blocked(tmp_path):
 def test_a_malformed_file_is_blocked(tmp_path, text):
     status = license_verify.check_license(
         path=_write(tmp_path, text=text), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=False,
     )
     assert not status.ok
     assert status.reason == "bad_format"
@@ -170,8 +170,6 @@ def test_a_payload_with_broken_fields_is_blocked(tmp_path, change):
     payload.update(change)
     status = license_verify.check_license(
         path=_write(tmp_path, payload=payload), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=False,
     )
     assert not status.ok and status.reason == "bad_format"
 
@@ -181,8 +179,6 @@ def test_a_tampered_expiry_is_blocked(tmp_path):
     payload["expires"] = "2099-12-31"
     status = license_verify.check_license(
         path=_write(tmp_path, payload=payload), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=False,
     )
     assert not status.ok and status.reason == "bad_signature"
 
@@ -192,8 +188,7 @@ def test_one_flipped_byte_in_the_signature_is_blocked(tmp_path):
     signature[10] ^= 0x01
     status = license_verify.check_license(
         path=_write(tmp_path, signature=base64.b64encode(bytes(signature)).decode()),
-        now=NOW, public_key=PUBLIC, state_file=str(tmp_path / "state.txt"),
-        cache_file=str(tmp_path / "cache.json"), use_cache=False,
+        now=NOW, public_key=PUBLIC,
     )
     assert not status.ok and status.reason == "bad_signature"
 
@@ -203,8 +198,7 @@ def test_one_flipped_byte_in_the_payload_text_is_blocked(tmp_path):
     assert "2027-12-31" in text
     status = license_verify.check_license(
         path=_write(tmp_path, text=text.replace("2027-12-31", "2027-12-30")),
-        now=NOW, public_key=PUBLIC, state_file=str(tmp_path / "state.txt"),
-        cache_file=str(tmp_path / "cache.json"), use_cache=False,
+        now=NOW, public_key=PUBLIC,
     )
     assert not status.ok and status.reason == "bad_signature"
 
@@ -227,8 +221,6 @@ def test_a_bound_licence_with_no_local_machine_id_is_blocked(tmp_path):
 def test_a_build_without_a_public_key_is_blocked(tmp_path):
     status = license_verify.check_license(
         path=_write(tmp_path), now=NOW, public_key=None,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=False,
     )
     assert not status.ok and status.reason == "no_key"
 
@@ -248,172 +240,75 @@ def test_load_public_key_reads_the_shipped_key(monkeypatch):
 
 
 # --------------------------------------------------------------------------
-# الساعة وملف الحالة
+# الساعة — المرجع تاريخ آخر تعديل لملف الترخيص على الشير
 # --------------------------------------------------------------------------
-def test_a_clock_rollback_beyond_the_tolerance_is_blocked(tmp_path):
-    (tmp_path / "state.txt").write_text("2026-12-14", encoding="utf-8")
-    status = _check(tmp_path, now=NOW - datetime.timedelta(days=10))
-    assert not status.ok and status.reason == "clock_rollback"
+def test_the_tolerance_is_one_day():
+    assert license_verify.CLOCK_TOLERANCE == datetime.timedelta(hours=24)
+
+
+def test_a_clock_behind_the_licence_file_time_is_blocked(tmp_path):
+    """ساعة الجهاز ورا تاريخ الملف بأكتر من يوم → قفل."""
+    status = _check(tmp_path, now=NOW - datetime.timedelta(days=10), mtime=NOW)
+    assert not status.ok and status.reason == "clock_rollback", status
+    assert "clock_rollback" in [status.reason]
 
 
 def test_a_small_clock_difference_is_ignored(tmp_path):
-    (tmp_path / "state.txt").write_text("2026-12-14", encoding="utf-8")
-    status = _check(tmp_path, now=NOW - datetime.timedelta(days=2))
+    """فرق ساعات قليلة (ساعة مش متزامنة) مش سبب لقفل عميل سليم."""
+    status = _check(tmp_path, now=NOW - datetime.timedelta(hours=6), mtime=NOW)
     assert status.ok, status
 
 
-def test_a_corrupt_state_file_does_not_block_a_valid_licence(tmp_path):
-    (tmp_path / "state.txt").write_text("مش تاريخ", encoding="utf-8")
-    assert _check(tmp_path).ok
+def test_the_rollback_message_points_at_the_file_time(tmp_path):
+    status = _check(tmp_path, now=NOW - datetime.timedelta(days=10), mtime=NOW)
+    assert "2026-12-14" in status.detail
 
 
-def test_the_state_file_advances_after_a_successful_check(tmp_path):
-    _check(tmp_path)
-    data = json.loads((tmp_path / "state.txt").read_text(encoding="utf-8"))
-    assert data["highest_seen"] == "2026-12-14"
-    assert data["last_verified"].startswith("2026-12-14T12:00")
+def test_a_licence_copied_to_the_share_after_its_expiry_is_blocked(tmp_path):
+    """
+    ترخيص منتهي اتنسخ على الشير النهاردة: تاريخ الملف بقى النهاردة،
+    فالانتهاء بيتقارن بتاريخ الملف مش بس بساعة الجهاز.
+    """
+    path = _write(tmp_path, "expired", mtime=NOW)
+    status = license_verify.check_license(path=path, now=NOW, public_key=PUBLIC)
+    assert not status.ok and status.reason == "expired", status
+    assert "بعد تاريخ الانتهاء" in status.detail
 
 
-def test_an_old_state_file_with_a_plain_date_still_works(tmp_path):
-    (tmp_path / "state.txt").write_text("2026-12-14", encoding="utf-8")
-    assert _check(tmp_path).ok
-
-
-def test_an_unwritable_state_path_does_not_block(tmp_path):
-    blocker = tmp_path / "blocker"
-    blocker.write_text("x", encoding="utf-8")
-    status = license_verify.check_license(
-        path=_write(tmp_path), now=NOW, public_key=PUBLIC,
-        state_file=str(blocker / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=False,
-    )
-    assert status.ok, status
+def test_an_expired_licence_is_blocked_even_with_a_correct_clock(tmp_path):
+    status = _check(tmp_path, "expired", now=NOW, mtime=NOW - datetime.timedelta(days=30))
+    assert not status.ok and status.reason == "expired", status
 
 
 # --------------------------------------------------------------------------
-# الشير: الحالات اللي اتطلبت صريحة
+# مفيش حالة محلية خالص
 # --------------------------------------------------------------------------
-def _good_with_cache(tmp_path):
-    assert _check(tmp_path, use_cache=True).ok
-    assert (tmp_path / "cache.json").is_file()
-    return str(tmp_path / "gone.json")
+def test_there_is_no_local_state_file_any_more():
+    for name in ("state_path", "cache_path", "OFFLINE_GRACE", "_read_cached", "_write_cache"):
+        assert not hasattr(license_verify, name), name
 
 
-def test_share_unreachable_with_a_cached_licence_opens(tmp_path):
-    missing = _good_with_cache(tmp_path)
-    status = license_verify.check_license(
-        path=missing, now=NOW, public_key=PUBLIC, state_file=str(tmp_path / "state.txt"),
-        cache_file=str(tmp_path / "cache.json"), use_cache=True,
-    )
-    assert status.ok, status
-    assert status.reason == "ok_cached"
-    assert status.source == "cache"
-    assert status.expires_text == "2027-12-31"
-
-
-def test_share_unreachable_without_a_cache_is_blocked(tmp_path):
+def test_the_share_being_unreachable_blocks_immediately(tmp_path):
     status = license_verify.check_license(
         path=str(tmp_path / "nofolder" / "fgs_license.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
     )
-    assert not status.ok and status.reason == "unreachable"
+    assert not status.ok and status.reason == "unreachable", status
 
 
-def test_a_missing_file_with_a_cached_licence_opens(tmp_path):
-    missing = _good_with_cache(tmp_path)
-    status = license_verify.check_license(
-        path=missing, now=NOW, public_key=PUBLIC, state_file=str(tmp_path / "state.txt"),
-        cache_file=str(tmp_path / "cache.json"), use_cache=True,
-    )
-    assert status.ok and status.reason == "ok_cached"
-
-
-def test_a_missing_file_with_an_expired_cache_is_blocked(tmp_path):
-    _good_with_cache(tmp_path)
-    later = datetime.datetime(2028, 6, 1, tzinfo=UTC)
-    status = license_verify.check_license(
-        path=str(tmp_path / "gone.json"), now=later, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
-    )
-    assert not status.ok
-
-
-def test_a_readable_but_expired_licence_does_not_fall_back_to_the_cache(tmp_path):
-    _good_with_cache(tmp_path)
-    later = datetime.datetime(2028, 6, 1, tzinfo=UTC)
-    status = license_verify.check_license(
-        path=_write(tmp_path), now=later, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
-    )
-    assert not status.ok and status.reason == "expired"
-
-
-def test_a_tampered_cache_is_not_used(tmp_path):
-    _good_with_cache(tmp_path)
-    cache = json.loads((tmp_path / "cache.json").read_text(encoding="utf-8"))
-    cache["payload"]["expires"] = "2099-12-31"
-    (tmp_path / "cache.json").write_text(json.dumps(cache), encoding="utf-8")
+def test_a_missing_file_blocks_immediately(tmp_path):
     status = license_verify.check_license(
         path=str(tmp_path / "gone.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
     )
-    assert not status.ok and status.reason == "missing"
+    assert not status.ok and status.reason == "missing", status
 
 
-def test_the_offline_grace_is_72_hours():
-    assert license_verify.OFFLINE_GRACE == datetime.timedelta(hours=72)
-
-
-def test_a_cached_licence_inside_the_grace_window_opens(tmp_path):
-    assert _check(tmp_path, use_cache=True, now=NOW - datetime.timedelta(hours=71)).ok
-    status = license_verify.check_license(
-        path=str(tmp_path / "gone.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
-    )
-    assert status.ok and status.reason == "ok_cached", status
-
-
-def test_a_cached_licence_older_than_the_grace_window_is_blocked(tmp_path):
-    assert _check(tmp_path, use_cache=True, now=NOW - datetime.timedelta(hours=73)).ok
-    status = license_verify.check_license(
-        path=str(tmp_path / "gone.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
-    )
-    assert not status.ok and status.reason == "grace_expired"
-
-
-def test_a_cache_without_a_verification_time_is_blocked(tmp_path):
-    _good_with_cache(tmp_path)
-    cache = json.loads((tmp_path / "cache.json").read_text(encoding="utf-8"))
-    cache.pop("verified_at", None)
-    (tmp_path / "cache.json").write_text(json.dumps(cache), encoding="utf-8")
-    (tmp_path / "state.txt").unlink()
-    status = license_verify.check_license(
-        path=str(tmp_path / "gone.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
-    )
-    assert not status.ok and status.reason == "grace_expired"
-
-
-def test_editing_the_cache_timestamp_forward_does_not_extend_the_grace(tmp_path):
-    old = NOW - datetime.timedelta(hours=73)
-    assert _check(tmp_path, use_cache=True, now=old).ok
-    cache = json.loads((tmp_path / "cache.json").read_text(encoding="utf-8"))
-    cache["verified_at"] = NOW.isoformat()
-    (tmp_path / "cache.json").write_text(json.dumps(cache), encoding="utf-8")
-    status = license_verify.check_license(
-        path=str(tmp_path / "gone.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True,
-    )
-    assert not status.ok and status.reason == "grace_expired"
+def test_nothing_is_written_next_to_the_licence(tmp_path):
+    """الفحص مابيكتبش أي ملف — لا حالة ولا كاش ولا لوج."""
+    path = _write(tmp_path)
+    before = sorted(p.name for p in tmp_path.iterdir())
+    assert license_verify.check_license(path=path, now=NOW, public_key=PUBLIC).ok
+    after = sorted(p.name for p in tmp_path.iterdir())
+    assert before == after
 
 
 def test_a_slow_share_gives_up_after_the_timeout(tmp_path, monkeypatch):
@@ -424,9 +319,7 @@ def test_a_slow_share_gives_up_after_the_timeout(tmp_path, monkeypatch):
     monkeypatch.setattr(license_verify, "_read_text", slow)
     started = time.perf_counter()
     status = license_verify.check_license(
-        path=str(tmp_path / "share" / "fgs_license.json"), now=NOW, public_key=PUBLIC,
-        state_file=str(tmp_path / "state.txt"), cache_file=str(tmp_path / "cache.json"),
-        use_cache=True, timeout=0.1,
+        path=str(tmp_path / "share" / "fgs_license.json"), now=NOW, public_key=PUBLIC, timeout=0.1,
     )
     elapsed = time.perf_counter() - started
     assert not status.ok and status.reason == "unreachable"
@@ -528,8 +421,7 @@ def test_the_check_is_fast_enough_for_startup(tmp_path):
     started = time.perf_counter()
     for _ in range(10):
         license_verify.check_license(
-            path=path, now=NOW, public_key=PUBLIC, state_file=str(tmp_path / "state.txt"),
-            cache_file=str(tmp_path / "cache.json"), use_cache=False,
+            path=path, now=NOW, public_key=PUBLIC,
         )
     average = (time.perf_counter() - started) / 10
     assert average < 0.1, f"فحص الترخيص بطيء: {average * 1000:.1f} ms"
