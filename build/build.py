@@ -227,6 +227,39 @@ def verify_output(output_dir):
     return missing
 
 
+def dist_top_level(output_dir, limit=40):
+    """أسماء أول مستوى في مجلد المخرجات — عشان رسالة الفشل تقول هي شافت إيه."""
+    try:
+        names = sorted(item.name for item in pathlib.Path(output_dir).iterdir())
+    except OSError as exc:
+        return [f"مش قادر أقرا {output_dir}: {exc}"]
+    if len(names) > limit:
+        names = names[:limit] + [f"... و{len(names) - limit} غيرهم"]
+    return names
+
+
+def missing_packages_message(output_dir, missing_packages):
+    """
+    رسالة فشل verify_output: الناقص، والرايات اللي اتبعتت، واللي موجود فعلاً.
+
+    من غير التلاتة دول الرسالة القديمة كانت بتقول «زوّد --include-package»
+    حتى لما الراية كانت موجودة وواصلة — وده اللي ضيّع وقت في تشخيص البناء.
+    """
+    flags = " ".join(f"--include-package={package}" for package in INCLUDE_PACKAGES)
+    return (
+        "البناء طلع ناقص — الحزم دي مش موجودة في "
+        f"{pathlib.Path(output_dir).name}: " + ", ".join(missing_packages) +
+        "\n  دي حزم بتتحمّل بالاسم وقت التشغيل، فمن غيرها البرنامج بيفتح "
+        "وبيقول «مكتبات ناقصة»." +
+        f"\n  الرايات اللي اتبعتت لNuitka: {flags}" +
+        f"\n  اللي موجود في {pathlib.Path(output_dir).name} (أول مستوى): "
+        + ", ".join(dist_top_level(output_dir)) +
+        "\n  قارن ده بلوج Nuitka فوق: لو فيه سطر Included للحزمة الناقصة "
+        "يبقى Nuitka ضمّها وضاعت بعد كده، ولو مفيش سطر خالص يبقى الراية "
+        "موصلتش أو الإصدار مختلف."
+    )
+
+
 def require_nuitka():
     """Nuitka لازم تكون متثبتة في نفس نسخة بايثون اللي بتشغّل السكربت."""
     if importlib.util.find_spec("nuitka") is None:
@@ -257,14 +290,23 @@ def installed_nuitka_version():
         return None
 
 
-def warn_if_version_differs():
-    """تنبيه مش خطأ: إصدار مختلف معناه بناء مختلف، والمفروض يبقى بقرار."""
+def require_pinned_nuitka_version():
+    """
+    إصدار Nuitka المثبت لازم يطابق المثبت في requirements-build.txt.
+
+    إصدار مختلف معناه شكل مختلف لـmain.dist والـplugins، فالبناء مش زي البناء
+    المعتاد ومش ينفع نقارنه بيه — وده بالظبط اللي بيخلي حزمة تختفي من غير
+    سبب واضح. التنبيه مش كفاية، فبنوقف ونقول الإصدارين وأمر التثبيت.
+    """
     pinned, installed = pinned_nuitka_version(), installed_nuitka_version()
-    if pinned and installed and pinned != installed:
-        print(
-            f"⚠️ إصدار Nuitka المثبت ({installed}) مختلف عن المثبت في "
-            f"{REQUIREMENTS_FILE} ({pinned}) — البناء ده مش زي البناء المعتاد.",
-            file=sys.stderr,
+    if not pinned or not installed:
+        return
+    if pinned != installed:
+        raise BuildError(
+            f"إصدار Nuitka المثبت ({installed}) مختلف عن المثبت في "
+            f"{REQUIREMENTS_FILE} ({pinned}).\n"
+            "  البناء بإصدار تاني بيطلع بشكل مختلف، فمش بنكمّل. ثبّت المطلوب:\n"
+            f'  {sys.executable} -m pip install "nuitka=={pinned}"'
         )
 
 
@@ -310,7 +352,7 @@ def main(argv=None):
             )
 
         require_nuitka()
-        warn_if_version_differs()
+        require_pinned_nuitka_version()
 
         command = [sys.executable, "-m", "nuitka", *nuitka_argv()]
         print("هنشغّل الأمر ده:\n  " + " ".join(command))
@@ -331,13 +373,7 @@ def main(argv=None):
 
         missing_packages = verify_output(output)
         if missing_packages:
-            raise BuildError(
-                "البناء طلع ناقص — الحزم دي مش موجودة في "
-                f"{output.name}: " + ", ".join(missing_packages) +
-                "\n  دي حزم بتتحمّل بالاسم وقت التشغيل، فمن غيرها البرنامج بيفتح "
-                "وبيقول «مكتبات ناقصة». زوّد --include-package=<الحزمة> في "
-                "nuitka_argv وابنِ تاني."
-            )
+            raise BuildError(missing_packages_message(output, missing_packages))
         print("✅ الحزم اللي بتتحمّل بالاسم موجودة في المخرجات: "
               + ", ".join(sorted(REQUIRED_IN_BUILD)))
         print(
