@@ -8,8 +8,8 @@
 الاستعلامات من نص الـSQL.
 
 اللي بيثبته: الشاشة بتشغّل استعلام BCLNT على جدول الفرع، وبتشغّل
-استعلام EBCLNT بس لما الأول فاضي، والنص اللي بيطلع على اللابل هو اللي
-رجعته الدالة. ولو الشاشة رجعت لاستعلام مكتوب جواها أو لتنسيق خاص بيها،
+استعلام البيانات الملغاة (EBBR + EBCLNT) بس لما الأول فاضي، وبتبعت رقم
+الفرع المختار، والنص اللي بيطلع على اللابل هو اللي رجعته الدالة. ولو الشاشة رجعت لاستعلام مكتوب جواها أو لتنسيق خاص بيها،
 الاختبار بيفشل. اللي مش بيثبته: رسم الويدجت الحقيقي (RTL والخط).
 """
 import importlib
@@ -107,11 +107,19 @@ class FakePage:
         return object()
 
 
+@pytest.fixture(autouse=True)
+def _clean_header_cache():
+    """الكاش في statement_balance عام على الموديول: كل اختبار يبدأ نضيف."""
+    statement_balance.clear_client_header_cache()
+    yield
+    statement_balance.clear_client_header_cache()
+
+
 PRIMARY_COLS = ["Bname", "BADRS3", "BADRS4"]
-FALLBACK_COLS = ["EBname", "EBADRS3", "EBADRS4"]
+CANCELLED_COLS = ["EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"]
 
 
-def _run(page_module, monkeypatch, primary, fallback, fallback_exc=None):
+def _run(page_module, monkeypatch, primary, cancelled, cancelled_exc=None):
     sql_log = []
 
     def read_sql(query, engine=None, params=None, notice=None, **kwargs):
@@ -121,10 +129,10 @@ def _run(page_module, monkeypatch, primary, fallback, fallback_exc=None):
             return pd.DataFrame({"Status": ["ALLOWED"]})
         if "WHERE BCLNT" in sql:
             return primary
-        if "WHERE EBCLNT" in sql:
-            if fallback_exc is not None:
-                raise fallback_exc
-            return fallback
+        if "WHERE EBBR" in sql:
+            if cancelled_exc is not None:
+                raise cancelled_exc
+            return cancelled
         if "SELECT DISTINCT ngl" in sql:
             return pd.DataFrame({"ngl": ["101"], "ncur": ["001"]})
         if "TBL_Currency" in sql:
@@ -155,7 +163,7 @@ def _frame(columns, *rows):
 
 def test_normal_account_label_comes_from_the_primary_query(page_module, monkeypatch):
     primary = _frame(PRIMARY_COLS, ["أحمد علي", "شارع النيل", "الجيزة"])
-    page, sql_log, messages = _run(page_module, monkeypatch, primary, _frame(FALLBACK_COLS))
+    page, sql_log, messages = _run(page_module, monkeypatch, primary, _frame(CANCELLED_COLS))
 
     assert _label_text(page) == statement_balance.client_header_text(primary)
     assert "أحمد علي" in _label_text(page)
@@ -165,24 +173,25 @@ def test_normal_account_label_comes_from_the_primary_query(page_module, monkeypa
     assert not [c for c in messages.calls if c[0] == "showerror"]
 
 
-def test_empty_primary_label_comes_from_the_fallback_query(page_module, monkeypatch):
-    """حالة العميل اللي مالوش BCLNT واسمه موجود بـ EBCLNT."""
-    fallback = _frame(FALLBACK_COLS, ["Mohamed Ali", "El Nil St", "Giza"])
-    page, sql_log, messages = _run(page_module, monkeypatch, _frame(PRIMARY_COLS), fallback)
+def test_empty_primary_label_comes_from_the_cancelled_query(page_module, monkeypatch):
+    """حالة العميل اللي مالوش BCLNT واسمه موجود في البيانات الملغاة."""
+    cancelled = _frame(CANCELLED_COLS, ["سوميه عبد الستار", "تحفظ المراسلات بالبنك", "", "شبرا", "القاهرة"])
+    page, sql_log, messages = _run(page_module, monkeypatch, _frame(PRIMARY_COLS), cancelled)
 
     text = _label_text(page)
-    assert text == statement_balance.client_header_text(_frame(PRIMARY_COLS), fallback)
-    assert "Mohamed Ali" in text and statement_balance.NO_CLIENT_HEADER not in text
-    header_sql = [(s, p) for s, p in sql_log if "BCLNT" in s]
-    assert [("WHERE BCLNT" in s, "WHERE EBCLNT" in s) for s, _p in header_sql] == [
-        (True, False), (False, True)], "لازم استعلامين مختلفين: BCLNT وبعده EBCLNT"
-    assert all(p == {"client_no": "19152"} for _s, p in header_sql)
+    assert text == statement_balance.client_header_text(_frame(PRIMARY_COLS), cancelled)
+    assert "سوميه عبد الستار" in text and statement_balance.NO_CLIENT_HEADER not in text
+    header_sql = [(s, p) for s, p in sql_log if "WHERE BCLNT" in s or "WHERE EBBR" in s]
+    assert [("WHERE BCLNT" in s, "WHERE EBBR" in s) for s, _p in header_sql] == [
+        (True, False), (False, True)], "لازم استعلامين مختلفين: BCLNT وبعده EBBR + EBCLNT"
+    assert header_sql[0][1] == {"client_no": "19152"}
+    assert header_sql[1][1] == {"client_no": "19152", "branch_no": "01"}
     assert not [c for c in messages.calls if c[0] == "showerror"], "ظهرت نافذة خطأ"
 
 
 def test_both_empty_shows_the_message_and_no_error_dialog(page_module, monkeypatch):
     page, _sql, messages = _run(page_module, monkeypatch,
-                                _frame(PRIMARY_COLS), _frame(FALLBACK_COLS))
+                                _frame(PRIMARY_COLS), _frame(CANCELLED_COLS))
 
     assert _label_text(page) == statement_balance.NO_CLIENT_HEADER
     assert not [c for c in messages.calls if c[0] == "showerror"], "ظهرت نافذة خطأ"
@@ -190,7 +199,7 @@ def test_both_empty_shows_the_message_and_no_error_dialog(page_module, monkeypat
 
 def test_null_name_never_reaches_the_label_as_nan(page_module, monkeypatch):
     primary = _frame(PRIMARY_COLS, [float("nan"), None, "القاهرة"])
-    page, _sql, _messages = _run(page_module, monkeypatch, primary, _frame(FALLBACK_COLS))
+    page, _sql, _messages = _run(page_module, monkeypatch, primary, _frame(CANCELLED_COLS))
 
     text = _label_text(page).lower()
     assert "nan" not in text and "none" not in text
@@ -200,9 +209,9 @@ def test_the_screen_gives_the_label_exactly_what_the_function_returns(page_modul
     """لو الشاشة نسّقت النص بنفسها، النص المرجّع من الدالة هيتغيّر وده يفشل."""
     sentinel = "نص-تجريبي-من-الدالة"
     monkeypatch.setattr(statement_balance, "load_client_header",
-                        lambda read, table, client_no: sentinel)
+                        lambda read, table, client_no, branch_no=None, **kw: sentinel)
     page, _sql, _messages = _run(page_module, monkeypatch,
-                                 _frame(PRIMARY_COLS, ["x", "y", "z"]), _frame(FALLBACK_COLS))
+                                 _frame(PRIMARY_COLS, ["x", "y", "z"]), _frame(CANCELLED_COLS))
 
     assert _label_text(page) == sentinel
 
@@ -210,14 +219,14 @@ def test_the_screen_gives_the_label_exactly_what_the_function_returns(page_modul
 def test_the_screen_passes_its_own_table_and_client_to_the_function(page_module, monkeypatch):
     seen = {}
 
-    def spy(read, table, client_no):
-        seen.update(table=table, client_no=client_no)
+    def spy(read, table, client_no, branch_no=None, **kw):
+        seen.update(table=table, client_no=client_no, branch_no=branch_no)
         return "ok"
 
     monkeypatch.setattr(statement_balance, "load_client_header", spy)
-    _run(page_module, monkeypatch, _frame(PRIMARY_COLS), _frame(FALLBACK_COLS))
+    _run(page_module, monkeypatch, _frame(PRIMARY_COLS), _frame(CANCELLED_COLS))
 
-    assert seen == {"table": "[dbo].[Clients_Cairo]", "client_no": "19152"}
+    assert seen == {"table": "[dbo].[Clients_Cairo]", "client_no": "19152", "branch_no": "01"}
 
 
 def test_a_query_timeout_shows_a_message_and_no_error_dialog(page_module, monkeypatch):
@@ -230,8 +239,70 @@ def test_a_query_timeout_shows_a_message_and_no_error_dialog(page_module, monkey
         "Query timeout expired (0) (SQLExecDirectW)')"
     )
     page, _sql, messages = _run(
-        page_module, monkeypatch, _frame(PRIMARY_COLS), None, fallback_exc=timeout
+        page_module, monkeypatch, _frame(PRIMARY_COLS), None, cancelled_exc=timeout
     )
 
     assert _label_text(page) == statement_balance.HEADER_TIMEOUT
     assert not [c for c in messages.calls if c[0] == "showerror"], "ظهرت نافذة خطأ"
+
+
+def test_the_header_is_fetched_off_the_ui_thread_when_the_page_can(page_module, monkeypatch):
+    """
+    الشاشة بتبعت الاستعلام على run_async (خيط منفصل) وبتحدّث اللابل من نتيجته،
+    فالبحث مابيستناش الاسم.
+    """
+    calls = []
+
+    class AsyncPage(FakePage):
+        def run_async(self, work, on_success):
+            calls.append("run_async")
+            on_success(work())
+
+    monkeypatch.setattr(page_module.query_cap, "read_sql", _read_sql_for(
+        _frame(PRIMARY_COLS, ["أحمد علي", "شارع النيل", "الجيزة"]), _frame(CANCELLED_COLS)))
+    monkeypatch.setattr(page_module, "messagebox", Messages())
+    page = AsyncPage()
+    page_module.NuwairyPage.nuwairy_fetch_accounts(page)
+
+    assert calls == ["run_async"], "الشاشة نادت الاستعلام على خيط الـ UI"
+    assert "أحمد علي" in _label_text(page)
+
+
+def test_a_result_that_arrives_after_the_user_changed_the_client_is_dropped(page_module, monkeypatch):
+    """لو المستخدم غيّر رقم العميل قبل ما الاسم يرجع، النتيجة القديمة ماتتكتبش."""
+    pending = {}
+
+    class AsyncPage(FakePage):
+        def run_async(self, work, on_success):
+            pending["apply"] = lambda: on_success(work())
+
+    monkeypatch.setattr(page_module.query_cap, "read_sql", _read_sql_for(
+        _frame(PRIMARY_COLS, ["أحمد علي", "شارع النيل", "الجيزة"]), _frame(CANCELLED_COLS)))
+    monkeypatch.setattr(page_module, "messagebox", Messages())
+    page = AsyncPage()
+    page_module.NuwairyPage.nuwairy_fetch_accounts(page)
+
+    page.ent_client_no.set("77777")     # المستخدم غيّر البحث قبل ما النتيجة ترجع
+    pending["apply"]()
+    assert page.lbl_branch_info.configured == [], "نتيجة قديمة اتكتبت على اللابل"
+
+
+def _read_sql_for(primary, cancelled):
+    def read_sql(query, engine=None, params=None, notice=None, **kwargs):
+        sql = str(query)
+        if "TBL_RESTRICTED" in sql or "Allowed_User" in sql:
+            return pd.DataFrame({"Status": ["ALLOWED"]})
+        if "WHERE BCLNT" in sql:
+            return primary
+        if "WHERE EBBR" in sql:
+            return cancelled
+        if "SELECT DISTINCT ngl" in sql:
+            return pd.DataFrame({"ngl": ["101"], "ncur": ["001"]})
+        if "TBL_Currency" in sql:
+            return pd.DataFrame({"FCUR": ["001"], "CNM": ["جنيه"]})
+        if "TBL_AccTypes" in sql:
+            return pd.DataFrame({"CCOD": ["101"], "CNM": ["جاري"]})
+        if "TBL_trx_code" in sql:
+            return pd.DataFrame({"ncod1": ["1"], "ntnm": ["إيداع"]})
+        raise AssertionError(f"استعلام غير متوقع: {sql}")
+    return read_sql

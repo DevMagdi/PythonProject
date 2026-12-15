@@ -1,18 +1,22 @@
 /*
-  فهرس على EBCLNT في كل جدول فرع، عشان استعلام اسم العميل يبقى seek بدل scan.
+  فهرس على (EBBR, EBCLNT) في كل جدول فرع، عشان استعلام اسم العميل يبقى seek
+  على صف واحد بدل scan على الجدول كله.
 
   ليه:
-  - استعلام الهيدر الاحتياطي في البرنامج (statement_balance.client_header_fallback_query)
-    بيدور على عميل برقمه في عمود EBCLNT على جدول حركات الفرع.
-  - العمود ده مفيهوش فهرس، فـSQL Server بيمسح الجدول كله. على TBL_cairo المسح
-    بيعدّي 30 ثانية (مهلة الاستعلام في البرنامج، DB_QUERY_TIMEOUT) ويرجع:
-        [HY00] Query timeout expired
-  - الكود بقى بيستخدم TOP 1 بدل DISTINCT، وده بيوقف عند أول صف مطابق: بينقذ
-    الحالة اللي العميل موجود فيها. إنما عميل مش موجود في الجدول مفيش صف يوقف
-    عنده الـTOP، فالمسح بيكمل لآخر الجدول. ده اللي الفهرس بيمنعه.
+  - استعلام البيانات الملغاة في البرنامج (statement_balance.client_header_cancelled_query)
+    بيدور بمفتاحين: رقم الفرع EBBR ورقم العميل EBCLNT، وبياخد أول صف (TOP 1).
+  - من غير فهرس، SQL Server بيمسح جدول الحركات كله لكل بحث. على TBL_cairo المسح
+    بيعدّي مهلة الاستعلام ويرجع [HY00] Query timeout expired (شكوى العميل 19152).
+  - TOP 1 لوحده بيوقف عند أول صف مطابق، لكن لو العميل مش موجود مفيش صف يوقف
+    عنده، فالمسح بيكمل لآخر الجدول. الفهرس هو اللي بيمنع المسح في الحالتين.
 
-  الملف بيعمل الفهارس الناقصة بس (IF NOT EXISTS) على جداول الفروع اللي في
-  dbo.TBL_Branches، ومابيلمسش أي فهرس موجود.
+  ترتيب المفاتيح: EBBR الأول وبعده EBCLNT، بنفس ترتيب الشرط في الكود
+  (WHERE EBBR = :branch_no AND EBCLNT = :client_no). الفهرس اللي بيبدأ بـEBBR
+  بس بيستخدم أول عمود منه ويرمي الباقي، فالفهرسين مع بعض هما المطلوبين.
+  الأعمدة المعروضة (الاسم وأربع مقاطع عنوان) بتروح INCLUDE عشان الاستعلام
+  يتجاوب من الفهرس نفسه من غير ما يلمس الجدول.
+
+  الملف بيعمل الفهارس الناقصة بس، ومابيلمسش أي فهرس موجود.
 
       sqlcmd -S <server> -d FIB -i deploy\sql\index_header_lookup.sql -E
 
@@ -23,44 +27,45 @@
   - لو النسخة Enterprise، ONLINE = ON بيمنع قفل الكتابة وقت البناء (سطر جاهز
     تحت، شيل التعليق عنه).
   - @dry_run = 1 بيطبع الأوامر من غير تنفيذ. خليها 0 عشان تنفّذ.
-  - لو EBCLNT عمود محسوب (computed) مش persisted، الفهرس عليه محتاج العمود
-    يبقى deterministic و precise — التشخيص بيطلّع is_computed و definition.
 */
 
 SET NOCOUNT ON;
 
 DECLARE @dry_run bit = 1;          /* 0 = نفّذ فعلاً */
--- DECLARE @only_table sysname = N'TBL_cairo';   /* عايز جدول واحد بس؟ شيل التعليق وحط الاسم */
 
 DECLARE @ddl nvarchar(max) = N'';
 
 SELECT @ddl = @ddl
-     + N'CREATE NONCLUSTERED INDEX ' + QUOTENAME(N'IX_' + t.name + N'_EBCLNT')
+     + N'CREATE NONCLUSTERED INDEX ' + QUOTENAME(N'IX_' + t.name + N'_EBBR_EBCLNT')
      + N' ON ' + QUOTENAME(SCHEMA_NAME(t.schema_id)) + N'.' + QUOTENAME(t.name)
-     + N' (EBCLNT) INCLUDE (EBname, EBADRS3, EBADRS4)'
+     + N' (EBBR, EBCLNT) INCLUDE (EBNAME, EBADRS1, EBADRS2, EBADRS3, EBADRS4)'
      /* + N' WITH (ONLINE = ON)' */      /* Enterprise فقط */
      + N';' + CHAR(10)
 FROM sys.tables AS t
 JOIN dbo.TBL_Branches AS b ON b.TableName = t.name
 WHERE EXISTS (SELECT 1 FROM sys.columns AS c
+              WHERE c.object_id = t.object_id AND c.name = N'EBBR')
+  AND EXISTS (SELECT 1 FROM sys.columns AS c
               WHERE c.object_id = t.object_id AND c.name = N'EBCLNT')
   AND EXISTS (SELECT 1 FROM sys.columns AS c
-              WHERE c.object_id = t.object_id AND c.name = N'EBname')
+              WHERE c.object_id = t.object_id AND c.name = N'EBNAME')
   AND NOT EXISTS (
         SELECT 1
         FROM sys.indexes AS i
         JOIN sys.index_columns AS ic
           ON ic.object_id = i.object_id AND ic.index_id = i.index_id
         JOIN sys.columns AS c
-          ON c.object_id = ic.object_id AND c.column_id = c.column_id
+          ON c.object_id = ic.object_id AND c.column_id = ic.column_id
         WHERE i.object_id = t.object_id
-          AND c.name = N'EBCLNT'
-          AND ic.key_ordinal = 1
           AND ic.is_included_column = 0
+          AND ((ic.key_ordinal = 1 AND c.name = N'EBBR')
+            OR (ic.key_ordinal = 2 AND c.name = N'EBCLNT'))
+        GROUP BY i.index_id
+        HAVING COUNT(*) = 2
   );
 
 IF @ddl = N''
-    PRINT N'مفيش حاجة تتعمل: كل جدول فرع عنده فهرس بيبدأ بـ EBCLNT.';
+    PRINT N'مفيش حاجة تتعمل: كل جدول فرع عنده فهرس مفتاحه (EBBR, EBCLNT).';
 ELSE
 BEGIN
     PRINT N'الأوامر اللي هتتنفذ:';

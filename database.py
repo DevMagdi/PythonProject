@@ -14,7 +14,7 @@ CONNECT_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_CONNECT_TIMEOUT", "5")))
 POOL_SIZE = max(1, int(os.getenv("DB_POOL_SIZE", "2")))
 POOL_MAX_OVERFLOW = max(0, int(os.getenv("DB_POOL_MAX_OVERFLOW", "3")))
 # مهلة الجملة نفسها: من غيرها استعلام واحد على جدول كبير بيمسك خيط السيتركس للأبد
-QUERY_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_QUERY_TIMEOUT", "30")))
+QUERY_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_QUERY_TIMEOUT", "8")))
 # مهلة القفل: بدل ما الاستعلام يستنى قفل حد تاني بلا نهاية
 LOCK_TIMEOUT_MS = max(0, int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000")))
 

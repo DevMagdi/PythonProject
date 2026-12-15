@@ -568,17 +568,38 @@ class NuwairyPage(LegacyInquiryPage):
             """)
             df = query_cap.read_sql(q1, engine, params={"client_no": client_no}, notice=self.sheet.master)
 
-            # اسم العميل وعنوانه: الاستعلام بـ BCLNT، وبـ EBCLNT لو فاضي. أداء: محتاج
-            # Index على (BCLNT) و(EBCLNT). التفاصيل في statement_balance.load_client_header.
+            # اسم العميل وعنوانه: BCLNT في البيانات العادية، وEBBR + EBCLNT في
+            # الملغاة. التفاصيل في statement_balance.load_client_header.
+            # الشاشة مابتفضلش مستنية الاستعلام: البحث بيرجع فوراً، واللابل بيتحدث
+            # لما الاسم يرجع، والنتيجة المتأخرة بتتجاهل لو العميل أو الفرع اتغيّر.
             if hasattr(self, "lbl_branch_info"):
-                header_text = statement_balance.load_client_header(
-                    lambda sql, params: query_cap.read_sql(
-                        text(sql), engine, params=params, notice=self.sheet.master
-                    ),
-                    table_name,
-                    client_no,
-                )
-                self.lbl_branch_info.configure(text=header_text)
+                def _header_work():
+                    return statement_balance.load_client_header(
+                        lambda sql, params: query_cap.read_sql(
+                            text(sql), engine, params=params, notice=self.sheet.master
+                        ),
+                        table_name,
+                        client_no,
+                        branch_code,
+                    )
+
+                def _header_show(header_text, _client=client_no, _branch=branch_code):
+                    if not hasattr(self, "lbl_branch_info"):
+                        return
+                    try:
+                        now_client = str(self.ent_client_no.get()).strip()
+                        now_branch = str(self.branch_mapping.get(self.cmb_branch.get(), "")).strip()
+                    except Exception:
+                        now_client, now_branch = str(_client).strip(), str(_branch).strip()
+                    if (now_client, now_branch) != (str(_client).strip(), str(_branch).strip()):
+                        return          # المستخدم غيّر البحث: النتيجة دي بقت قديمة
+                    self.lbl_branch_info.configure(text=header_text)
+
+                _run_async = getattr(self, "run_async", None)
+                if callable(_run_async):
+                    _run_async(_header_work, _header_show)
+                else:
+                    _header_show(_header_work())
 
             # مسحنا الـ self.nuwairy_df لأننا مش هنحمل الملايين في الميموري
 

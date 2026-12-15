@@ -93,18 +93,18 @@ def test_the_header_index_script_covers_exactly_what_the_code_queries():
 
     index_script = _text("deploy/sql/index_header_lookup.sql")
     diagnose_script = _text("deploy/sql/diagnose_header_lookup.sql")
-    query = statement_balance.client_header_fallback_query("dbo.TBL_cairo")
+    query = statement_balance.client_header_cancelled_query("dbo.TBL_cairo")
 
     assert "EBCLNT = :client_no" in query
-    for column in ("EBCLNT", "EBname", "EBADRS3", "EBADRS4"):
-        assert column in query, column
-        assert column in index_script, column
-        assert column in diagnose_script, column
+    for column in ("EBCLNT", "EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"):
+        assert column in query.upper(), column
+        assert column in index_script.upper(), column
+        assert column in diagnose_script.upper(), column
 
-    # الفهرس لازم يكون key على EBCLNT نفسه، مش على EBBR قبله: البحث في
-    # البيانات الملغاة بيتم برقم العميل لوحده عبر الفروع.
-    key = re.search(r"\(EBCLNT\)\s*INCLUDE", index_script)
-    assert key, "مفتاح الفهرس لازم يبدأ بـ EBCLNT"
+    # ترتيب المفاتيح في الفهرس = ترتيب الشرط في الكود: EBBR الأول وبعده EBCLNT.
+    key = re.search(r"\(EBBR,\s*EBCLNT\)\s*INCLUDE", index_script)
+    assert key, "مفتاح الفهرس لازم يكون (EBBR, EBCLNT)"
+    assert query.index("EBBR = :branch_no") < query.index("EBCLNT = :client_no")
 
 
 def test_the_index_script_is_dry_run_by_default():
