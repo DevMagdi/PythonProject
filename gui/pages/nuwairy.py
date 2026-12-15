@@ -577,23 +577,16 @@ class NuwairyPage(LegacyInquiryPage):
             df2 = query_cap.read_sql(q2, engine, params={"client_no": client_no}, notice=self.sheet.master)
 
             if hasattr(self, "lbl_branch_info"):
-                if not df2.empty:
-                    bname = str(df2.iloc[0].get("Bname", "") or "")
-                    adr3 = str(df2.iloc[0].get("BADRS3", "") or "")
-                    adr4 = str(df2.iloc[0].get("BADRS4", "") or "")
-                    self.lbl_branch_info.configure(text=f"اسم العميل: {bname}\nالعنوان: {adr3}   {adr4}")
-                else:
+                df3 = None
+                if df2.empty:
                     q3 = text(f"""
-                                                        SELECT DISTINCT EBname, EBADRS3, EBADRS4
-                                                        FROM {table_name}
-                                                        WHERE EBCLNT = :client_no
-                                                    """)
-                    df3 = query_cap.read_sql(q2, engine, params={"client_no": client_no}, notice=self.sheet.master)
-                    ebname = str(df2.iloc[0].get("EBname", "") or "")
-                    ebadr3 = str(df2.iloc[0].get("EBADRS3", "") or "")
-                    ebadr4 = str(df2.iloc[0].get("EBADRS4", "") or "")
-                    self.lbl_branch_info.configure(text=f"اسم العميل: {ebname}\nالعنوان: {ebadr3}   {ebadr4}")
-                    #self.lbl_branch_info.configure(text="لا توجد بيانات فرع/عنوان لهذا العميل.")
+                        SELECT DISTINCT EBname, EBADRS3, EBADRS4
+                        FROM {table_name}
+                        WHERE EBCLNT = :client_no
+                    """)
+                    df3 = query_cap.read_sql(q3, engine, params={"client_no": client_no}, notice=self.sheet.master)
+                # نتيجة فاضية مش خطأ: statement_balance.client_header_text بترجّع رسالة «لا توجد بيانات»
+                self.lbl_branch_info.configure(text=statement_balance.client_header_text(df2, df3))
 
             # مسحنا الـ self.nuwairy_df لأننا مش هنحمل الملايين في الميموري
 
