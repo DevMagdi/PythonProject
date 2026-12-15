@@ -76,6 +76,33 @@ def install_sqlite_compat(query_cap) -> None:
     query_cap.read_sql = read_sql
 
 
+def install_sync_threads() -> None:
+    """خيوط الشاشات (كلها daemon) بتتنفذ في نفس الخيط.
+
+    الشاشات بتعمل ``threading.Thread(..., daemon=True).start()`` وبعدها
+    ``self.after(...)``. تحت التصوير مفيش main loop حقيقي في الخيط التاني،
+    فـ``after`` بيرمي "main thread is not in main loop" والنتيجة بتضيع.
+    التنفيذ المتزامن بيخلي التصوير حتمي وبيوصل الاستثناء الحقيقي.
+    """
+    import threading
+
+    if getattr(threading.Thread, "_capture_sync", False):
+        return
+    original_start = threading.Thread.start
+
+    def start(self):
+        if self.daemon:
+            try:
+                self.run()
+            except Exception:
+                traceback.print_exc()
+            return
+        return original_start(self)
+
+    threading.Thread.start = start
+    threading.Thread._capture_sync = True
+
+
 def install_sync_async() -> None:
     """run_async في خيط منفصل بيحتاج mainloop؛ التصوير بيشغّله في نفس الخيط."""
     import gui.base_inquiry_page as base_page
@@ -98,6 +125,7 @@ def build_app(demo_db: Path, log: list):
     import gui.query_cap as query_cap
 
     install_sqlite_compat(query_cap)
+    install_sync_threads()
     engine = fake_bank.build(demo_db)
 
     import tkinter.messagebox as messagebox

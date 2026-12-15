@@ -93,7 +93,7 @@ h2 {{ font-size:22px; margin:14px 46px 8px 46px; color:#0B5D3B; }}
     <img class="bank" src="bank.png">
     <img class="fgs" src="fgs_alpha.png">
   </div>
-  <div class="crumb">دليل الموظف · الحسابات العامة · استعلام حركات العملاء</div>
+  <div class="crumb">User Manual · الحسابات العامة · استعلام حركات العملاء</div>
   <h1>استعلام حركات العملاء</h1>
   <p class="lead">هذه الشاشة تعرض كل حركات حساب عميل في فرع معيّن. تكتب رقم العميل وتختار الفرع، فيظهر الكشف كامل مع الرصيد بعد كل حركة.</p>
 
@@ -123,7 +123,7 @@ h2 {{ font-size:22px; margin:14px 46px 8px 46px; color:#0B5D3B; }}
     <li><b>Export Excel</b> و<b>Export PDF</b> يصدّران الكشف كامل، حتى الصفوف اللي مش ظاهرة على الشاشة.</li>
   </ul>
 
-  <div class="foot"><span>FIB - ETL System · دليل الموظف</span><span>صفحة 2</span></div>
+  <div class="foot"><span>FIB - ETL System · User Manual</span><span>صفحة 2</span></div>
 </div>
 </body></html>"""
 
