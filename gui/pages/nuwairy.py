@@ -355,9 +355,13 @@ class NuwairyPage(LegacyInquiryPage):
         from tkinter import font as tkfont
 
         self._cell_font = tkfont.Font(family="Segoe UI", size=11)
+        # خط الرأس: بيتقاس بيه عنوان كل عمود، عشان مايتقصّش ولا يتلف على سطرين
+        self._header_font = tkfont.Font(family="Segoe UI", size=11, weight="bold")
         # الحد الأدنى لكل عمود بيتقاس بالخط الفعلي: التاريخ والأرقام مالهاش قص،
         # فلو العمود ضاق بتفقد خانة كاملة (ده اللي حصل: «2010-01-» من غير يوم).
-        self._column_minimums = statement_table.measured_minimums(self._cell_font.measure)
+        self._column_minimums = statement_table.measured_minimums(
+            self._cell_font.measure, header_measure=self._header_font.measure
+        )
         self.sheet = Sheet(
             parent,
             show_x_scrollbar=True,
@@ -441,8 +445,17 @@ class NuwairyPage(LegacyInquiryPage):
             return
         # هامش السكرول الرأسي والحدود: من غيره سطر واحد زيادة بيرجّع
         # السكرول الأفقي حتى لو الأعمدة مفروض إنها مناسبة.
+        # الحد الأدنى بيبدأ من قياس الخط، وبيتوسّع لأوسع قيمة فعلية في الكشف
+        # عشان مافيش خلية تتقص بـ«…» طالما فيه مساحة.
+        minimums = statement_table.content_minimums(
+            getattr(self, "_sheet_rows", None) or [],
+            getattr(self, "_cell_font", None).measure if getattr(self, "_cell_font", None) else (lambda _t: 0),
+            getattr(self, "_column_minimums", None) or statement_table.measured_minimums(
+                getattr(self, "_cell_font", None).measure if getattr(self, "_cell_font", None) else (lambda _t: 0)
+            ),
+        )
         layout = statement_table.widths_for(
-            width - 22, getattr(self, "_column_minimums", None)
+            width - 22, minimums
         )  # هامش السكرول الرأسي
         if list(layout.widths) == getattr(self, "_sheet_widths", None):
             return
@@ -465,6 +478,14 @@ class NuwairyPage(LegacyInquiryPage):
         self.sheet.set_sheet_data(display, reset_col_positions=False, reset_row_positions=True)
         self._apply_zebra(len(display))
         self._hover_row = None
+        # بعد ما البيانات توصل، الأعمدة بتتعاد على أوسع قيمة فعلية. الحارس
+        # بيمنع اللف: التوزيع بيرسم تاني، والرسم مابيوزّعش تاني.
+        if not getattr(self, "_fitting_columns", False):
+            self._fitting_columns = True
+            try:
+                self._on_sheet_resize()
+            finally:
+                self._fitting_columns = False
 
     def _apply_zebra(self, count):
         """صف بإتنين بلون فاتح — عشان العين تتابع سطر طويل من غير ما تتوه."""

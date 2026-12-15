@@ -85,6 +85,32 @@ def widths_for(available: int, minimums: Sequence[int] = None) -> Layout:
     return Layout(widths, True)
 
 
+def content_minimums(rows, measure, minimums, columns=(1, 5, 6, 7, 10),
+                     cap: int = 260, padding: int = 14, sample: int = 200) -> List[int]:
+    """
+    يوسّع الحد الأدنى للأعمدة النصية لحد أوسع قيمة موجودة فعلاً في الكشف.
+
+    الهدف: الموظف يشوف «صرف شيك رقم 905585» كاملة بدل «صرف شيك رقم 9…».
+    السقف (cap) بيمنع عمود واحد من إنه ياكل الشاشة، والعيّنة (sample) بتحافظ
+    على سرعة التوزيع لو الكشف طويل.
+    """
+    widened = list(minimums)
+    for index in columns:
+        if index >= len(widened):
+            continue
+        widest = 0
+        for row in rows[:sample]:
+            if index >= len(row):
+                continue
+            try:
+                widest = max(widest, int(measure(str(row[index]))))
+            except Exception:
+                continue
+        if widest:
+            widened[index] = max(widened[index], min(cap, widest + padding))
+    return widened
+
+
 def ellipsize(text: str, width_px: int, measure) -> str:
     """
     قص النص بـ«…» على مقاس البكسل، بـ`measure` اللي بيقيس عرض النص.
@@ -139,12 +165,18 @@ REFERENCE_TEXTS = {
 }
 
 
-def measured_minimums(measure, padding: int = 16) -> List[int]:
+def measured_minimums(measure, padding: int = 16, header_measure=None,
+                      header_padding: int = 14) -> List[int]:
     """
     الحد الأدنى لكل عمود مقاس بالخط الفعلي (tkinter.font.Font.measure).
 
     التاريخ والأرقام مالهاش قص: لو ضاقت بتفقد خانة كاملة، فحدّها الأدنى
     بيتقاس من أوسع قيمة ممكنة + هامش الخلية.
+
+    وعنوان العمود نفسه حد أدنى كمان: «الحساب الرئيسي» و«نوع المستند» أوسع من
+    عمودهم، ولما العمود يضيق عن العنوان بيتلف على سطرين — وساعتها على بعض
+    الأنظمة السطر التاني بيضيع والناس بتشوف «الحساب» بس. القياس هنا بخط
+    الرأس عشان العنوان يظهر كامل في سطر واحد.
     """
     minimums = [column.minimum for column in COLUMNS]
     for index, reference in REFERENCE_TEXTS.items():
@@ -153,4 +185,11 @@ def measured_minimums(measure, padding: int = 16) -> List[int]:
         except Exception:
             continue
         minimums[index] = max(minimums[index], width)
+    if header_measure is not None:
+        for index, column in enumerate(COLUMNS):
+            try:
+                width = int(header_measure(column.title)) + header_padding
+            except Exception:
+                continue
+            minimums[index] = max(minimums[index], width)
     return minimums
