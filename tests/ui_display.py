@@ -10,6 +10,8 @@ Tcl (حصل فعلاً على Windows في hostedtoolcache). الاختبار ف
 
 القاعدة هنا: أي `TclError` وقت إنشاء أول نافذة = **skip** برسالة واضحة.
 """
+import contextlib
+
 import pytest
 
 
@@ -68,3 +70,23 @@ def require_display(reason=None):
     if reason:
         return True
     return True
+
+
+@contextlib.contextmanager
+def display_guard(reason=None):
+    """
+    أي فشل Tcl/Tk جوه البلوك = skip، مش فشل أحمر.
+
+    ``require_display`` بتتأكد إن الشاشة شغالة قبل الاختبار، لكن على runners
+    ويندوز ساعات أول نافذة بتتفتح و``init.tcl`` بيضيع بعدها (hostedtoolcache)،
+    فأول ``CTk()`` بينجح واللي بعده بيرمي. البلوك ده بيغطي اللي بعده.
+    """
+    try:
+        yield
+    except Exception as exc:
+        if is_display_error(exc):
+            pytest.skip(
+                reason or "الـ runner ده ماعندهوش Tcl/Tk صالح "
+                f"({type(exc).__name__}: {exc}) — مش عيب في البرنامج"
+            )
+        raise

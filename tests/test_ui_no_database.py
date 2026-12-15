@@ -99,9 +99,10 @@ def app():
 
     database.DatabaseEngine._create_engine = failing_create_engine
     try:
-        window = main_window.MainWindow(
-            license_data={"active": False, "expiry": "N/A", "key_str": ""}
-        )
+        with ui_display.display_guard():
+            window = main_window.MainWindow(
+                license_data={"active": False, "expiry": "N/A", "key_str": ""}
+            )
         _pump(window, 0.3)
         yield window
         try:
@@ -314,9 +315,10 @@ def test_open_page_does_not_block_on_a_slow_connect(recorder):
     database.DatabaseEngine._create_engine = slow_create_engine
     window = None
     try:
-        window = main_window.MainWindow(
-            license_data={"active": False, "expiry": "N/A", "key_str": ""}
-        )
+        with ui_display.display_guard():
+            window = main_window.MainWindow(
+                license_data={"active": False, "expiry": "N/A", "key_str": ""}
+            )
         recorder["dialogs"].clear()
         started = time.time()
         window.show_page("customer_balance")

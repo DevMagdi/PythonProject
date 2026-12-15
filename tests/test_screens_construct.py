@@ -194,7 +194,8 @@ def window(monkeypatch, tmp_path, db_engine):
         monkeypatch.setattr(tk.messagebox, name,
                             lambda *args, _name=name, **kwargs: dialogs.append((_name, args)), raising=False)
 
-    app = main_window.MainWindow(license_data={"active": False, "expiry": "N/A"})
+    with ui_display.display_guard("بناء النافذة الحقيقية محتاج Tcl/Tk صالح"):
+        app = main_window.MainWindow(license_data={"active": False, "expiry": "N/A"})
     app.withdraw()
     app.dialogs = dialogs
 
@@ -378,7 +379,8 @@ def test_the_real_startup_path_opens_the_window(monkeypatch, tmp_path, db_engine
 
     monkeypatch.setattr(main_window.MainWindow, "mainloop", fake_mainloop)
 
-    code = startup.main(license_path=str(licence_path))
+    with ui_display.display_guard("مسار بدء التشغيل الحقيقي محتاج Tcl/Tk صالح"):
+        code = startup.main(license_path=str(licence_path))
 
     assert code == 0, f"startup رجّع {code} — الترخيص منع الفتح"
     assert opened.get("licence_active") is True, "النافذة اتبنت من غير ترخيص فعّال"

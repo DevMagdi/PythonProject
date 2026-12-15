@@ -45,7 +45,8 @@ def build(monkeypatch):
     built = []
 
     def make(license_data):
-        window = main_window.MainWindow(license_data=license_data)
+        with ui_display.display_guard():
+            window = main_window.MainWindow(license_data=license_data)
         _pump(window)
         built.append(window)
         return window
