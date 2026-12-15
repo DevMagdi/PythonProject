@@ -39,3 +39,23 @@ def test_the_smoke_test_skips_when_the_first_window_cannot_be_built(monkeypatch)
 
     with pytest.raises(pytest.skip.Exception):
         smoke.test_every_page_imports_and_builds(monkeypatch)
+
+
+def test_any_window_that_fails_on_tcl_skips_instead_of_failing():
+    """
+    أول CTk() بينجح و``init.tcl`` بيضيع بعدها (حصل على windows في
+    hostedtoolcache): أي فشل Tcl/Tk جوه display_guard = skip، مش أحمر.
+    """
+    class TclError(Exception):
+        """نفس اسم وشكل خطأ Tcl، من غير ما نحتاج tkinter متثبت."""
+
+    with pytest.raises(pytest.skip.Exception):
+        with ui_display.display_guard():
+            raise TclError("Can't find a usable init.tcl in the following directories")
+
+
+def test_display_guard_does_not_hide_a_real_bug():
+    """خطأ مش بتاع الشاشة لازم يطلع زي ما هو."""
+    with pytest.raises(ZeroDivisionError):
+        with ui_display.display_guard():
+            raise ZeroDivisionError("عيب حقيقي")
