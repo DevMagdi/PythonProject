@@ -5,7 +5,18 @@
 ## المتطلبات
 - نفس متطلبات المشروع (customtkinter, tksheet, arabic_reshaper, bidi, pandas, sqlalchemy).
 - `xvfb-run` و`scrot` و`google-chrome` على لينكس.
-- Tk 3.10 في `/tmp/tk310` (سكربت التحضير في المستودع) — منه `LD_LIBRARY_PATH=/tmp`.
+- بايثون عنده tkinter. لو مش موجود: `bash tools/playbook/setup_tk.sh` (بينزّل python3-tk
+  المطابق للنسخة اللي شغالة ويحطها في `~/tk310`، من غير root).
+
+## على ساندبوكس جديد (من الصفر)
+    git clone https://github.com/DevMagdi/PythonProject.git
+    cd PythonProject
+    git checkout ci/playbook-tools
+    pip install -r requirements.txt
+    bash tools/playbook/run_capture.sh nuwairy /downloads/playbook/shot_nuwairy.png
+
+`run_capture.sh` بيجهّز Tk لوحده (بينادي `setup_tk.sh`)، فمش محتاج تظبيط
+متغيرات بيئة. المستودع عام، فالclone مش محتاج توكن؛ الـpush بس هو اللي محتاج.
 
 ## تصوير شاشة واحدة (الأمر الحرفي)
 من جذر المستودع بعد `pip install -r requirements.txt`:
