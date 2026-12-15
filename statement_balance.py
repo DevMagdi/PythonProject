@@ -427,6 +427,16 @@ def history_totals_query(table):
 
 NO_CLIENT_HEADER = "لا توجد بيانات فرع/عنوان لهذا العميل."
 
+# مهلة الاستعلام (``QUERY_TIMEOUT_SECONDS`` في database.py، 30 ثانية افتراضياً)
+# لما بتخلص، الشاشة كانت بتقع بنافذة pyodbc فيها نص الخطأ الإنجليزي. السطر ده
+# بيقول للمستخدم الحقيقة: الاستعلام طلع بالمهلة، مش إن مفيش بيانات.
+HEADER_TIMEOUT = (
+    "تعذر جلب اسم العميل: استعلام البيانات الأساسية خد أكتر من الوقت المسموح.\n"
+    "الجدول محتاج فهرس على EBCLNT — كلّم مسؤول الداتابيز."
+)
+
+_TIMEOUT_MARKERS = ("query timeout expired", "timeout expired", "[hy00]", "hy00")
+
 
 def _clean_cell(value):
     """NULL من SQL بييجي NaN أو None: بيبقى نص فاضي، مش «nan» ولا «None»."""
@@ -479,13 +489,47 @@ def client_header_primary_query(table_name):
 
 
 def client_header_fallback_query(table_name):
-    """الاستعلام الاحتياطي بـ EBCLNT (EBname, EBADRS3, EBADRS4)."""
+    """
+    الاستعلام الاحتياطي بـ EBCLNT (EBname, EBADRS3, EBADRS4).
+
+    ``TOP 1`` بدل ``DISTINCT``: الـ DISTINCT بيجبر SQL Server يقرا كل الصفوف
+    المطابقة ويعمل لها تجميع/ترتيب قبل ما يرجّع أول صف، وده اللي بيوصل بالمهلة
+    على جدول الحركات الكبير (شكوى العميل 19152: «Query timeout expired»).
+    ``TOP 1`` بيوقف أول ما يلاقي صف مطابق. النتيجة المعروضة واحدة، لأن
+    ``client_header_text`` بياخد أول صف على أي حال.
+
+    وشرط ``EBname IS NOT NULL AND EBname <> ''`` متطابق مع الشاشات الشغالة
+    (stopped_cheques.py وinstructions.py): صف الحركة اللي اسمه فاضي مش اسم.
+    """
     table = safe_table(table_name)
     return (
-        "SELECT DISTINCT EBname, EBADRS3, EBADRS4\n"
+        "SELECT TOP 1 EBname, EBADRS3, EBADRS4\n"
         f"FROM {table}\n"
-        "WHERE EBCLNT = :client_no"
+        "WHERE EBCLNT = :client_no\n"
+        "  AND EBname IS NOT NULL AND EBname <> ''"
     )
+
+
+def _is_query_timeout(exc):
+    """هل الاستثناء ده مهلة استعلام؟ (مش خطأ اتصال ولا اسم جدول غلط)"""
+    message = str(exc).lower()
+    return any(marker in message for marker in _TIMEOUT_MARKERS)
+
+
+def _read_header(read, sql, params):
+    """
+    يقرا استعلام واحد من استعلامات الهيدر: ``(النتيجة، هل كانت مهلة)``.
+
+    مهلة الاستعلام بترجع ``None`` مع علامة مهلة بدل ما ترمي استثناء، عشان
+    الشاشة تكمّل لاستعلام تاني بدل ما تظهر نافذة خطأ. أي استثناء تاني (اسم
+    جدول غلط، اتصال مقفول، صلاحية) بيتعاد رميه زي الأول.
+    """
+    try:
+        return read(sql, params), False
+    except Exception as exc:
+        if not _is_query_timeout(exc):
+            raise
+        return None, True
 
 
 def load_client_header(read, table_name, client_no):
@@ -494,11 +538,22 @@ def load_client_header(read, table_name, client_no):
 
     ``read(sql, params)`` بترجّع DataFrame. الاحتياطي بيتشغّل بس لما الأساسي
     يرجع صفر صفوف، واتنين الاستعلامين مختلفين (كان الكود القديم بيشغّل الأساسي
-    مرتين). مفيش حالة بتعمل استثناء.
+    مرتين).
+
+    مفيش حالة بتعمل استثناء: الصفوف الفاضية بترجع ``NO_CLIENT_HEADER``، ومهلة
+    الاستعلام بترجع ``HEADER_TIMEOUT``. باقي الاستثناءات بتترمي زي ما هي.
     """
     params = {"client_no": client_no}
-    primary = read(client_header_primary_query(table_name), params)
+    primary, primary_timeout = _read_header(
+        read, client_header_primary_query(table_name), params
+    )
     fallback = None
+    fallback_timeout = False
     if primary is None or len(primary) == 0:
-        fallback = read(client_header_fallback_query(table_name), params)
-    return client_header_text(primary, fallback)
+        fallback, fallback_timeout = _read_header(
+            read, client_header_fallback_query(table_name), params
+        )
+    text = client_header_text(primary, fallback)
+    if text == NO_CLIENT_HEADER and (primary_timeout or fallback_timeout):
+        return HEADER_TIMEOUT
+    return text

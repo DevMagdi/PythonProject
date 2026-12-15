@@ -182,3 +182,78 @@ def test_the_screen_goes_through_load_client_header_with_its_own_table():
     source = (ROOT / "gui" / "pages" / "nuwairy.py").read_text(encoding="utf-8")
     assert "statement_balance.load_client_header(" in source
     assert "BCLNT = :client_no" not in source, "الاستعلام رجع مكتوب جوه الشاشة"
+
+
+# ---------------------------------------------------------------------------
+# مهلة الاستعلام: العميل 19152 وقع بـ «[HY00] Query timeout expired» على
+# استعلام EBCLNT. الشاشة مكانتش بتوصل لأي نتيجة، وكانت بتطلع نافذة خطأ.
+# ---------------------------------------------------------------------------
+TIMEOUT_TEXT = ("('HY00', '[HY00] [Microsoft][ODBC Driver 17 for SQL Server]"
+                "Query timeout expired (0) (SQLExecDirectW)')")
+
+
+def _raising_reader(*, primary=None, fallback=None):
+    """قارئ بيرمي نفس خطأ pyodbc لما القيمة المطلوبة تكون "timeout"."""
+
+    def read(sql, params):
+        if "WHERE BCLNT" in sql:
+            value = primary
+        elif "WHERE EBCLNT" in sql:
+            value = fallback
+        else:
+            raise AssertionError(f"استعلام غير متوقع: {sql}")
+        if isinstance(value, str):
+            if value == "timeout":
+                raise RuntimeError(TIMEOUT_TEXT)
+            if value == "boom":
+                raise ValueError("اسم الجدول غلط")
+        return value
+
+    return read
+
+
+def test_the_fallback_query_uses_top_1_and_not_distinct():
+    """
+    DISTINCT بيجبر SQL Server يقرا كل الصفوف المطابقة ويعمل لها تجميع قبل ما
+    يرجّع أول صف. TOP 1 بيوقف عند أول صف مطابق.
+    """
+    sql = statement_balance.client_header_fallback_query(TABLE).upper()
+    assert "TOP 1" in sql
+    assert "DISTINCT" not in sql
+
+
+def test_the_fallback_query_ignores_rows_with_an_empty_name():
+    """نفس شرط الشاشات الشغالة: صف الحركة اللي اسمه فاضي مش اسم."""
+    sql = statement_balance.client_header_fallback_query(TABLE)
+    assert "EBname IS NOT NULL" in sql
+    assert "EBname <> ''" in sql
+
+
+def test_a_timeout_in_the_fallback_shows_a_timeout_line_not_a_crash():
+    read = _raising_reader(primary=_primary(), fallback="timeout")
+    text = statement_balance.load_client_header(read, TABLE, 19152)
+    assert text == statement_balance.HEADER_TIMEOUT
+    assert text != statement_balance.NO_CLIENT_HEADER, "المهلة مش «مفيش بيانات»"
+
+
+def test_a_timeout_in_the_primary_still_tries_the_fallback():
+    read = _raising_reader(primary="timeout", fallback=_fallback(["Mohamed Ali", "El Nil", "Giza"]))
+    text = statement_balance.load_client_header(read, TABLE, 19152)
+    assert "Mohamed Ali" in text and "Giza" in text
+
+
+def test_two_timeouts_give_the_timeout_line():
+    read = _raising_reader(primary="timeout", fallback="timeout")
+    assert statement_balance.load_client_header(read, TABLE, 19152) == \
+        statement_balance.HEADER_TIMEOUT
+
+
+def test_an_error_that_is_not_a_timeout_is_still_raised():
+    """الصلاحية والاتصال واسم الجدول الغلط مايتغطوش على إنهم مهلة."""
+    read = _raising_reader(primary="boom")
+    try:
+        statement_balance.load_client_header(read, TABLE, 19152)
+    except ValueError as exc:
+        assert "اسم الجدول غلط" in str(exc)
+    else:
+        raise AssertionError("الاستثناء اتغطّى، المفروض يطلع للمستخدم")

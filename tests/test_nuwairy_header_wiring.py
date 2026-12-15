@@ -111,7 +111,7 @@ PRIMARY_COLS = ["Bname", "BADRS3", "BADRS4"]
 FALLBACK_COLS = ["EBname", "EBADRS3", "EBADRS4"]
 
 
-def _run(page_module, monkeypatch, primary, fallback):
+def _run(page_module, monkeypatch, primary, fallback, fallback_exc=None):
     sql_log = []
 
     def read_sql(query, engine=None, params=None, notice=None, **kwargs):
@@ -122,6 +122,8 @@ def _run(page_module, monkeypatch, primary, fallback):
         if "WHERE BCLNT" in sql:
             return primary
         if "WHERE EBCLNT" in sql:
+            if fallback_exc is not None:
+                raise fallback_exc
             return fallback
         if "SELECT DISTINCT ngl" in sql:
             return pd.DataFrame({"ngl": ["101"], "ncur": ["001"]})
@@ -216,3 +218,20 @@ def test_the_screen_passes_its_own_table_and_client_to_the_function(page_module,
     _run(page_module, monkeypatch, _frame(PRIMARY_COLS), _frame(FALLBACK_COLS))
 
     assert seen == {"table": "[dbo].[Clients_Cairo]", "client_no": "19152"}
+
+
+def test_a_query_timeout_shows_a_message_and_no_error_dialog(page_module, monkeypatch):
+    """
+    اللي حصل على 19152: استعلام EBCLNT طلع بمهلة بعد 30 ثانية. الشاشة لازم
+    تقول إن دي مهلة، من غير نافذة خطأ ومن غير ما تقع.
+    """
+    timeout = RuntimeError(
+        "('HY00', '[HY00] [Microsoft][ODBC Driver 17 for SQL Server]"
+        "Query timeout expired (0) (SQLExecDirectW)')"
+    )
+    page, _sql, messages = _run(
+        page_module, monkeypatch, _frame(PRIMARY_COLS), None, fallback_exc=timeout
+    )
+
+    assert _label_text(page) == statement_balance.HEADER_TIMEOUT
+    assert not [c for c in messages.calls if c[0] == "showerror"], "ظهرت نافذة خطأ"
