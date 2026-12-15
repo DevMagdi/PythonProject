@@ -27,8 +27,26 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOW_SIZE = (1600, 1000)
 
 
+class CaseInsensitiveSeries(pd.Series):
+    """Series بيسمح بقراءة العنصر بأي حالة حروف (df.iloc[0]["FCUR"])."""
+
+    def __getitem__(self, key):
+        try:
+            return super().__getitem__(key)
+        except KeyError:
+            if isinstance(key, str):
+                for index in self.index:
+                    if str(index).lower() == key.lower():
+                        return super().__getitem__(index)
+            raise
+
+
 class CaseInsensitiveFrame(pd.DataFrame):
     """DataFrame بيسمح بقراءة العمود بأي حالة حروف."""
+
+    @property
+    def _constructor_sliced(self):
+        return CaseInsensitiveSeries
 
     def __getitem__(self, key):
         try:
@@ -67,9 +85,11 @@ def install_sqlite_compat(query_cap) -> None:
         if "TBL_RESTRICTED_NUWAIRY" in text:
             return pd.DataFrame({"Status": ["ALLOWED"]})
         adapted = re.sub(r"(?i)\bISNULL\s*\(", "IFNULL(", text)
-        match = re.match(r"(?is)\s*select\s+top\s+(\d+)\s+", adapted)
+        match = re.match(r"(?is)\s*select\s+(distinct\s+)?top\s+(\d+)\s+", adapted)
         if match:
-            adapted = "SELECT " + adapted[match.end():].rstrip().rstrip(";") + " LIMIT " + match.group(1)
+            distinct = "DISTINCT " if match.group(1) else ""
+            adapted = ("SELECT " + distinct + adapted[match.end():].rstrip().rstrip(";")
+                       + " LIMIT " + match.group(2))
         frame = original_read_sql(adapted, con, *args, **kwargs)
         return CaseInsensitiveFrame(frame)
 
@@ -77,11 +97,12 @@ def install_sqlite_compat(query_cap) -> None:
 
 
 def install_sync_threads() -> None:
-    """خيوط الشاشات (كلها daemon) بتتنفذ في نفس الخيط.
+    """خيوط صفحات البحث بتتنفذ في نفس الخيط.
 
     الشاشات بتعمل ``threading.Thread(..., daemon=True).start()`` وبعدها
     ``self.after(...)``. تحت التصوير مفيش main loop حقيقي في الخيط التاني،
     فـ``after`` بيرمي "main thread is not in main loop" والنتيجة بتضيع.
+    الخيوط التانية (زي StepLogger اللي بيلف في حلقة) بتفضل شغالة عادي.
     التنفيذ المتزامن بيخلي التصوير حتمي وبيوصل الاستثناء الحقيقي.
     """
     import threading
@@ -91,7 +112,9 @@ def install_sync_threads() -> None:
     original_start = threading.Thread.start
 
     def start(self):
-        if self.daemon:
+        target = getattr(self, "_target", None)
+        module = str(getattr(target, "__module__", ""))
+        if self.daemon and module.startswith("gui.pages"):
             try:
                 self.run()
             except Exception:

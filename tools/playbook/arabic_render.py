@@ -160,3 +160,33 @@ def style_dropdown(proxy, value):
     except Exception:
         pass
     return shaped
+
+def style_premium_select(proxy, value):
+    """
+    نفس style_dropdown بس للقوائم المركبة (_PremiumSelectProxy).
+
+    الليبل جوه الصندوق مربوط بـtextvariable، والتشكيل بيلغي الربط وقت الإنشاء،
+    فبنكتب النص المشكّل على الليبل نفسه. get() بترجع القيمة الخام زي ما الكود بيتوقع.
+    """
+    shaped = shape(value)
+    try:
+        proxy.set(shaped)
+    except Exception:
+        pass
+    try:
+        proxy.get = lambda: value
+    except Exception:
+        pass
+    box = getattr(proxy, "_box", None) or getattr(proxy, "_anchor", None)
+    if box is not None:
+        try:
+            children = box.winfo_children()
+        except Exception:
+            children = []
+        for child in children:
+            if "Label" in type(child).__name__:
+                try:
+                    child.configure(text=shaped)
+                except Exception:
+                    pass
+    return shaped

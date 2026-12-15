@@ -78,7 +78,7 @@ SCHEMA = {
     "TBL_add_codes": ["ccod", "cnm"],
     "TBL_client_name": ["BCLNT", "BNAME", "BSNO1", "BDAT2", "BBR",
                         "BADRS1", "BADRS2", "BADRS3", "BADRS4"],
-    "TBL_GL_Codes": ["snmsubb", "ngl", "ncur", "cnm"],
+    "TBL_GL_Codes": ["snmsubb", "ngl", "ncur", "cnm", "SGL", "SSUBB"],
     "TBL_RESTRICTED_NUWAIRY": ["Client_No", "Allowed_User"],
     "TBL_client_name_BCLNT": ["BCLNT", "BNAME"],
 }
@@ -89,6 +89,16 @@ MOVEMENT_COLUMNS = [
     "ncod2", "PBAL", "BCLNT", "Bname", "BADRS3", "BADRS4",
     "EBBR", "EBCLNT", "EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4",
 ]
+
+
+# حركات الأستاذ العام: جدول لكل فرع، بأعمدة الشاشة (AGL/ASB/ACUR).
+GL_COLUMNS = ["AGL", "ASB", "ACUR", "ADATM", "ABIAN", "AAMT", "ASEQ", "ACOD1"]
+GL_ACCOUNTS = [(str(100 + i), "001", f"حساب رئيسي {i}") for i in range(1, 10)]
+
+
+def _gl_table_name(movement_table):
+    """TBL_cairo -> GBL_cairo (نفس الفرع، جدول الأستاذ العام)."""
+    return "GBL_" + movement_table.split("_", 1)[1]
 
 
 def _movement_table(name, metadata):
@@ -128,12 +138,16 @@ def build(directory):
             tables[name] = _movement_table(name, metadata) if schema_name is None else \
                 sa.Table(name, metadata, *[sa.Column(c, STRING) for c in MOVEMENT_COLUMNS],
                          schema=schema_name)
+            gl_name = _gl_table_name(name)
+            tables[gl_name] = sa.Table(gl_name, metadata,
+                                       *[sa.Column(c, STRING) for c in GL_COLUMNS],
+                                       schema=schema_name)
         metadata.create_all(engine)
 
         with engine.begin() as conn:
             conn.execute(tables["TBL_Branches"].insert(), [
                 {"BranchCode": code, "BranchName": name, "TableName": table,
-                 "GL_TableName": "TBL_GL_Codes"}
+                 "GL_TableName": _gl_table_name(table)}
                 for code, name, table in BRANCHES
             ])
             conn.execute(tables["TBL_Currency"].insert(),
@@ -146,13 +160,38 @@ def build(directory):
                          [{"ccod": c, "cnm": n} for c, n in ADD_CODES])
             conn.execute(tables["TBL_GL_Codes"].insert(), [
                 {"snmsubb": f"حساب رئيسي {i}", "ngl": str(100 + i), "ncur": "001",
-                 "cnm": f"حساب رئيسي {i}"} for i in range(1, 10)
+                 "cnm": f"حساب رئيسي {i}", "SGL": str(100 + i), "SSUBB": "001"}
+                for i in range(1, 10)
             ])
+            for code, _name, table in BRANCHES:
+                gl_table = tables[_gl_table_name(table)]
+                conn.execute(gl_table.insert(), _gl_rows(rng, code))
             conn.execute(tables["TBL_RESTRICTED_NUWAIRY"].insert(),
                          [{"Client_No": "999999", "Allowed_User": "Admin"}])
 
     _seed_clients(engine, rng)
     return engine
+
+
+def _gl_rows(rng, branch_code):
+    """~14 حركة على الحساب 101/001 بعملة الجنيه، إضافة وخصم، في 2025."""
+    rows = []
+    for index in range(14):
+        month = 1 + (index * 11) // 14
+        day = 3 + (index * 5) % 24
+        code, label = TRX_CODES[index % len(TRX_CODES)]
+        amount = rng.randrange(150, 9000) * 100 / 100
+        if index % 3 == 2:
+            amount = -amount
+        rows.append({
+            "AGL": "101", "ASB": "001", "ACUR": "001",
+            "ADATM": f"2025-{month:02d}-{day:02d}",
+            "ABIAN": f"{label} — فرع {branch_code}",
+            "AAMT": f"{amount:.2f}",
+            "ASEQ": f"{index + 1:04d}",
+            "ACOD1": code,
+        })
+    return rows
 
 
 def _seed_clients(engine, rng):
