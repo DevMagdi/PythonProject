@@ -62,7 +62,7 @@ def test_the_screen_no_longer_indexes_the_header_frames_directly():
     """حارس: مفيش iloc[0] على نتائج الهيدر في الشاشة نفسها."""
     source = (ROOT / "gui" / "pages" / "nuwairy.py").read_text(encoding="utf-8")
     assert not re.search(r"df[23]\.iloc\[", source)
-    assert "client_header_text" in source
+    assert "load_client_header" in source
 
 
 def test_every_first_row_pick_in_pages_is_guarded_by_an_emptiness_check():
@@ -83,3 +83,102 @@ def test_every_first_row_pick_in_pages_is_guarded_by_an_emptiness_check():
                 continue
             offenders.append(f"{path.name}:{number + 1}: {line.strip()}")
     assert not offenders, "iloc[0] من غير فحص فاضي:\n" + "\n".join(offenders)
+
+
+# ---------------------------------------------------------------------------
+# المصفوفة الكاملة على الاستعلامين الحقيقيين: read وهمية بتفرّق بين SQL الأساسي
+# (BCLNT) والاحتياطي (EBCLNT) من نص الاستعلام نفسه.
+# ---------------------------------------------------------------------------
+TABLE = "[dbo].[Clients_Cairo]"
+
+
+class FakeRead:
+    def __init__(self, primary=None, fallback=None):
+        self.primary, self.fallback, self.calls = primary, fallback, []
+
+    def __call__(self, sql, params):
+        self.calls.append((sql, dict(params)))
+        if "WHERE BCLNT" in sql:
+            return self.primary
+        if "WHERE EBCLNT" in sql:
+            return self.fallback
+        raise AssertionError(f"استعلام غير متوقع: {sql}")
+
+
+def _primary(*rows):
+    return pd.DataFrame(list(rows), columns=PRIMARY_COLS)
+
+
+def _fallback(*rows):
+    return pd.DataFrame(list(rows), columns=FALLBACK_COLS)
+
+
+def test_matrix_1_normal_account_shows_primary_and_skips_the_fallback():
+    read = FakeRead(primary=_primary(["أحمد علي", "شارع النيل", "الجيزة"]),
+                    fallback=_fallback(["SHOULD NOT SHOW", "x", "y"]))
+    text = statement_balance.load_client_header(read, TABLE, 19152)
+
+    assert "أحمد علي" in text and "شارع النيل" in text and "الجيزة" in text
+    assert "SHOULD NOT SHOW" not in text
+    assert len(read.calls) == 1, "الاحتياطي اتشغّل من غير لزوم"
+    assert "BCLNT" in read.calls[0][0] and "EBCLNT" not in read.calls[0][0]
+
+
+def test_matrix_2_empty_primary_uses_the_fallback_name_not_the_no_data_message():
+    """الحالة الحقيقية: مفيش BCLNT، والاسم موجود بـ EBCLNT."""
+    read = FakeRead(primary=_primary(), fallback=_fallback(["Mohamed Ali", "El Nil St", "Giza"]))
+    text = statement_balance.load_client_header(read, TABLE, 19152)
+
+    assert statement_balance.NO_CLIENT_HEADER not in text
+    assert "Mohamed Ali" in text and "El Nil St" in text and "Giza" in text
+    assert len(read.calls) == 2
+    first_sql, second_sql = read.calls[0][0], read.calls[1][0]
+    assert "WHERE BCLNT" in first_sql
+    assert "WHERE EBCLNT" in second_sql and "EBname" in second_sql, \
+        "الاستعلام التاني لازم يكون الاحتياطي، مش الأساسي تاني"
+    assert read.calls[1][1] == {"client_no": 19152}
+
+
+def test_matrix_3_both_empty_gives_the_message_and_no_exception():
+    read = FakeRead(primary=_primary(), fallback=_fallback())
+    text = statement_balance.load_client_header(read, TABLE, 19152)
+    assert text == statement_balance.NO_CLIENT_HEADER
+    assert len(read.calls) == 2
+
+
+def test_matrix_4_null_values_never_reach_the_label():
+    for frame, read in (
+        ("primary", FakeRead(primary=_primary([None, None, None]))),
+        ("primary-nan", FakeRead(primary=_primary([float("nan"), "عنوان", float("nan")]))),
+        ("fallback", FakeRead(primary=_primary(), fallback=_fallback([None, float("nan"), None]))),
+    ):
+        text = statement_balance.load_client_header(read, TABLE, 1)
+        lowered = text.lower()
+        assert "none" not in lowered, (frame, text)
+        assert "nan" not in lowered, (frame, text)
+
+
+def test_matrix_5_many_rows_do_not_crash_and_use_the_first():
+    read = FakeRead(primary=_primary(["أول", "ع١", "م١"], ["تاني", "ع٢", "م٢"]))
+    text = statement_balance.load_client_header(read, TABLE, 1)
+    assert "أول" in text and "تاني" not in text
+
+
+def test_a_reader_returning_none_is_treated_as_empty():
+    read = FakeRead(primary=None, fallback=None)
+    assert statement_balance.load_client_header(read, TABLE, 1) == statement_balance.NO_CLIENT_HEADER
+
+
+def test_the_queries_use_the_table_and_a_bound_parameter_only():
+    """الرقم بيتبعت كـ bind مش بيتلزّق في النص."""
+    for sql in (statement_balance.client_header_primary_query(TABLE),
+                statement_balance.client_header_fallback_query(TABLE)):
+        assert TABLE in sql
+        assert ":client_no" in sql
+        assert "19152" not in sql
+
+
+def test_the_screen_goes_through_load_client_header_with_its_own_table():
+    source = (ROOT / "gui" / "pages" / "nuwairy.py").read_text(encoding="utf-8")
+    assert "statement_balance.load_client_header(" in source
+    assert "BCLNT = :client_no" not in source, "الاستعلام رجع مكتوب جوه الشاشة"

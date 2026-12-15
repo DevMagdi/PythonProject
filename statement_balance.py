@@ -428,12 +428,23 @@ def history_totals_query(table):
 NO_CLIENT_HEADER = "لا توجد بيانات فرع/عنوان لهذا العميل."
 
 
+def _clean_cell(value):
+    """NULL من SQL بييجي NaN أو None: بيبقى نص فاضي، مش «nan» ولا «None»."""
+    try:
+        if value is None or value != value:
+            return ""
+    except Exception:
+        pass
+    text = str(value).strip()
+    return "" if text.lower() in ("nan", "none", "<na>", "nat") else text
+
+
 def _first_row_text(frame, columns):
     """أول صف من frame كنصوص، أو None لو frame فاضي أو مش موجود."""
     if frame is None or len(frame) == 0:
         return None
     row = frame.iloc[0]
-    return [str(row.get(column, "") or "") for column in columns]
+    return [_clean_cell(row.get(column)) for column in columns]
 
 
 def client_header_text(primary, fallback=None):
@@ -455,3 +466,39 @@ def client_header_text(primary, fallback=None):
         return NO_CLIENT_HEADER
     name, addr3, addr4 = found
     return f"اسم العميل: {name}\nالعنوان: {addr3}   {addr4}"
+
+
+def client_header_primary_query(table_name):
+    """استعلام الاسم والعنوان بـ BCLNT. اسم الجدول بيعدّي على safe_table."""
+    table = safe_table(table_name)
+    return (
+        "SELECT DISTINCT Bname, BADRS3, BADRS4\n"
+        f"FROM {table}\n"
+        "WHERE BCLNT = :client_no"
+    )
+
+
+def client_header_fallback_query(table_name):
+    """الاستعلام الاحتياطي بـ EBCLNT (EBname, EBADRS3, EBADRS4)."""
+    table = safe_table(table_name)
+    return (
+        "SELECT DISTINCT EBname, EBADRS3, EBADRS4\n"
+        f"FROM {table}\n"
+        "WHERE EBCLNT = :client_no"
+    )
+
+
+def load_client_header(read, table_name, client_no):
+    """
+    يجيب سطر اسم العميل وعنوانه: الاستعلام الأساسي، ولو فاضي الاحتياطي.
+
+    ``read(sql, params)`` بترجّع DataFrame. الاحتياطي بيتشغّل بس لما الأساسي
+    يرجع صفر صفوف، واتنين الاستعلامين مختلفين (كان الكود القديم بيشغّل الأساسي
+    مرتين). مفيش حالة بتعمل استثناء.
+    """
+    params = {"client_no": client_no}
+    primary = read(client_header_primary_query(table_name), params)
+    fallback = None
+    if primary is None or len(primary) == 0:
+        fallback = read(client_header_fallback_query(table_name), params)
+    return client_header_text(primary, fallback)
