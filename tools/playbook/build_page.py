@@ -1,7 +1,38 @@
 # -*- coding: utf-8 -*-
 """بناء صفحة الدليل من صورة الشاشة: يحدد مستطيلات العناصر، ويتحقق من الشارات، ويصوّر."""
-import io, json, subprocess
+import io, json, os, shutil, subprocess
+from pathlib import Path
 from PIL import Image
+
+HERE = Path(__file__).resolve().parent
+ASSET_NAMES = ("bank.png", "fgs_alpha.png")
+
+
+def assets_dir():
+    """مكان أصول الشعارات: PLAYBOOK_ASSETS، أو assets جانب السكربت، أو المستودع."""
+    env = os.environ.get("PLAYBOOK_ASSETS")
+    if env and (Path(env) / "bank.png").exists():
+        return Path(env)
+    local = HERE / "assets"
+    if (local / "bank.png").exists():
+        return local
+    if (HERE / "bank.png").exists():
+        return HERE
+    for parent in HERE.parents:
+        candidate = parent / "tools" / "playbook" / "assets"
+        if (candidate / "bank.png").exists():
+            return candidate
+    raise SystemExit("مش لاقي أصول الشعارات (bank.png و fgs_alpha.png) — "
+                     "حدد مكانها في PLAYBOOK_ASSETS")
+
+
+def prepare_assets():
+    """ينسخ الشعارات جانب الصفحة عشان الHTML يشتغل من أي مجلد."""
+    source = assets_dir()
+    for name in ASSET_NAMES:
+        target = HERE / name
+        if target.resolve() != (source / name).resolve():
+            shutil.copyfile(source / name, target)
 
 SHOT = "shot_statement_full.png"
 CROP = (20, 10, 1900, 1190)
@@ -86,7 +117,7 @@ h2 {{ font-size:22px; margin:14px 46px 8px 46px; color:#0B5D3B; }}
 .badge {{ position:absolute; transform:translate(-50%,-50%); width:26px; height:26px; border-radius:50%; background:#C0392B; color:#fff; font-weight:700; font-size:15px; display:flex; align-items:center; justify-content:center; box-shadow:0 0 0 3px rgba(255,255,255,.9); }}
 .meaning {{ margin:4px 46px 0 46px; font-size:16px; line-height:1.55; }}
 .meaning li {{ margin-bottom:5px; }}
-.foot {{ margin:12px 46px 0 46px; color:#6b7280; font-size:15px; border-top:1px solid #e5e7eb; padding-top:8px; display:flex; justify-content:space-between; }}
+.foot {{ margin:12px 46px 0 46px; color:#6b7280; font-size:15px; border-top:1px solid #e5e7eb; padding-top:8px; display:flex; justify-content:flex-start; }}
 </style></head><body>
 <div class="page">
   <div class="top">
@@ -123,12 +154,13 @@ h2 {{ font-size:22px; margin:14px 46px 8px 46px; color:#0B5D3B; }}
     <li><b>Export Excel</b> و<b>Export PDF</b> يصدّران الكشف كامل، حتى الصفوف اللي مش ظاهرة على الشاشة.</li>
   </ul>
 
-  <div class="foot"><span>FIB - ETL System · User Manual</span><span>صفحة 2</span></div>
+  <div class="foot"><span>FIB - ETL System · User Manual</span></div>
 </div>
 </body></html>"""
 
 
 def main():
+    prepare_assets()
     Image.open(SHOT).crop(CROP).save("shot_statement_crop.png")
     positions = badge_positions()
     io.open(OUT_HTML, "w", encoding="utf-8").write(build_html(positions))
