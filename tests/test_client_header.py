@@ -452,3 +452,49 @@ def test_the_balance_screen_uses_the_shared_function_not_a_copy():
     source = (ROOT / "gui" / "pages" / "customer_balance.py").read_text(encoding="utf-8")
     assert "statement_balance.client_name(" in source
     assert "EBNAME" not in source, "نسخة تانية من منطق الاسم في الشاشة"
+
+
+# ---------------------------------------------------------------------------
+# شاشة البحث عن عميل: نتيجة فيها صفوف من غير اسم
+# ---------------------------------------------------------------------------
+def test_missing_names_in_a_search_result_are_filled_from_the_same_resolution():
+    frame = pd.DataFrame({"BCLNT": [1, 2], "BBR": [1, 1], "BNAME": ["", None],
+                          "DISPLAY_NAME": ["", None]})
+    def read(sql, params):
+        if "TBL_client_name" in sql:
+            return _primary(["اسم مركزي", "", ""]) if params.get("client_no") == 1 else _primary()
+        if "WHERE BCLNT" in sql:
+            return _primary()
+        if "WHERE EBBR" in sql:
+            return _cancelled(["سوميه", "", "", "", ""])
+        raise AssertionError(sql)
+
+    filled = statement_balance.fill_missing_names(frame, read, lambda code: TABLE)
+
+    assert filled == 2
+    assert frame.loc[0, "DISPLAY_NAME"] == "اسم مركزي"
+    assert frame.loc[1, "DISPLAY_NAME"] == f"سوميه {statement_balance.CANCELLED_MARKER}"
+
+
+def test_a_row_that_already_has_a_name_is_not_looked_up():
+    frame = pd.DataFrame({"BCLNT": [1], "BBR": [1], "BNAME": ["أحمد"],
+                          "DISPLAY_NAME": ["أحمد"]})
+    read = FakeRead()
+    assert statement_balance.fill_missing_names(frame, read, lambda code: TABLE) == 0
+    assert read.calls == []
+
+
+def test_name_filling_stops_at_the_limit():
+    """نتيجة فيها صفوف كتير من غير اسم ماتبقاش استعلام لكل صف."""
+    frame = pd.DataFrame({"BCLNT": list(range(1, 11)), "BBR": [1] * 10,
+                          "BNAME": [""] * 10, "DISPLAY_NAME": [""] * 10})
+    read = FakeRead(central=_primary(["اسم", "", ""]))
+    filled = statement_balance.fill_missing_names(frame, read, lambda code: TABLE, limit=3)
+    assert filled == 3
+    assert frame.loc[3, "DISPLAY_NAME"] == ""
+
+
+def test_the_customer_search_screen_uses_the_shared_function():
+    source = (ROOT / "gui" / "pages" / "customer.py").read_text(encoding="utf-8")
+    assert "statement_balance.fill_missing_names(" in source
+    assert "EBNAME" not in source

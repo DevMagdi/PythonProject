@@ -729,6 +729,48 @@ def client_name(read, table_name, client_no, branch_no=None, frame=None):
     return f"{name} {CANCELLED_MARKER}" if is_cancelled else name
 
 
+def fill_missing_names(frame, read, branch_table_for=None, source="BNAME",
+                       target="DISPLAY_NAME", limit=20):
+    """
+    يكمّل الأسماء الناقصة في نتيجة بحث (شاشة البحث عن عميل بالاسم أو الرقم).
+
+    أي صف اسمه فاضي أو NULL بيتجاب له اسم بنفس ``client_name``: جدول العملاء
+    المركزي، بعدين جدول الفرع بتاع الصف (``BBR``)، بعدين البيانات الملغاة بعلامة
+    ``CANCELLED_MARKER``. ``branch_table_for(branch_no)`` بترجّع اسم جدول الفرع
+    (أو None)، واللي مابيرجّعش جدول بيتخطى لخطوة الملغاة مباشرة.
+
+    ``limit`` سقف عدد الصفوف اللي بيتحل لها اسم في البحث الواحد، عشان نتيجة
+    فيها 50 صف من غير اسم ماتبقاش 50 استعلام ورا بعض.
+
+    بيرجّع عدد الصفوف اللي اتكمّلت.
+    """
+    if frame is None or len(frame) == 0 or source not in getattr(frame, "columns", []):
+        return 0
+    if target not in frame.columns:
+        frame[target] = frame[source]
+
+    filled = 0
+    for index, row in frame.iterrows():
+        if filled >= limit:
+            break
+        current = row.get(target)
+        if current is not None and str(current).strip():
+            continue
+        client_no = row.get("BCLNT")
+        branch_no = row.get("BBR")
+        table = None
+        if branch_table_for is not None:
+            try:
+                table = branch_table_for(branch_no)
+            except Exception:
+                table = None
+        name = client_name(read, table, client_no, branch_no)
+        if name:
+            frame.at[index, target] = name
+            filled += 1
+    return filled
+
+
 def load_client_header(read, table_name, client_no, branch_no=None, now=None,
                        use_cache=True):
     """
