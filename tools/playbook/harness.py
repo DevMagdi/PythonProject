@@ -24,7 +24,8 @@ from pathlib import Path
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
-WINDOW_SIZE = (1600, 1000)
+SCALE = float(os.environ.get("PLAYBOOK_SCALE", "1"))
+WINDOW_SIZE = (int(1600 * SCALE), int(1000 * SCALE))
 
 
 class CaseInsensitiveSeries(pd.Series):
@@ -173,6 +174,12 @@ def build_app(demo_db: Path, log: list):
     main_window.MainWindow.start_security_monitor = lambda self: None
     install_sync_async()
 
+    if SCALE != 1:
+        # تصوير بدقة أعلى: CustomTkinter بيرسم الودجات والخطوط بمقياس أكبر،
+        # فاللقطة بتبقى 2x حقيقية مش مكبّرة بعد التصوير
+        import customtkinter as ctk
+        ctk.set_widget_scaling(SCALE)
+        ctk.set_window_scaling(SCALE)
     app = main_window.MainWindow(license_data={"active": False, "expiry": "N/A"})
     app.geometry(f"{WINDOW_SIZE[0]}x{WINDOW_SIZE[1]}+0+0")
     app.deiconify()
