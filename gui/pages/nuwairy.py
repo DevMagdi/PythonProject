@@ -20,6 +20,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
+import database
 import statement_balance
 from gui import statement_table
 from utils import safe_table
@@ -591,12 +592,20 @@ class NuwairyPage(LegacyInquiryPage):
                     else:
                         callback()
 
+                def _header_read(sql, params):
+                    # مهلة أطول للاسم بس (DB_HEADER_QUERY_TIMEOUT، افتراضي 20
+                    # ثانية): مسح بطيء بيرجّع اسم أحسن من «مفيش بيانات». باقي
+                    # التطبيق فاضل على 8، والمهلة بترجع زي ما كانت بعد القراءة.
+                    with engine.connect() as conn:
+                        with database.query_timeout(conn, database.HEADER_QUERY_TIMEOUT_SECONDS):
+                            return query_cap.read_sql(
+                                text(sql), conn, params=params, notice=self.sheet.master
+                            )
+
                 def _header_work():
                     try:
                         return statement_balance.load_client_header(
-                            lambda sql, params: query_cap.read_sql(
-                                text(sql), engine, params=params, notice=self.sheet.master
-                            ),
+                            _header_read,
                             table_name,
                             client_no,
                             branch_code,

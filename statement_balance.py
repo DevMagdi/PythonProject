@@ -526,38 +526,71 @@ def _first_row_text(frame, columns):
     return [_clean_cell(by_name.get(column.lower())) for column in columns]
 
 
-def client_header_text(primary, cancelled=None):
+def _join_address(*parts):
+    """مقاطع العنوان اللي فيها نص بس، بينها مسافة."""
+    return "   ".join(part for part in parts if part)
+
+
+def client_identity_from_frames(central=None, primary=None, cancelled=None):
+    """
+    (الاسم، العنوان، هل جاء من البيانات الملغاة) من أول نتيجة فيها صف.
+
+    الترتيب هو ترتيب البحث: جدول العملاء المركزي، بعدين جدول الفرع بـBCLNT،
+    بعدين جدول الفرع بمفاتيح البيانات الملغاة.
+    """
+    for frame, columns in ((central, PRIMARY_HEADER_COLUMNS),
+                           (primary, PRIMARY_HEADER_COLUMNS)):
+        found = _first_row_text(frame, columns)
+        if found is not None:
+            return found[0], _join_address(found[1], found[2]), False
+
+    found = _first_row_text(cancelled, CANCELLED_HEADER_COLUMNS)
+    if found is not None:
+        return found[0], _join_address(*found[1:]), True
+
+    return None, None, False
+
+
+def client_header_text(primary, cancelled=None, central=None):
     """
     سطر اسم العميل وعنوانه فوق كشف الحساب.
 
-    ``primary``: نتيجة الاستعلام العادي بـ BCLNT (Bname, BADRS3, BADRS4).
-    ``cancelled``: نتيجة استعلام البيانات الملغاة بـ EBBR + EBCLNT
-    (EBNAME, EBADRS1..4).
+    ``central``: نتيجة جدول العملاء المركزي بـBCLNT (BNAME, BADRS3, BADRS4).
+    ``primary``: نتيجة جدول الفرع بـBCLNT (Bname, BADRS3, BADRS4).
+    ``cancelled``: نتيجة جدول الفرع بمفاتيح الملغاة (EBNAME, EBADRS1..4).
 
-    أي منهم ممكن يرجع صفر صفوف، وده طبيعي مش خطأ: عميل مالوش بيانات في الأعمدة
-    دي بيطلعله ``NO_CLIENT_HEADER``. الكود القديم كان بياخد ``iloc[0]`` من
-    النتيجة الفاضية فيقع بـ «single positional indexer is out-of-bounds».
+    أول نتيجة فيها صف هي اللي بتتعرض، ولو جت من الملغاة بيتحط جنب الاسم
+    ``CANCELLED_MARKER``. أي نتيجة فاضية حالة عادية: ``NO_CLIENT_HEADER``.
 
     القيم بتتقصّر من المسافات وبس: عنوان زي «تحفظ المراسلات بالبنك» بيتعرض زي
     ما هو، ومفيش أي فلتر أو تحقق على محتواه.
     """
-    found = _first_row_text(primary, PRIMARY_HEADER_COLUMNS)
-    if found is not None:
-        name, addr3, addr4 = found
-        return f"اسم العميل: {name}\nالعنوان: {addr3}   {addr4}"
+    name, address, is_cancelled = client_identity_from_frames(central, primary, cancelled)
+    if name is None:
+        return NO_CLIENT_HEADER
+    label = f"{name} {CANCELLED_MARKER}".strip() if is_cancelled else name
+    return f"اسم العميل: {label}\nالعنوان: {address}"
 
-    found = _first_row_text(cancelled, CANCELLED_HEADER_COLUMNS)
-    if found is not None:
-        name = f"{found[0]} {CANCELLED_MARKER}".strip()
-        address = " ".join(part for part in found[1:] if part)
-        return f"اسم العميل: {name}\nالعنوان: {address}"
 
-    return NO_CLIENT_HEADER
+def client_header_central_query():
+    """
+    الاسم والعنوان من جدول العملاء المركزي ``dbo.TBL_client_name`` بـBCLNT.
+
+    الجدول ده عليه فهرس (IX_TBL_client_name_BCLNT) وبتستخدمه شاشة البحث عن
+    العملاء (customer.py)، فهو أسرع طريق لاسم برقم العميل. اسمه ثابت في الكود
+    (مش جاي من الداتابيز) فمفيش داعي لـsafe_table.
+    """
+    return (
+        "SELECT TOP 1 BNAME, BADRS3, BADRS4\n"
+        "FROM [dbo].[TBL_client_name]\n"
+        "WHERE BCLNT = :client_no\n"
+        "  AND BNAME IS NOT NULL AND BNAME <> ''"
+    )
 
 
 def client_header_primary_query(table_name):
     """
-    الاسم والعنوان من البيانات الأساسية العادية: مفتاح واحد BCLNT، ``TOP 1``.
+    الاسم والعنوان من جدول الفرع بـBCLNT: مفتاح واحد، ``TOP 1``.
 
     نفس شكل الشاشات الشغالة (stopped_cheques.py وinstructions.py): ``TOP 1``
     بدل ``DISTINCT`` (الـDISTINCT بيجبر قراءة كل الصفوف المطابقة قبل ما يرجّع
@@ -574,7 +607,7 @@ def client_header_primary_query(table_name):
 
 def client_header_cancelled_query(table_name):
     """
-    الاسم والعنوان من البيانات الملغاة: مفتاحين EBBR + EBCLNT، ``TOP 1``.
+    الاسم والعنوان من البيانات الملغاة في جدول الفرع: EBBR + EBCLNT، ``TOP 1``.
 
     الشكل ده مقصود عشان يبقى seek على فهرس واحد ومستحيل يعمل scan:
     - مفيش ``DISTINCT``: بيجبر SQL Server يقرا كل الصفوف المطابقة ويعمل لها
@@ -603,9 +636,9 @@ def _read_header(read, sql, params):
     """
     يقرا استعلام واحد من استعلامات الهيدر: ``(النتيجة، هل كانت مهلة)``.
 
-    مهلة الاستعلام بترجع ``None`` مع علامة مهلة بدل ما ترمي استثناء، عشان
-    الشاشة تكمّل بدل ما تظهر نافذة خطأ. أي استثناء تاني (اسم جدول غلط، اتصال
-    مقفول، صلاحية) بيتعاد رميه زي الأول.
+    مهلة الاستعلام بترجع ``None`` مع علامة مهلة بدل ما ترمي استثناء، عشان باقي
+    الخطوات تكمّل. أي استثناء تاني (اسم جدول غلط، اتصال مقفول، صلاحية) بيتعاد
+    رميه زي الأول.
     """
     try:
         return read(sql, params), False
@@ -615,21 +648,26 @@ def _read_header(read, sql, params):
         return None, True
 
 
-def load_client_header(read, table_name, client_no, branch_no=None, now=None,
-                       use_cache=True):
+def _is_empty(frame):
+    return frame is None or len(frame) == 0
+
+
+def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
+                         use_cache=True):
     """
-    اسم العميل وعنوانه: قراءة واحدة بالمفتاح، وقراءة تانية للملغاة لو مفيش.
+    الاسم والعنوان بترتيب المحاولات، وأول نتيجة فيها صف بتوقف البحث.
 
-    1. البيانات الأساسية العادية: ``WHERE BCLNT = :client_no`` (TOP 1).
-    2. لو رجعت صفر صفوف: البيانات الملغاة ``WHERE EBBR = :branch_no AND
-       EBCLNT = :client_no`` (TOP 1). ``branch_no`` هو رقم الفرع المختار على
-       الشاشة (``TBL_Branches.BranchCode``)، ومفيش أي رقم فرع ثابت في الكود.
-    3. الكاش: النتيجة اللي فيها اسم بتتخزن (الجدول، الفرع، رقم العميل) وترجع من
-       الذاكرة في البحث اللي بعده لحد ``HEADER_CACHE_TTL_SECONDS``.
+    1. ``dbo.TBL_client_name`` بـBCLNT — مفهرس، بيرد فوراً أو بيرجع فاضي فوراً.
+    2. جدول الفرع بـBCLNT.
+    3. جدول الفرع بمفاتيح الملغاة EBBR + EBCLNT.
 
-    ``read(sql, params)`` بترجّع DataFrame. مفيش حالة بتعمل استثناء: الصفوف
-    الفاضية بترجع ``NO_CLIENT_HEADER``، ومهلة الاستعلام بترجع ``HEADER_TIMEOUT``.
-    باقي الاستثناءات بتترمي زي ما هي.
+    مهلة في خطوة مابتوقفش اللي بعدها: الخطوة اللي طلعت بمهلة بتتعامل كأنها
+    رجعت فاضي، والبحث بيكمل. لو كله فاضي وفيه مهلة، النتيجة بتقول كده
+    (``timed_out``) عشان الشاشة تقول «مهلة» مش «مفيش بيانات».
+
+    بيرجّع ``(name, address, is_cancelled, timed_out)``. الاسم ``None`` معناها
+    مفيش نتيجة. النتيجة اللي فيها اسم بتتخزن في الكاش (الجدول، الفرع، رقم
+    العميل) لحد ``HEADER_CACHE_TTL_SECONDS``.
     """
     key = client_header_cache_key(table_name, branch_no, client_no)
     moment = time.monotonic() if now is None else now
@@ -639,22 +677,70 @@ def load_client_header(read, table_name, client_no, branch_no=None, now=None,
             return cached
 
     params = {"client_no": client_no}
-    primary, primary_timeout = _read_header(
-        read, client_header_primary_query(table_name), params
-    )
+    central, central_timeout = _read_header(read, client_header_central_query(), params)
+
+    primary = None
+    primary_timeout = False
+    if _is_empty(central):
+        primary, primary_timeout = _read_header(
+            read, client_header_primary_query(table_name), params
+        )
+
     cancelled = None
     cancelled_timeout = False
-    if primary is None or len(primary) == 0:
-        if branch_no not in (None, ""):
-            cancelled, cancelled_timeout = _read_header(
-                read,
-                client_header_cancelled_query(table_name),
-                {"client_no": client_no, "branch_no": branch_no},
-            )
+    if _is_empty(central) and _is_empty(primary) and branch_no not in (None, ""):
+        cancelled, cancelled_timeout = _read_header(
+            read,
+            client_header_cancelled_query(table_name),
+            {"client_no": client_no, "branch_no": branch_no},
+        )
 
-    text = client_header_text(primary, cancelled)
-    if text == NO_CLIENT_HEADER and (primary_timeout or cancelled_timeout):
-        text = HEADER_TIMEOUT
-    if use_cache and text not in (NO_CLIENT_HEADER, HEADER_TIMEOUT):
-        _cache_put(key, text, moment)
-    return text
+    name, address, is_cancelled = client_identity_from_frames(central, primary, cancelled)
+    timed_out = central_timeout or primary_timeout or cancelled_timeout
+    identity = (name, address, is_cancelled, timed_out)
+
+    if use_cache and name is not None:
+        _cache_put(key, identity, moment)
+    return identity
+
+
+def client_name(read, table_name, client_no, branch_no=None, frame=None):
+    """
+    اسم العميل لوحده — لشاشة رصيد العميل ولأي شاشة عايزة الاسم مش السطر كامل.
+
+    الأولوية: الاسم اللي جاي مع صفوف الشاشة نفسها (``frame``)، ولو مش مدون أو
+    فاضي بيتجاب بنفس ترتيب ``load_client_identity``: جدول العملاء المركزي،
+    بعدين جدول الفرع بـBCLNT، بعدين البيانات الملغاة. الاسم الجاي من الملغاة
+    بياخد ``CANCELLED_MARKER``.
+
+    بيرجّع نص فاضي لو مفيش اسم خالص، والشاشة بتعرض «غير مدون» في الحالة دي.
+    """
+    if frame is not None and not frame.empty and "BNAME" in frame.columns:
+        known = frame[frame["BNAME"].notna()
+                      & (frame["BNAME"].astype(str).str.strip() != "")]["BNAME"]
+        if not known.empty:
+            return str(known.iloc[0]).strip()
+
+    name, _address, is_cancelled, _timed_out = load_client_identity(
+        read, table_name, client_no, branch_no
+    )
+    if not name:
+        return ""
+    return f"{name} {CANCELLED_MARKER}" if is_cancelled else name
+
+
+def load_client_header(read, table_name, client_no, branch_no=None, now=None,
+                       use_cache=True):
+    """
+    نص سطر اسم العميل وعنوانه، من نفس ترتيب ``load_client_identity``.
+
+    الصفوف الفاضية بترجع ``NO_CLIENT_HEADER``، ومهلة في كل الخطوات بترجع
+    ``HEADER_TIMEOUT``. باقي الاستثناءات بتترمي زي ما هي.
+    """
+    name, address, is_cancelled, timed_out = load_client_identity(
+        read, table_name, client_no, branch_no, now=now, use_cache=use_cache
+    )
+    if name is None:
+        return HEADER_TIMEOUT if timed_out else NO_CLIENT_HEADER
+    label = f"{name} {CANCELLED_MARKER}".strip() if is_cancelled else name
+    return f"اسم العميل: {label}\nالعنوان: {address}"

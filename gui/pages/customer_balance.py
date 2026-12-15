@@ -10,6 +10,9 @@ from tkinter import messagebox
 import customtkinter as ctk
 import pandas as pd
 
+from sqlalchemy import text
+
+import statement_balance
 from gui import branch_loader
 from gui import query_cap
 from gui.constants import *
@@ -215,6 +218,15 @@ class CustomerBalancePage(LegacyInquiryPage):
                     """
                     df = query_cap.read_sql(sql, engine, params=tuple(acc_variants + acc_variants), notice=self.bal_results_scroll)
 
+                    # 3ب) اسم العميل: من صفوف الرصيد، ولو مش مدون بنفس دالة شاشة
+                    # استعلام الحسابات (مركزي ← جدول الفرع ← الملغاة بالعلامة).
+                    client_name = statement_balance.client_name(
+                        lambda q, params: query_cap.read_sql(
+                            text(q), engine, params=params, notice=self.bal_results_scroll
+                        ),
+                        target_table, acc_num, branch_code, df,
+                    )
+
                     # ربط أسماء الحسابات والعملات من الذاكرة فوراً
                     if not df.empty:
                         df['AccTypeName'] = df['PGL'].apply(
@@ -224,8 +236,8 @@ class CustomerBalancePage(LegacyInquiryPage):
                             lambda x: self._currencies_cache.get(str(x).replace('.0', '').strip(), 'غير معرف') if pd.notna(x) else 'غير معرف'
                         )
 
-                    self.after(0, lambda d=df, t=target_table, b=branch_code, a=acc_num:
-                               _finish(token, d, t, b, a))
+                    self.after(0, lambda d=df, t=target_table, b=branch_code, a=acc_num, n=client_name:
+                               _finish(token, d, t, b, a, client_name=n))
 
                 except Exception as e:
                     error_msg = str(e)
@@ -235,14 +247,14 @@ class CustomerBalancePage(LegacyInquiryPage):
 
             threading.Thread(target=fetch_data, daemon=True).start()
 
-        def _finish(token, df, table_used, branch_code, acc_num, error=None):
+        def _finish(token, df, table_used, branch_code, acc_num, error=None, client_name=""):
             """بيستقبل النتيجة ويتأكد إنها لسه بتاعة أحدث بحث."""
             if not self._search_gate.is_current(token):
                 return  # نتيجة قديمة — مش بتتعرض
             btn_search.configure(state="normal")
-            update_results_ui(df, table_used, branch_code, acc_num, error)
+            update_results_ui(df, table_used, branch_code, acc_num, error, client_name)
 
-        def update_results_ui(df, table_used, branch_code, acc_num, error=None):
+        def update_results_ui(df, table_used, branch_code, acc_num, error=None, client_name=""):
             """عرض النتيجة لرقم العميل اللي اتبحث عنه فعلاً (مش اللي في الخانة دلوقتي)."""
             acc_num_val = str(acc_num or "").strip()
 
@@ -266,8 +278,8 @@ class CustomerBalancePage(LegacyInquiryPage):
                 return
 
             # 🔍 استخراج اسم العميل الموحد
-            valid_cust_names = df[df['BNAME'].notna() & (df['BNAME'].astype(str).str.strip() != '')]['BNAME']
-            global_cust_name = str(valid_cust_names.iloc[0]).strip() if not valid_cust_names.empty else "غير مدون"
+            # الاسم جاي محسوب من خيط البحث (client_name)، ومفيش قراءة داتابيز هنا.
+            global_cust_name = (client_name or "").strip() or "غير مدون"
 
             # ============================================
             # 👑 كارت بيانات العميل الثابت (فوق خالص)
