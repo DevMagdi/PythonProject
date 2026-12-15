@@ -445,6 +445,11 @@ HEADER_ERROR = "تعذر جلب اسم العميل — التفاصيل في ر
 
 _TIMEOUT_MARKERS = ("query timeout expired", "timeout expired", "[hy00]", "hy00")
 
+# علامة بتتحط جنب الاسم لما يكون جاي من البيانات الملغاة، عشان الموظف يعرف
+# إن ده حساب ملغي مش حساب شغال. النص بيتحط على اللابل نفسه، فبيتنقل تلقائياً
+# لـmeta الكشف (client_info) وبيدخل الملف.
+CANCELLED_MARKER = "(حساب ملغي)"
+
 # أعمدة الاسم والعنوان: العادية (B*) والملغاة (EB*)
 PRIMARY_HEADER_COLUMNS = ("Bname", "BADRS3", "BADRS4")
 CANCELLED_HEADER_COLUMNS = ("EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4")
@@ -543,7 +548,7 @@ def client_header_text(primary, cancelled=None):
 
     found = _first_row_text(cancelled, CANCELLED_HEADER_COLUMNS)
     if found is not None:
-        name = found[0]
+        name = f"{found[0]} {CANCELLED_MARKER}".strip()
         address = " ".join(part for part in found[1:] if part)
         return f"اسم العميل: {name}\nالعنوان: {address}"
 

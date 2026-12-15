@@ -328,3 +328,27 @@ def test_the_screen_goes_through_load_client_header_with_its_own_table_and_branc
     assert "statement_balance.load_client_header(" in source
     assert "BCLNT = :client_no" not in source, "الاستعلام رجع مكتوب جوه الشاشة"
     assert "branch_code," in source, "الشاشة مش بتبعت رقم الفرع"
+
+
+def test_the_cancelled_row_is_marked_as_a_cancelled_account():
+    """الاسم من البيانات الملغاة لازم يبان إنه حساب ملغي."""
+    frame = _cancelled(["سوميه عبد الستار السيد", "تحفظ المراسلات بالبنك", "", "شبرا", "القاهرة"])
+    text = statement_balance.client_header_text(_primary(), frame)
+    assert "سوميه عبد الستار السيد (حساب ملغي)" in text
+    assert text.count(statement_balance.CANCELLED_MARKER) == 1
+
+
+def test_the_normal_row_carries_no_cancelled_marker():
+    """الحساب العادي مايتحطش عليه العلامة."""
+    text = statement_balance.client_header_text(_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
+    assert statement_balance.CANCELLED_MARKER not in text
+    assert "حساب ملغي" not in text
+
+
+def test_the_marker_survives_the_real_query_path():
+    """نفس الحالة من غير ما ننادي الدالة مباشرة: قراءة عادية فاضية ثم ملغاة."""
+    read = FakeRead(primary=_primary(),
+                    cancelled=_cancelled(["سوميه عبد الستار", "", "", "شبرا", "القاهرة"]))
+    text = statement_balance.load_client_header(read, TABLE, 19152, "1")
+    assert text.count(statement_balance.CANCELLED_MARKER) == 1
+    assert "سوميه عبد الستار" in text
