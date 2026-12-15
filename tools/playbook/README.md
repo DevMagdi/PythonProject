@@ -1,0 +1,41 @@
+# أدوات دليل الاستخدام (playbook)
+
+تولّد صور الشاشات وهندستها، وتبني منها صفحات A4، وتجمعها في PDF.
+
+## المتطلبات
+- نفس متطلبات المشروع (customtkinter, tksheet, arabic_reshaper, bidi, pandas, sqlalchemy).
+- `xvfb-run` و`scrot` و`google-chrome` على لينكس.
+- Tk 3.10 في `/tmp/tk310` (سكربت التحضير في المستودع) — منه `LD_LIBRARY_PATH=/tmp`.
+
+## تصوير شاشة واحدة (الأمر الحرفي)
+من جذر المستودع بعد `pip install -r requirements.txt`:
+
+    LD_LIBRARY_PATH=/tmp PYTHONPATH=~/tk310 xvfb-run -a -s "-screen 0 1920x1200x24" \
+      python3 -u tools/playbook/capture_one.py <key> <out.png>
+
+مثال:
+
+    LD_LIBRARY_PATH=/tmp PYTHONPATH=~/tk310 xvfb-run -a -s "-screen 0 1920x1200x24" \
+      python3 -u tools/playbook/capture_one.py nuwairy /downloads/playbook/shot_nuwairy.png
+
+الناتج: الصورة `<out.png>` (1920x1200، النافذة 1900x1180 في +0+0) وملف هندسة
+`playbook_shots/one_<key>.json` فيه كل ويدجت بـ x,y,w,h ونصه.
+
+## بناء صفحة
+`build_page.py` قالب صفحة واحدة: فيه `SHOT` و`CROP` و`TARGETS` (مستطيلات العناصر)
+و`ANCHOR` (مكان الشارة جوه مستطيلها) ونص الصفحة. لكل شاشة:
+1. انسخ `build_page.py` لاسم الشاشة.
+2. خد المستطيلات من `one_<key>.json` (مش بالتخمين).
+3. شغّل `python3 <الملف>` — بيكتب HTML وPNG بمقاس A4 1240x1754، وبيفشل لو شارة خرجت بره هدفها.
+
+## تجميع PDF
+`pages.txt` فيه اسم صورة في كل سطر بالترتيب، وبعده:
+
+    python3 tools/playbook/build_pdf.py
+
+بيقرا الصور من نفس مجلد السكربت ويكتب `FIB-ETL-playbook.pdf`.
+
+## ملاحظات
+- `harness.py` بيكتب كونفج ديمو بباسورد `demo` — قيمة وهمية للعرض فقط، مش سر.
+- `arabic_render.install()` لازم يتنادى قبل بناء النافذة، وإلا العربي يطلع معكوس.
+- `fake_bank.py` بيبني قاعدة SQLite وهمية (3 فروع، ~60 عميل).
