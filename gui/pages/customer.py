@@ -10,6 +10,9 @@ import tkinter as tk
 import customtkinter as ctk
 import pandas as pd
 
+from sqlalchemy import text
+
+import statement_balance
 from gui import query_cap
 from gui.constants import *
 
@@ -27,6 +30,7 @@ class CustomerInquiryPage(LegacyInquiryPage):
         # 🚀 1. Background Caching (الفروع فقط)
         # =========================================
         self.branches_cache = {}
+        self._tables_by_branch = {}
         self._search_token = 0  # لإلغاء الاستعلامات القديمة المتداخلة
 
         def preload_branches_metadata():
@@ -300,6 +304,33 @@ class CustomerInquiryPage(LegacyInquiryPage):
 
                     if not df.empty:
                         df['DISPLAY_NAME'] = df['BNAME'].apply(morphological_unglue_arabic)
+
+                        # اسم ناقص في نتيجة البحث: يتكمّل بنفس دالة شاشة استعلام
+                        # الحسابات (مركزي ← جدول الفرع بتاع الصف ← الملغاة
+                        # بالعلامة)، من غير نسخة تانية من المنطق.
+                        def _branch_table(code):
+                            key = str(code).strip()
+                            if not key:
+                                return None
+                            if key not in self._tables_by_branch:
+                                try:
+                                    tdf = query_cap.read_sql(
+                                        "SELECT TOP 1 TableName FROM [dbo].[TBL_Branches] WHERE BranchCode = ?",
+                                        engine, params=(key,), notice=self.results_scroll)
+                                    if not tdf.empty and pd.notna(tdf.iloc[0]['TableName']):
+                                        self._tables_by_branch[key] = str(tdf.iloc[0]['TableName']).strip()
+                                    else:
+                                        self._tables_by_branch[key] = ""
+                                except Exception:
+                                    self._tables_by_branch[key] = ""
+                            return self._tables_by_branch[key] or None
+
+                        statement_balance.fill_missing_names(
+                            df,
+                            lambda q, params: query_cap.read_sql(
+                                text(q), engine, params=params, notice=self.results_scroll),
+                            _branch_table,
+                        )
 
                     self.after(0, lambda: update_results_ui(df, current_token))
                 except Exception as e:
