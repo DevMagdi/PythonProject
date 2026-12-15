@@ -18,6 +18,9 @@ statement_balance — كل حساب كشف الحساب في مكان واحد،
 والملفات دي بتستورد من غير tkinter عشان تتختبر على أي جهاز. أي اسم جدول
 بيعدي على ``utils.safe_table`` زي باقي استعلامات الشاشات.
 """
+import os
+import time
+
 from utils import safe_table
 
 # أكواد نوع الحركة زي ما هي في قاعدة البيانات
@@ -425,7 +428,68 @@ def history_totals_query(table):
     )
 
 
+
 NO_CLIENT_HEADER = "لا توجد بيانات فرع/عنوان لهذا العميل."
+
+# مهلة الاستعلام (``QUERY_TIMEOUT_SECONDS`` في database.py، 8 ثواني افتراضياً)
+# لما بتخلص، الشاشة كانت بتقع بنافذة pyodbc فيها نص الخطأ الإنجليزي. السطر ده
+# بيقول للمستخدم الحقيقة: الاستعلام طلع بالمهلة، مش إن مفيش بيانات.
+HEADER_TIMEOUT = (
+    "تعذر جلب اسم العميل: استعلام البيانات الأساسية خد أكتر من الوقت المسموح.\n"
+    "الجدول محتاج فهرس على (EBBR, EBCLNT) — كلّم مسؤول الداتابيز."
+)
+
+_TIMEOUT_MARKERS = ("query timeout expired", "timeout expired", "[hy00]", "hy00")
+
+# أعمدة الاسم والعنوان: العادية (B*) والملغاة (EB*)
+PRIMARY_HEADER_COLUMNS = ("Bname", "BADRS3", "BADRS4")
+CANCELLED_HEADER_COLUMNS = ("EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4")
+
+# كاش الاسم والعنوان: نفس الفرع ونفس رقم العميل بيتقرا من الداتابيز مرة واحدة
+# في الجلسة، والبحث المتكرر بيرجع من الذاكرة.
+# - المكان: قاموس في الموديول ده (``_HEADER_CACHE``)، مفتاحه (الجدول، الفرع، رقم العميل).
+# - العمر: ``HEADER_CACHE_TTL_SECONDS`` (افتراضي 600 ثانية، ``FGB_HEADER_CACHE_TTL``).
+#   صفر معناها الكاش مقفول.
+# - الحجم: ``HEADER_CACHE_MAX`` مدخل، والأقدم بيتشال الأول.
+# - البطلان: انتهاء العمر، أو ``clear_client_header_cache()``.
+# - اللي بيتخزن: الاسم والعنوان اللي طلعوا فعلاً. «مفيش بيانات» والمهلة مابيتخزنوش،
+#   عشان لو البيانات اتضافت أو الفهرس اتعمل، البحث الجاي يحاول تاني.
+_HEADER_CACHE = {}
+HEADER_CACHE_MAX = 256
+HEADER_CACHE_TTL_SECONDS = max(0, int(os.getenv("FGB_HEADER_CACHE_TTL", "600")))
+
+
+def clear_client_header_cache():
+    """يمسح كاش الاسم والعنوان (بعد تعديل بيانات عميل، أو في الاختبارات)."""
+    _HEADER_CACHE.clear()
+
+
+def client_header_cache_key(table_name, branch_no, client_no):
+    """مفتاح الكاش: الفرع جزء منه، فكل فرع ليه مدخلاته لوحده."""
+    return (
+        str(table_name or "").strip().lower(),
+        str(branch_no or "").strip(),
+        str(client_no or "").strip(),
+    )
+
+
+def _cache_get(key, moment):
+    entry = _HEADER_CACHE.get(key)
+    if entry is None:
+        return None
+    text, stamp = entry
+    if HEADER_CACHE_TTL_SECONDS and (moment - stamp) > HEADER_CACHE_TTL_SECONDS:
+        _HEADER_CACHE.pop(key, None)
+        return None
+    return text
+
+
+def _cache_put(key, text, moment):
+    if HEADER_CACHE_TTL_SECONDS <= 0:
+        return
+    while len(_HEADER_CACHE) >= HEADER_CACHE_MAX:
+        _HEADER_CACHE.pop(next(iter(_HEADER_CACHE)), None)
+    _HEADER_CACHE[key] = (text, moment)
 
 
 def _clean_cell(value):
@@ -440,65 +504,148 @@ def _clean_cell(value):
 
 
 def _first_row_text(frame, columns):
-    """أول صف من frame كنصوص، أو None لو frame فاضي أو مش موجود."""
+    """
+    أول صف من frame كنصوص، أو None لو frame فاضي أو مش موجود.
+
+    أسماء الأعمدة بتترجع من الدرايفر بحالة الأحرف اللي في SELECT، وبعض الإصدارات
+    بترجعها كبيرة — فالبحث هنا بحالة موحّدة عشان الاسم مايضيعش من فرق حالة حرف.
+    """
     if frame is None or len(frame) == 0:
         return None
     row = frame.iloc[0]
-    return [_clean_cell(row.get(column)) for column in columns]
+    by_name = {str(name).lower(): value for name, value in row.items()}
+    return [_clean_cell(by_name.get(column.lower())) for column in columns]
 
 
-def client_header_text(primary, fallback=None):
+def client_header_text(primary, cancelled=None):
     """
     سطر اسم العميل وعنوانه فوق كشف الحساب.
 
-    ``primary``: نتيجة الاستعلام بـ BCLNT (Bname, BADRS3, BADRS4).
-    ``fallback``: نتيجة الاستعلام بـ EBCLNT (EBname, EBADRS3, EBADRS4).
+    ``primary``: نتيجة الاستعلام العادي بـ BCLNT (Bname, BADRS3, BADRS4).
+    ``cancelled``: نتيجة استعلام البيانات الملغاة بـ EBBR + EBCLNT
+    (EBNAME, EBADRS1..4).
 
-    أي منهم ممكن يرجع صفر صفوف، وده طبيعي مش خطأ: عميل مالوش بيانات في
-    الأعمدة دي بيطلعله ``NO_CLIENT_HEADER``. الكود القديم كان بياخد
-    ``iloc[0]`` من النتيجة الفاضية فيقع بـ «single positional indexer is
-    out-of-bounds» والمستخدم يشوف رسالة خطأ بدل جدول فاضي.
+    أي منهم ممكن يرجع صفر صفوف، وده طبيعي مش خطأ: عميل مالوش بيانات في الأعمدة
+    دي بيطلعله ``NO_CLIENT_HEADER``. الكود القديم كان بياخد ``iloc[0]`` من
+    النتيجة الفاضية فيقع بـ «single positional indexer is out-of-bounds».
+
+    القيم بتتقصّر من المسافات وبس: عنوان زي «تحفظ المراسلات بالبنك» بيتعرض زي
+    ما هو، ومفيش أي فلتر أو تحقق على محتواه.
     """
-    found = _first_row_text(primary, ("Bname", "BADRS3", "BADRS4"))
-    if found is None:
-        found = _first_row_text(fallback, ("EBname", "EBADRS3", "EBADRS4"))
-    if found is None:
-        return NO_CLIENT_HEADER
-    name, addr3, addr4 = found
-    return f"اسم العميل: {name}\nالعنوان: {addr3}   {addr4}"
+    found = _first_row_text(primary, PRIMARY_HEADER_COLUMNS)
+    if found is not None:
+        name, addr3, addr4 = found
+        return f"اسم العميل: {name}\nالعنوان: {addr3}   {addr4}"
+
+    found = _first_row_text(cancelled, CANCELLED_HEADER_COLUMNS)
+    if found is not None:
+        name = found[0]
+        address = " ".join(part for part in found[1:] if part)
+        return f"اسم العميل: {name}\nالعنوان: {address}"
+
+    return NO_CLIENT_HEADER
 
 
 def client_header_primary_query(table_name):
-    """استعلام الاسم والعنوان بـ BCLNT. اسم الجدول بيعدّي على safe_table."""
+    """
+    الاسم والعنوان من البيانات الأساسية العادية: مفتاح واحد BCLNT، ``TOP 1``.
+
+    نفس شكل الشاشات الشغالة (stopped_cheques.py وinstructions.py): ``TOP 1``
+    بدل ``DISTINCT`` (الـDISTINCT بيجبر قراءة كل الصفوف المطابقة قبل ما يرجّع
+    أول صف)، وشرط إن الاسم مش NULL ومش فاضي.
+    """
     table = safe_table(table_name)
     return (
-        "SELECT DISTINCT Bname, BADRS3, BADRS4\n"
+        "SELECT TOP 1 Bname, BADRS3, BADRS4\n"
         f"FROM {table}\n"
-        "WHERE BCLNT = :client_no"
+        "WHERE BCLNT = :client_no\n"
+        "  AND Bname IS NOT NULL AND Bname <> ''"
     )
 
 
-def client_header_fallback_query(table_name):
-    """الاستعلام الاحتياطي بـ EBCLNT (EBname, EBADRS3, EBADRS4)."""
+def client_header_cancelled_query(table_name):
+    """
+    الاسم والعنوان من البيانات الملغاة: مفتاحين EBBR + EBCLNT، ``TOP 1``.
+
+    الشكل ده مقصود عشان يبقى seek على فهرس واحد ومستحيل يعمل scan:
+    - مفيش ``DISTINCT``: بيجبر SQL Server يقرا كل الصفوف المطابقة ويعمل لها
+      تجميع قبل ما يرجّع أول صف.
+    - مفيش ``OR``: الـOR على عمودين بيمنع seek في حالات كتير.
+    - مفيش أي دالة حوالين العمود (زي ``CONVERT`` أو ``RTRIM``): أي دالة على
+      العمود نفسه بتلغي الفهرس.
+    - الترتيب EBBR قبل EBCLNT هو ترتيب الفهرس في deploy/sql/index_header_lookup.sql.
+    """
     table = safe_table(table_name)
     return (
-        "SELECT DISTINCT EBname, EBADRS3, EBADRS4\n"
+        "SELECT TOP 1 EBNAME, EBADRS1, EBADRS2, EBADRS3, EBADRS4\n"
         f"FROM {table}\n"
-        "WHERE EBCLNT = :client_no"
+        "WHERE EBBR = :branch_no AND EBCLNT = :client_no\n"
+        "  AND EBNAME IS NOT NULL AND EBNAME <> ''"
     )
 
 
-def load_client_header(read, table_name, client_no):
-    """
-    يجيب سطر اسم العميل وعنوانه: الاستعلام الأساسي، ولو فاضي الاحتياطي.
+def _is_query_timeout(exc):
+    """هل الاستثناء ده مهلة استعلام؟ (مش خطأ اتصال ولا اسم جدول غلط)"""
+    message = str(exc).lower()
+    return any(marker in message for marker in _TIMEOUT_MARKERS)
 
-    ``read(sql, params)`` بترجّع DataFrame. الاحتياطي بيتشغّل بس لما الأساسي
-    يرجع صفر صفوف، واتنين الاستعلامين مختلفين (كان الكود القديم بيشغّل الأساسي
-    مرتين). مفيش حالة بتعمل استثناء.
+
+def _read_header(read, sql, params):
     """
+    يقرا استعلام واحد من استعلامات الهيدر: ``(النتيجة، هل كانت مهلة)``.
+
+    مهلة الاستعلام بترجع ``None`` مع علامة مهلة بدل ما ترمي استثناء، عشان
+    الشاشة تكمّل بدل ما تظهر نافذة خطأ. أي استثناء تاني (اسم جدول غلط، اتصال
+    مقفول، صلاحية) بيتعاد رميه زي الأول.
+    """
+    try:
+        return read(sql, params), False
+    except Exception as exc:
+        if not _is_query_timeout(exc):
+            raise
+        return None, True
+
+
+def load_client_header(read, table_name, client_no, branch_no=None, now=None,
+                       use_cache=True):
+    """
+    اسم العميل وعنوانه: قراءة واحدة بالمفتاح، وقراءة تانية للملغاة لو مفيش.
+
+    1. البيانات الأساسية العادية: ``WHERE BCLNT = :client_no`` (TOP 1).
+    2. لو رجعت صفر صفوف: البيانات الملغاة ``WHERE EBBR = :branch_no AND
+       EBCLNT = :client_no`` (TOP 1). ``branch_no`` هو رقم الفرع المختار على
+       الشاشة (``TBL_Branches.BranchCode``)، ومفيش أي رقم فرع ثابت في الكود.
+    3. الكاش: النتيجة اللي فيها اسم بتتخزن (الجدول، الفرع، رقم العميل) وترجع من
+       الذاكرة في البحث اللي بعده لحد ``HEADER_CACHE_TTL_SECONDS``.
+
+    ``read(sql, params)`` بترجّع DataFrame. مفيش حالة بتعمل استثناء: الصفوف
+    الفاضية بترجع ``NO_CLIENT_HEADER``، ومهلة الاستعلام بترجع ``HEADER_TIMEOUT``.
+    باقي الاستثناءات بتترمي زي ما هي.
+    """
+    key = client_header_cache_key(table_name, branch_no, client_no)
+    moment = time.monotonic() if now is None else now
+    if use_cache:
+        cached = _cache_get(key, moment)
+        if cached is not None:
+            return cached
+
     params = {"client_no": client_no}
-    primary = read(client_header_primary_query(table_name), params)
-    fallback = None
+    primary, primary_timeout = _read_header(
+        read, client_header_primary_query(table_name), params
+    )
+    cancelled = None
+    cancelled_timeout = False
     if primary is None or len(primary) == 0:
-        fallback = read(client_header_fallback_query(table_name), params)
-    return client_header_text(primary, fallback)
+        if branch_no not in (None, ""):
+            cancelled, cancelled_timeout = _read_header(
+                read,
+                client_header_cancelled_query(table_name),
+                {"client_no": client_no, "branch_no": branch_no},
+            )
+
+    text = client_header_text(primary, cancelled)
+    if text == NO_CLIENT_HEADER and (primary_timeout or cancelled_timeout):
+        text = HEADER_TIMEOUT
+    if use_cache and text not in (NO_CLIENT_HEADER, HEADER_TIMEOUT):
+        _cache_put(key, text, moment)
+    return text

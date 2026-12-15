@@ -57,7 +57,9 @@ def test_the_privilege_script_lists_what_it_does_not_grant():
 
 
 def test_the_sql_scripts_are_balanced():
-    for name in ("create_system_tables.sql", "least_privilege.sql"):
+    for name in ("create_system_tables.sql", "least_privilege.sql",
+                 "read_committed_snapshot.sql",
+                 "diagnose_header_lookup.sql", "index_header_lookup.sql"):
         text = _text(f"deploy/sql/{name}")
         assert text.count("/*") == text.count("*/"), name
         assert text.lower().count("begin") >= text.lower().count("\nend"), name
@@ -80,3 +82,33 @@ def test_security_doc_states_the_retention_policy():
     text = _text("SECURITY.md")
     assert "retention_days" in text
     assert "30" in text
+
+
+def test_the_header_index_script_covers_exactly_what_the_code_queries():
+    """
+    سكربت الفهرس وسكربت التشخيص لازم يفضلوا متطابقين مع استعلام الكود:
+    نفس العمود اللي في WHERE (EBCLNT) ونفس الأعمدة اللي في SELECT.
+    """
+    import statement_balance
+
+    index_script = _text("deploy/sql/index_header_lookup.sql")
+    diagnose_script = _text("deploy/sql/diagnose_header_lookup.sql")
+    query = statement_balance.client_header_cancelled_query("dbo.TBL_cairo")
+
+    assert "EBCLNT = :client_no" in query
+    for column in ("EBCLNT", "EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"):
+        assert column in query.upper(), column
+        assert column in index_script.upper(), column
+        assert column in diagnose_script.upper(), column
+
+    # ترتيب المفاتيح في الفهرس = ترتيب الشرط في الكود: EBBR الأول وبعده EBCLNT.
+    key = re.search(r"\(EBBR,\s*EBCLNT\)\s*INCLUDE", index_script)
+    assert key, "مفتاح الفهرس لازم يكون (EBBR, EBCLNT)"
+    assert query.index("EBBR = :branch_no") < query.index("EBCLNT = :client_no")
+
+
+def test_the_index_script_is_dry_run_by_default():
+    """سكربت DDL على جدول حركات مايتنفذش بالغلط."""
+    script = _text("deploy/sql/index_header_lookup.sql")
+    assert re.search(r"DECLARE\s+@dry_run\s+bit\s*=\s*1", script)
+    assert "sp_executesql" in script
