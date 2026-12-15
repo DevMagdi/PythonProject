@@ -62,7 +62,7 @@ else:
         button.invoke()
         harness.pump(app, 2.5)
 
-harness.grab(shot)
+harness.grab(shot, root=app)
 _found = []
 walk(page, app, _found)
 widgets = [w for w in _found if w]

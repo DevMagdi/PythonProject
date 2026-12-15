@@ -74,7 +74,7 @@ def main():
                 _fill_dates(page)
                 _run_search(app, page, key)
                 harness.pump(app, 2.5)
-                harness.grab(OUTPUT / name)
+                harness.grab(OUTPUT / name, root=app)
                 title = getattr(page, "TITLE", "") or key
                 manifest.append({
                     "key": key,

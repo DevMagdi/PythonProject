@@ -117,7 +117,7 @@ def main():
                     except Exception as exc:
                         entry["error"] = f"search: {type(exc).__name__}: {exc}"
                 harness.pump(app, 0.4)
-                harness.grab(OUTPUT / name)
+                harness.grab(OUTPUT / name, root=app)
                 widgets = []
                 walk(page, app, widgets)
                 entry["widgets"] = [w for w in widgets if w]

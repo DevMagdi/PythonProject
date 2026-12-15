@@ -61,7 +61,7 @@ sheet = getattr(page, "gl_sheet", None)
 print("ROWS", sheet.get_total_rows() if sheet is not None else "no sheet")
 print("ROW0", sheet.get_row_data(0) if sheet is not None and sheet.get_total_rows() else None)
 print("LOG", log)
-harness.grab(Path("/downloads/playbook/shot_gl_full.png"))
+harness.grab(Path("/downloads/playbook/shot_gl_full.png"), root=app)
 import json
 from capture_all import walk
 _found = []

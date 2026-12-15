@@ -194,8 +194,79 @@ def pump(root, seconds: float = 1.2) -> None:
         time.sleep(0.05)
 
 
-def grab(path: Path) -> Path:
-    """صورة للنافذة الحالية. ويندوز بـPIL، ولينكس بـscrot."""
+
+# رموز الإيموجي بتطلع مربعات فاضية في التصوير (مفيش خط إيموجي).
+# بنشيلها من النص المعروض وقت التصوير بس؛ نص البرنامج نفسه مايتغيرش.
+EMOJI_RANGES = (
+    (0x1F000, 0x1FAFF), (0x2600, 0x27BF), (0x2B00, 0x2BFF),
+    (0x25A0, 0x25FF), (0xFE00, 0xFE0F), (0x200D, 0x200D),
+)
+STRIPPED = set()
+
+
+def strip_emoji(text):
+    """يشيل الإيموجي من نص العرض، ويسجّل اللي اتشال."""
+    if not isinstance(text, str) or not text:
+        return text
+    kept = []
+    for char in text:
+        code = ord(char)
+        if any(low <= code <= high for low, high in EMOJI_RANGES):
+            STRIPPED.add(char)
+            continue
+        kept.append(char)
+    cleaned = "".join(kept)
+    return " ".join(cleaned.split()) if cleaned != text else text
+
+
+def strip_emoji_tree(root):
+    """بيلف على ويدجت النافذة ويشيل الإيموجي من كل نص معروض."""
+    def clean_widget(widget):
+        try:
+            text = widget.cget("text")
+        except Exception:
+            text = None
+        if isinstance(text, str):
+            cleaned = strip_emoji(text)
+            if cleaned != text:
+                try:
+                    widget.configure(text=cleaned)
+                except Exception:
+                    pass
+        try:
+            variable = widget.cget("textvariable")
+        except Exception:
+            variable = ""
+        if variable:
+            try:
+                value = widget.tk.globalgetvar(variable)
+                cleaned = strip_emoji(value)
+                if cleaned != value:
+                    widget.tk.globalsetvar(variable, cleaned)
+            except Exception:
+                pass
+        for child in widget.winfo_children():
+            clean_widget(child)
+
+    clean_widget(root)
+    return sorted(STRIPPED)
+
+
+def grab(path: Path, root=None) -> Path:
+    """صورة للنافذة الحالية. ويندوز بـPIL، ولينكس بـscrot.
+
+    لو اتبعت ``root`` بيتشال الإيموجي من النصوص المعروضة قبل التصوير.
+    """
+    if root is not None:
+        stripped = strip_emoji_tree(root)
+        if stripped:
+            # لازم نرسم الويدجت من جديد بعد ما النص اتغير، وإلا الصورة تطلع بالنص القديم
+            try:
+                root.update_idletasks()
+                root.update()
+            except Exception:
+                pass
+            print("STRIPPED_EMOJI", " ".join(f"U+{ord(c):04X}" for c in stripped))
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         from PIL import ImageGrab
