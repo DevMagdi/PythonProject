@@ -13,6 +13,7 @@
 الاختبار بيفشل. اللي مش بيثبته: رسم الويدجت الحقيقي (RTL والخط).
 """
 import importlib
+import pathlib
 import sys
 import types
 
@@ -284,7 +285,8 @@ def test_a_result_that_arrives_after_the_user_changed_the_client_is_dropped(page
 
     page.ent_client_no.set("77777")     # المستخدم غيّر البحث قبل ما النتيجة ترجع
     pending["apply"]()
-    assert page.lbl_branch_info.configured == [], "نتيجة قديمة اتكتبت على اللابل"
+    texts = [item["text"] for item in page.lbl_branch_info.configured if "text" in item]
+    assert texts == [page_module.HEADER_LOADING_TEXT], "نتيجة قديمة اتكتبت على اللابل"
 
 
 def _read_sql_for(primary, cancelled):
@@ -306,3 +308,87 @@ def _read_sql_for(primary, cancelled):
             return pd.DataFrame({"ncod1": ["1"], "ntnm": ["إيداع"]})
         raise AssertionError(f"استعلام غير متوقع: {sql}")
     return read_sql
+
+
+def test_every_search_starts_from_the_loading_placeholder(page_module, monkeypatch):
+    """
+    أول حاجة بتتكتب على اللابل في أي بحث هي نص «جاري الجلب»، مش نتيجة البحث
+    اللي فات. كده مفيش حالة قديمة بتفضل على الشاشة.
+    """
+    page, _sql, _messages = _run(
+        page_module, monkeypatch,
+        _frame(PRIMARY_COLS, ["أحمد علي", "شارع النيل", "الجيزة"]), _frame(CANCELLED_COLS))
+
+    texts = [item["text"] for item in page.lbl_branch_info.configured if "text" in item]
+    assert texts[0] == page_module.HEADER_LOADING_TEXT
+    assert "أحمد علي" in texts[-1]
+
+
+def test_a_failed_lookup_after_a_successful_one_leaves_no_old_name(page_module, monkeypatch):
+    """
+    عميل ناجح، وبعده عميل استعلامه وقع بخطأ غير المهلة: اسم العميل الأول
+    مايفضلش على اللابل (ولا في meta الكشف، اللي بياخد نص اللابل زي ما هو).
+    """
+
+    class AsyncPage(FakePage):
+        """زي run_async الحقيقي: بياخد الاستثناء وبيعرضه، مابيرميهوش بره."""
+
+        def __init__(self):
+            super().__init__()
+            self.errors = []
+
+        def run_async(self, work, on_success):
+            try:
+                result = work()
+            except Exception as exc:
+                self.errors.append(str(exc))
+                return
+            on_success(result)
+
+    def read_sql(query, engine=None, params=None, notice=None, **kwargs):
+        sql = str(query)
+        client = str((params or {}).get("client_no", ""))
+        if "TBL_RESTRICTED" in sql or "Allowed_User" in sql:
+            return pd.DataFrame({"Status": ["ALLOWED"]})
+        if "WHERE BCLNT" in sql:
+            if client == "11111":
+                return _frame(PRIMARY_COLS, ["أحمد علي", "شارع النيل", "الجيزة"])
+            return _frame(PRIMARY_COLS)
+        if "WHERE EBBR" in sql:
+            raise ValueError("اسم الجدول غلط")
+        if "SELECT DISTINCT ngl" in sql:
+            return pd.DataFrame({"ngl": ["101"], "ncur": ["001"]})
+        if "TBL_Currency" in sql:
+            return pd.DataFrame({"FCUR": ["001"], "CNM": ["جنيه"]})
+        if "TBL_AccTypes" in sql:
+            return pd.DataFrame({"CCOD": ["101"], "CNM": ["جاري"]})
+        if "TBL_trx_code" in sql:
+            return pd.DataFrame({"ncod1": ["1"], "ntnm": ["إيداع"]})
+        raise AssertionError(f"استعلام غير متوقع: {sql}")
+
+    monkeypatch.setattr(page_module.query_cap, "read_sql", read_sql)
+    monkeypatch.setattr(page_module, "messagebox", Messages())
+    page = AsyncPage()
+
+    page.ent_client_no.set("11111")
+    page_module.NuwairyPage.nuwairy_fetch_accounts(page)
+    assert "أحمد علي" in _label_text(page)
+
+    page.ent_client_no.set("22222")
+    page_module.NuwairyPage.nuwairy_fetch_accounts(page)
+
+    text = _label_text(page)
+    assert "أحمد علي" not in text, "اسم العميل القديم فضل على اللابل"
+    assert text == statement_balance.HEADER_ERROR
+    assert page.errors, "الخطأ نفسه لازم يظهر للمستخدم زي الأول"
+
+
+def test_the_export_metadata_takes_the_label_verbatim():
+    """
+    meta الكشف بياخد نص اللابل زي ما هو (client_info)، فتصفير اللابل هو اللي
+    بيمنع اسم قديم من إنه يدخل الملف.
+    """
+    source = (pathlib.Path(__file__).resolve().parents[1] /
+              "gui" / "pages" / "nuwairy.py").read_text(encoding="utf-8")
+    assert '"client_info": self.lbl_branch_info.cget("text")' in source
+    assert "HEADER_LOADING_TEXT" in source, "البحث مش بيبدأ من نص معروف"
