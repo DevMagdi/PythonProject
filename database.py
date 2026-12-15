@@ -1,3 +1,4 @@
+import contextlib
 import logging
 import os
 import re
@@ -17,6 +18,48 @@ POOL_MAX_OVERFLOW = max(0, int(os.getenv("DB_POOL_MAX_OVERFLOW", "3")))
 QUERY_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_QUERY_TIMEOUT", "8")))
 # مهلة القفل: بدل ما الاستعلام يستنى قفل حد تاني بلا نهاية
 LOCK_TIMEOUT_MS = max(0, int(os.getenv("DB_LOCK_TIMEOUT_MS", "5000")))
+# مهلة قراءة اسم العميل على شاشة الاستعلام: أطول من مهلة التطبيق عن قصد.
+# الاستعلام ده لو طلع مسح بطيء، الأفضل إنه يرجع بالاسم بعد 15 ثانية بدل ما يقول
+# للمستخدم «مفيش» أو «مهلة» على طول. باقي التطبيق فاضل على 8.
+HEADER_QUERY_TIMEOUT_SECONDS = max(1, int(os.getenv("DB_HEADER_QUERY_TIMEOUT", "20")))
+
+
+def dbapi_connection(connection):
+    """يوصل لاتصال pyodbc الحقيقي من اتصال SQLAlchemy (أو يرجّع None)."""
+    for candidate in (getattr(connection, "connection", None), connection):
+        if candidate is None:
+            continue
+        for inner in (getattr(candidate, "dbapi_connection", None),
+                      getattr(candidate, "connection", None),
+                      candidate):
+            if inner is not None and hasattr(inner, "timeout"):
+                return inner
+    return None
+
+
+@contextlib.contextmanager
+def query_timeout(connection, seconds):
+    """
+    مهلة جملة مخصّصة لاتصال واحد، وبعدها بترجع لمهلة التطبيق زي ما كانت.
+
+    الاتصال بيرجع للبركة بعد الاستخدام، فمن غير الرجوع ده مهلة الشاشة دي كانت
+    هتسرّب لكل استعلام تالي على نفس الاتصال.
+    """
+    dbapi = dbapi_connection(connection)
+    previous = getattr(dbapi, "timeout", None) if dbapi is not None else None
+    if dbapi is not None:
+        try:
+            dbapi.timeout = int(seconds)
+        except Exception:
+            dbapi = None
+    try:
+        yield connection
+    finally:
+        if dbapi is not None and previous is not None:
+            try:
+                dbapi.timeout = previous
+            except Exception:
+                pass
 
 
 class FailureCache:

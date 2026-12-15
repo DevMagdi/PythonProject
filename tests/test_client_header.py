@@ -45,15 +45,18 @@ def _cancelled(*rows):
 
 
 class FakeRead:
-    """قارئ وهمي بيفرّق بين الاستعلامين من نص الـSQL، وبيسجّل كل نداء."""
+    """قارئ وهمي بيفرّق بين التلات استعلامات من نص الـSQL، وبيسجّل كل نداء."""
 
-    def __init__(self, primary=None, cancelled=None):
+    def __init__(self, central=None, primary=None, cancelled=None):
+        self.central = _primary() if central is None else central
         self.primary = _primary() if primary is None else primary
         self.cancelled = _cancelled() if cancelled is None else cancelled
         self.calls = []
 
     def __call__(self, sql, params):
         self.calls.append((sql, dict(params)))
+        if "TBL_client_name" in sql:
+            return _value(self.central)
         if "WHERE BCLNT" in sql:
             return _value(self.primary)
         if "WHERE EBBR" in sql:
@@ -177,7 +180,9 @@ def test_matrix_1_normal_account_reads_once_and_skips_the_cancelled_query():
     text = statement_balance.load_client_header(read, TABLE, 19152, "1")
 
     assert "أحمد علي" in text and "SHOULD NOT SHOW" not in text
-    assert len(read.calls) == 1, "الملغاة اتقرأت من غير لزوم"
+    assert len(read.calls) == 2, "الملغاة اتقرأت من غير لزوم"
+    assert "TBL_client_name" in read.calls[0][0]
+    assert "TBL_client_name" not in read.calls[1][0]
 
 
 def test_matrix_2_empty_primary_reads_the_cancelled_row_with_both_keys():
@@ -187,18 +192,19 @@ def test_matrix_2_empty_primary_reads_the_cancelled_row_with_both_keys():
 
     assert "سوميه عبد الستار" in text
     assert statement_balance.NO_CLIENT_HEADER not in text
-    assert len(read.calls) == 2
-    first_sql, second_sql = read.calls[0][0], read.calls[1][0]
-    assert "WHERE BCLNT" in first_sql
-    assert "WHERE EBBR" in second_sql and "EBCLNT" in second_sql
-    assert read.calls[1][1] == {"client_no": 19152, "branch_no": "1"}
+    assert len(read.calls) == 3, "المفروض: المركزي، بعدين جدول الفرع، بعدين الملغاة"
+    central_sql, branch_sql, cancelled_sql = (call[0] for call in read.calls)
+    assert "TBL_client_name" in central_sql
+    assert "TBL_client_name" not in branch_sql and "WHERE BCLNT" in branch_sql
+    assert "WHERE EBBR" in cancelled_sql and "EBCLNT" in cancelled_sql
+    assert read.calls[2][1] == {"client_no": 19152, "branch_no": "1"}
 
 
 def test_matrix_3_both_empty_gives_the_message_and_no_exception():
     read = FakeRead()
     assert statement_balance.load_client_header(read, TABLE, 19152, "1") == \
         statement_balance.NO_CLIENT_HEADER
-    assert len(read.calls) == 2
+    assert len(read.calls) == 3
 
 
 def test_matrix_4_without_a_branch_there_is_no_cancelled_query():
@@ -206,7 +212,7 @@ def test_matrix_4_without_a_branch_there_is_no_cancelled_query():
     read = FakeRead()
     assert statement_balance.load_client_header(read, TABLE, 19152) == \
         statement_balance.NO_CLIENT_HEADER
-    assert len(read.calls) == 1
+    assert len(read.calls) == 2, "من غير فرع: المركزي وجدول الفرع بس"
 
 
 def test_a_reader_returning_none_is_treated_as_empty():
@@ -260,25 +266,28 @@ def test_a_repeated_search_does_not_read_the_database_again():
 def test_the_cache_is_per_branch_and_per_customer():
     read = FakeRead(primary=_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
     statement_balance.load_client_header(read, TABLE, 19152, "1")
+    after_first = len(read.calls)
     statement_balance.load_client_header(read, TABLE, 19152, "2")
     statement_balance.load_client_header(read, TABLE, 99999, "1")
-    assert len(read.calls) == 3, "المفتاح لازم يشمل الفرع ورقم العميل"
+    assert len(read.calls) == after_first * 3, "المفتاح لازم يشمل الفرع ورقم العميل"
 
 
 def test_the_cache_expires():
     read = FakeRead(primary=_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
     statement_balance.load_client_header(read, TABLE, 19152, "1", now=1000.0)
+    after_first = len(read.calls)
     statement_balance.load_client_header(
         read, TABLE, 19152, "1", now=1000.0 + statement_balance.HEADER_CACHE_TTL_SECONDS + 1)
-    assert len(read.calls) == 2, "المدخل القديم فضل في الكاش"
+    assert len(read.calls) == after_first * 2, "المدخل القديم فضل في الكاش"
 
 
 def test_the_cache_can_be_cleared():
     read = FakeRead(primary=_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
     statement_balance.load_client_header(read, TABLE, 19152, "1")
+    after_first = len(read.calls)
     statement_balance.clear_client_header_cache()
     statement_balance.load_client_header(read, TABLE, 19152, "1")
-    assert len(read.calls) == 2
+    assert len(read.calls) == after_first * 2
 
 
 def test_empty_and_timeout_results_are_not_cached():
@@ -286,12 +295,12 @@ def test_empty_and_timeout_results_are_not_cached():
     empty = FakeRead()
     statement_balance.load_client_header(empty, TABLE, 19152, "1")
     statement_balance.load_client_header(empty, TABLE, 19152, "1")
-    assert len(empty.calls) == 4
+    assert len(empty.calls) == 6
 
     timed_out = FakeRead(primary="timeout", cancelled="timeout")
     statement_balance.load_client_header(timed_out, TABLE, 19152, "1")
     statement_balance.load_client_header(timed_out, TABLE, 19152, "1")
-    assert len(timed_out.calls) == 4
+    assert len(timed_out.calls) == 6
 
 
 # ---------------------------------------------------------------------------
@@ -328,3 +337,118 @@ def test_the_screen_goes_through_load_client_header_with_its_own_table_and_branc
     assert "statement_balance.load_client_header(" in source
     assert "BCLNT = :client_no" not in source, "الاستعلام رجع مكتوب جوه الشاشة"
     assert "branch_code," in source, "الشاشة مش بتبعت رقم الفرع"
+
+
+def test_the_cancelled_row_is_marked_as_a_cancelled_account():
+    """الاسم من البيانات الملغاة لازم يبان إنه حساب ملغي."""
+    frame = _cancelled(["سوميه عبد الستار السيد", "تحفظ المراسلات بالبنك", "", "شبرا", "القاهرة"])
+    text = statement_balance.client_header_text(_primary(), frame)
+    assert "سوميه عبد الستار السيد (حساب ملغي)" in text
+    assert text.count(statement_balance.CANCELLED_MARKER) == 1
+
+
+def test_the_normal_row_carries_no_cancelled_marker():
+    """الحساب العادي مايتحطش عليه العلامة."""
+    text = statement_balance.client_header_text(_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
+    assert statement_balance.CANCELLED_MARKER not in text
+    assert "حساب ملغي" not in text
+
+
+def test_the_marker_survives_the_real_query_path():
+    """نفس الحالة من غير ما ننادي الدالة مباشرة: قراءة عادية فاضية ثم ملغاة."""
+    read = FakeRead(primary=_primary(),
+                    cancelled=_cancelled(["سوميه عبد الستار", "", "", "شبرا", "القاهرة"]))
+    text = statement_balance.load_client_header(read, TABLE, 19152, "1")
+    assert text.count(statement_balance.CANCELLED_MARKER) == 1
+    assert "سوميه عبد الستار" in text
+
+
+# ---------------------------------------------------------------------------
+# جدول العملاء المركزي: أسرع طريق لاسم برقم العميل
+# ---------------------------------------------------------------------------
+def test_the_central_table_answers_first_and_the_rest_is_skipped():
+    read = FakeRead(central=_primary(["أحمد علي", "شارع النيل", "الجيزة"]),
+                    primary=_primary(["SHOULD NOT SHOW", "", ""]),
+                    cancelled=_cancelled(["SHOULD NOT SHOW", "", "", "", ""]))
+    text = statement_balance.load_client_header(read, TABLE, 19152, "1")
+
+    assert "أحمد علي" in text
+    assert "SHOULD NOT SHOW" not in text
+    assert len(read.calls) == 1
+    assert "TBL_client_name" in read.calls[0][0]
+    assert statement_balance.CANCELLED_MARKER not in text
+
+
+def test_the_central_query_is_indexed_shape():
+    sql = statement_balance.client_header_central_query()
+    upper = sql.upper()
+    assert "TBL_CLIENT_NAME" in upper
+    assert "TOP 1" in upper and "DISTINCT" not in upper
+    assert "WHERE BCLNT = :client_no" in sql
+    assert "BNAME IS NOT NULL" in sql
+
+
+def test_a_timeout_in_the_central_table_does_not_stop_the_next_step():
+    read = FakeRead(central="timeout", primary=_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
+    text = statement_balance.load_client_header(read, TABLE, 19152, "1")
+    assert "أحمد علي" in text
+    assert len(read.calls) == 2
+
+
+def test_a_timeout_in_the_branch_table_does_not_stop_the_cancelled_step():
+    read = FakeRead(primary="timeout", cancelled=_cancelled(["سوميه", "", "", "", ""]))
+    text = statement_balance.load_client_header(read, TABLE, 19152, "1")
+    assert "سوميه" in text
+    assert text.count(statement_balance.CANCELLED_MARKER) == 1
+    assert len(read.calls) == 3
+
+
+def test_three_timeouts_give_the_timeout_line():
+    read = FakeRead(central="timeout", primary="timeout", cancelled="timeout")
+    assert statement_balance.load_client_header(read, TABLE, 19152, "1") == \
+        statement_balance.HEADER_TIMEOUT
+
+
+def test_the_identity_is_shared_so_the_balance_screen_gets_the_same_answer():
+    """نفس الدالة بترجّع الأجزاء، مش نص جاهز، عشان شاشة الرصيد تستخدمها."""
+    read = FakeRead(cancelled=_cancelled(["سوميه", "شبرا", "", "", ""]))
+    name, address, is_cancelled, timed_out = statement_balance.load_client_identity(
+        read, TABLE, 19152, "1")
+    assert name == "سوميه"
+    assert is_cancelled is True and timed_out is False
+    assert address
+
+
+# ---------------------------------------------------------------------------
+# شاشة رصيد العميل: نفس الدالة، نفس الترتيب
+# ---------------------------------------------------------------------------
+def test_the_balance_screen_name_comes_from_its_own_rows_first():
+    frame = pd.DataFrame({"BNAME": ["اسم من الرصيد"], "PGL": ["101"]})
+    read = FakeRead(central=_primary(["اسم تاني", "", ""]))
+    assert statement_balance.client_name(read, TABLE, 19152, "1", frame) == "اسم من الرصيد"
+    assert read.calls == [], "قرأ الداتابيز والاسم موجود في الصفوف"
+
+
+def test_the_balance_screen_falls_back_to_the_central_table():
+    frame = pd.DataFrame({"BNAME": [None], "PGL": ["101"]})
+    read = FakeRead(central=_primary(["اسم مركزي", "شبرا", "القاهرة"]))
+    assert statement_balance.client_name(read, TABLE, 19152, "1", frame) == "اسم مركزي"
+
+
+def test_the_balance_screen_marks_a_cancelled_name_once():
+    frame = pd.DataFrame({"BNAME": ["   "], "PGL": ["101"]})
+    read = FakeRead(cancelled=_cancelled(["سوميه", "شبرا", "", "", ""]))
+    name = statement_balance.client_name(read, TABLE, 19152, "1", frame)
+    assert name == f"سوميه {statement_balance.CANCELLED_MARKER}"
+    assert name.count(statement_balance.CANCELLED_MARKER) == 1
+
+
+def test_the_balance_screen_returns_empty_when_nothing_is_found():
+    """الشاشة بتعرض «غير مدون» في الحالة دي."""
+    assert statement_balance.client_name(FakeRead(), TABLE, 19152, "1", None) == ""
+
+
+def test_the_balance_screen_uses_the_shared_function_not_a_copy():
+    source = (ROOT / "gui" / "pages" / "customer_balance.py").read_text(encoding="utf-8")
+    assert "statement_balance.client_name(" in source
+    assert "EBNAME" not in source, "نسخة تانية من منطق الاسم في الشاشة"

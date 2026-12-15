@@ -195,3 +195,49 @@ def test_ddl_is_still_sent_when_the_table_is_missing():
 
     assert engine.begins == 1
     assert any("CREATE TABLE" in sql for sql in engine.statements)
+
+
+def test_a_single_connection_can_get_a_longer_query_timeout_and_give_it_back():
+    """
+    مهلة قراءة اسم العميل أطول من مهلة التطبيق (20 مقابل 8)، وبترجع زي ما كانت
+    عشان الاتصال بيرجع للبركة وبيستخدمه استعلام تاني.
+    """
+    import database
+
+    class Dbapi:
+        def __init__(self):
+            self.timeout = database.QUERY_TIMEOUT_SECONDS
+
+    class Connection:
+        def __init__(self):
+            self.connection = Dbapi()
+
+    connection = Connection()
+    with database.query_timeout(connection, database.HEADER_QUERY_TIMEOUT_SECONDS):
+        assert connection.connection.timeout == database.HEADER_QUERY_TIMEOUT_SECONDS
+    assert connection.connection.timeout == database.QUERY_TIMEOUT_SECONDS
+
+
+def test_the_header_timeout_is_longer_than_the_app_timeout():
+    import database
+
+    assert database.HEADER_QUERY_TIMEOUT_SECONDS > database.QUERY_TIMEOUT_SECONDS
+    assert database.QUERY_TIMEOUT_SECONDS == 8
+
+
+def test_the_timeout_is_restored_even_when_the_query_raises():
+    import database
+
+    class Dbapi:
+        timeout = database.QUERY_TIMEOUT_SECONDS
+
+    class Connection:
+        connection = Dbapi()
+
+    connection = Connection()
+    try:
+        with database.query_timeout(connection, 20):
+            raise RuntimeError("الاستعلام وقع")
+    except RuntimeError:
+        pass
+    assert connection.connection.timeout == database.QUERY_TIMEOUT_SECONDS

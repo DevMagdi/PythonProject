@@ -73,6 +73,31 @@ def page_module(monkeypatch):
             sys.modules.pop(name, None)
 
 
+class FakeDbapi:
+    """اتصال pyodbc وهمي: المهلة بتتقرا وتتكتب عليه."""
+
+    def __init__(self):
+        self.timeout = 8
+
+
+class FakeConnection:
+    """اتصال SQLAlchemy وهمي بيدعم with engine.connect()."""
+
+    def __init__(self):
+        self.connection = FakeDbapi()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeEngine:
+    def connect(self):
+        return FakeConnection()
+
+
 class FakeWidget:
     def __init__(self, value=""):
         self.value = value
@@ -105,7 +130,7 @@ class FakePage:
         self.sys_logger = types.SimpleNamespace(log=lambda *a, **k: None)
 
     def _get_db_connection(self):
-        return object()
+        return FakeEngine()
 
 
 @pytest.fixture(autouse=True)
@@ -116,11 +141,12 @@ def _clean_header_cache():
     statement_balance.clear_client_header_cache()
 
 
+CENTRAL_COLS = ["BNAME", "BADRS3", "BADRS4"]
 PRIMARY_COLS = ["Bname", "BADRS3", "BADRS4"]
 CANCELLED_COLS = ["EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"]
 
 
-def _run(page_module, monkeypatch, primary, cancelled, cancelled_exc=None):
+def _run(page_module, monkeypatch, primary, cancelled, cancelled_exc=None, central=None):
     sql_log = []
 
     def read_sql(query, engine=None, params=None, notice=None, **kwargs):
@@ -128,6 +154,8 @@ def _run(page_module, monkeypatch, primary, cancelled, cancelled_exc=None):
         sql_log.append((sql, dict(params or {})))
         if "TBL_RESTRICTED" in sql or "Allowed_User" in sql:
             return pd.DataFrame({"Status": ["ALLOWED"]})
+        if "TBL_client_name" in sql:
+            return central if central is not None else _frame(CENTRAL_COLS)
         if "WHERE BCLNT" in sql:
             return primary
         if "WHERE EBBR" in sql:
@@ -168,7 +196,7 @@ def test_normal_account_label_comes_from_the_primary_query(page_module, monkeypa
 
     assert _label_text(page) == statement_balance.client_header_text(primary)
     assert "أحمد علي" in _label_text(page)
-    header_sql = [s for s, _p in sql_log if "BCLNT" in s]
+    header_sql = [s for s, _p in sql_log if "WHERE BCLNT" in s and "TBL_client_name" not in s]
     assert len(header_sql) == 1 and "WHERE BCLNT" in header_sql[0]
     assert "[dbo].[Clients_Cairo]" in header_sql[0]
     assert not [c for c in messages.calls if c[0] == "showerror"]
@@ -182,7 +210,8 @@ def test_empty_primary_label_comes_from_the_cancelled_query(page_module, monkeyp
     text = _label_text(page)
     assert text == statement_balance.client_header_text(_frame(PRIMARY_COLS), cancelled)
     assert "سوميه عبد الستار" in text and statement_balance.NO_CLIENT_HEADER not in text
-    header_sql = [(s, p) for s, p in sql_log if "WHERE BCLNT" in s or "WHERE EBBR" in s]
+    header_sql = [(s, p) for s, p in sql_log
+                  if ("WHERE BCLNT" in s and "TBL_client_name" not in s) or "WHERE EBBR" in s]
     assert [("WHERE BCLNT" in s, "WHERE EBBR" in s) for s, _p in header_sql] == [
         (True, False), (False, True)], "لازم استعلامين مختلفين: BCLNT وبعده EBBR + EBCLNT"
     assert header_sql[0][1] == {"client_no": "19152"}
@@ -294,6 +323,8 @@ def _read_sql_for(primary, cancelled):
         sql = str(query)
         if "TBL_RESTRICTED" in sql or "Allowed_User" in sql:
             return pd.DataFrame({"Status": ["ALLOWED"]})
+        if "TBL_client_name" in sql:
+            return _frame(CENTRAL_COLS)
         if "WHERE BCLNT" in sql:
             return primary
         if "WHERE EBBR" in sql:
