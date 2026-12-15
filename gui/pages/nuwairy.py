@@ -41,6 +41,12 @@ from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
 
 
+# النص اللي بيقف على لابل بيانات العميل من أول البحث لحد ما الاسم يرجع.
+# الفكرة: أي بحث جديد بيبدأ من نص معروف، فمفيش اسم عميل قديم بيفضل على الشاشة
+# (أو في ملف الكشف) لو البحث الجديد فشل.
+HEADER_LOADING_TEXT = "… جاري جلب بيانات العميل"
+
+
 class NuwairyPage(LegacyInquiryPage):
     """شاشة استعلام الحسابات (Account Inquiry)."""
     LOAD_BRANCHES_ON_SHOW = False
@@ -508,6 +514,11 @@ class NuwairyPage(LegacyInquiryPage):
             messagebox.showerror("خطأ", f"لا يوجد جدول مربوط بالفرع ده (BranchCode={branch_code})")
             return
 
+        # كل بحث بيبدأ من الصفر: نص «جاري الجلب» بدل اسم البحث اللي فات، عشان
+        # لو الاستعلام فشل مايفضلش اسم عميل تاني على الشاشة ولا في ملف الكشف.
+        if hasattr(self, "lbl_branch_info"):
+            self.lbl_branch_info.configure(text=HEADER_LOADING_TEXT)
+
         try:
             engine = self._get_db_connection()
 
@@ -573,15 +584,29 @@ class NuwairyPage(LegacyInquiryPage):
             # الشاشة مابتفضلش مستنية الاستعلام: البحث بيرجع فوراً، واللابل بيتحدث
             # لما الاسم يرجع، والنتيجة المتأخرة بتتجاهل لو العميل أو الفرع اتغيّر.
             if hasattr(self, "lbl_branch_info"):
+                def _dispatch_to_ui(callback):
+                    after = getattr(self, "after", None)
+                    if callable(after):
+                        after(0, callback)      # من خيط تاني: التحديث على خيط الواجهة
+                    else:
+                        callback()
+
                 def _header_work():
-                    return statement_balance.load_client_header(
-                        lambda sql, params: query_cap.read_sql(
-                            text(sql), engine, params=params, notice=self.sheet.master
-                        ),
-                        table_name,
-                        client_no,
-                        branch_code,
-                    )
+                    try:
+                        return statement_balance.load_client_header(
+                            lambda sql, params: query_cap.read_sql(
+                                text(sql), engine, params=params, notice=self.sheet.master
+                            ),
+                            table_name,
+                            client_no,
+                            branch_code,
+                        )
+                    except Exception:
+                        # اللابل مايفضلش على «جاري الجلب» ولا على اسم قديم:
+                        # بيقول إن الاسم ماتجابش، والتفاصيل في رسالة الخطأ.
+                        _dispatch_to_ui(lambda: _header_show(statement_balance.HEADER_ERROR,
+                                                             client_no, branch_code))
+                        raise
 
                 def _header_show(header_text, _client=client_no, _branch=branch_code):
                     if not hasattr(self, "lbl_branch_info"):
