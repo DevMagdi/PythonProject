@@ -423,3 +423,35 @@ def history_totals_query(table):
         "WHERE NCLNT = :client_no AND ngl = :acc_code AND ncur = :curr_code "
         f"AND ndatm > '{CUTOFF}' AND ndatm < :date_from"
     )
+
+
+NO_CLIENT_HEADER = "لا توجد بيانات فرع/عنوان لهذا العميل."
+
+
+def _first_row_text(frame, columns):
+    """أول صف من frame كنصوص، أو None لو frame فاضي أو مش موجود."""
+    if frame is None or len(frame) == 0:
+        return None
+    row = frame.iloc[0]
+    return [str(row.get(column, "") or "") for column in columns]
+
+
+def client_header_text(primary, fallback=None):
+    """
+    سطر اسم العميل وعنوانه فوق كشف الحساب.
+
+    ``primary``: نتيجة الاستعلام بـ BCLNT (Bname, BADRS3, BADRS4).
+    ``fallback``: نتيجة الاستعلام بـ EBCLNT (EBname, EBADRS3, EBADRS4).
+
+    أي منهم ممكن يرجع صفر صفوف، وده طبيعي مش خطأ: عميل مالوش بيانات في
+    الأعمدة دي بيطلعله ``NO_CLIENT_HEADER``. الكود القديم كان بياخد
+    ``iloc[0]`` من النتيجة الفاضية فيقع بـ «single positional indexer is
+    out-of-bounds» والمستخدم يشوف رسالة خطأ بدل جدول فاضي.
+    """
+    found = _first_row_text(primary, ("Bname", "BADRS3", "BADRS4"))
+    if found is None:
+        found = _first_row_text(fallback, ("EBname", "EBADRS3", "EBADRS4"))
+    if found is None:
+        return NO_CLIENT_HEADER
+    name, addr3, addr4 = found
+    return f"اسم العميل: {name}\nالعنوان: {addr3}   {addr4}"
