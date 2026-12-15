@@ -568,25 +568,17 @@ class NuwairyPage(LegacyInquiryPage):
             """)
             df = query_cap.read_sql(q1, engine, params={"client_no": client_no}, notice=self.sheet.master)
 
-            # 📌 أداء: نفس الفكرة على (BCLNT)
-            q2 = text(f"""
-                SELECT DISTINCT Bname, BADRS3, BADRS4
-                FROM {table_name}
-                WHERE BCLNT = :client_no
-            """)
-            df2 = query_cap.read_sql(q2, engine, params={"client_no": client_no}, notice=self.sheet.master)
-
+            # اسم العميل وعنوانه: الاستعلام بـ BCLNT، وبـ EBCLNT لو فاضي. أداء: محتاج
+            # Index على (BCLNT) و(EBCLNT). التفاصيل في statement_balance.load_client_header.
             if hasattr(self, "lbl_branch_info"):
-                df3 = None
-                if df2.empty:
-                    q3 = text(f"""
-                        SELECT DISTINCT EBname, EBADRS3, EBADRS4
-                        FROM {table_name}
-                        WHERE EBCLNT = :client_no
-                    """)
-                    df3 = query_cap.read_sql(q3, engine, params={"client_no": client_no}, notice=self.sheet.master)
-                # نتيجة فاضية مش خطأ: statement_balance.client_header_text بترجّع رسالة «لا توجد بيانات»
-                self.lbl_branch_info.configure(text=statement_balance.client_header_text(df2, df3))
+                header_text = statement_balance.load_client_header(
+                    lambda sql, params: query_cap.read_sql(
+                        text(sql), engine, params=params, notice=self.sheet.master
+                    ),
+                    table_name,
+                    client_no,
+                )
+                self.lbl_branch_info.configure(text=header_text)
 
             # مسحنا الـ self.nuwairy_df لأننا مش هنحمل الملايين في الميموري
 
