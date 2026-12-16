@@ -235,7 +235,7 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                             logging.warning(f"Could not fetch client name: {cl_err}")
 
                     # 4. جلب بيانات التوظيف المحلي
-                    sql, sql_params = screen_queries.local_recruitment_rows(cust_str, cust_int_str)
+                    sql, sql_params = screen_queries.local_recruitment_rows(cust_str, cust_int_str, branch_code)
                     df = query_cap.read_sql(text(sql), engine, params=sql_params, notice=self.recruitment_results_scroll)
 
                     # 5. مطابقة كود العملة باسم العملة من tbl_currency
