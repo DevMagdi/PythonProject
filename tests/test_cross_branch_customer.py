@@ -126,3 +126,92 @@ def test_the_branch_table_fallback_still_answers_when_the_central_row_is_missing
     read = TwoBranchRead(primary=primary)
     text = statement_balance.load_client_header(read, TABLE, "77777", "02")
     assert "اسم من جدول الفرع" in text
+
+
+# ---------------------------------------------------------------------------
+# السلوك اللي المستخدم وصفه: فرع أسيوط مايرجّعش غير عميل أسيوط
+# ---------------------------------------------------------------------------
+TABLE_CAIRO = "[dbo].[TBL_cairo]"
+TABLE_ASSYUT = "[dbo].[TBL_assyut]"
+CANCELLED_MARKER = statement_balance.CANCELLED_MARKER
+
+
+class BranchWorld:
+    """
+    عالم صغير فيه فرعين: جدول مركزي بعمود BBR، جدول حركة لكل فرع، وبيانات
+    ملغاة بمفتاح EBBR + EBCLNT. بيرفض أي استعلام مركزي أو ملغى من غير شرط فرع.
+    """
+
+    def __init__(self, central=(), primary=None, cancelled=()):
+        self.central = list(central)
+        self.primary = dict(primary or {})
+        self.cancelled = list(cancelled)
+        self.calls = []
+
+    def __call__(self, sql, params):
+        params = dict(params or {})
+        self.calls.append((sql, params))
+        branch = str(params.get("branch_no") or "").strip()
+        client = str(params.get("client_no") or "").strip()
+        if "TBL_client_name" in sql:
+            assert "BBR = :branch_no" in sql, "المركزي من غير فرع في المفتاح"
+            rows = [r for r in self.central
+                    if r["BBR"] == branch and r["BCLNT"] == client]
+            return pd.DataFrame(rows[:1], columns=CENTRAL_COLS)
+        if "WHERE BCLNT" in sql:
+            table = TABLE_ASSYUT if TABLE_ASSYUT in sql else TABLE_CAIRO
+            rows = [r for r in self.primary.get(table, []) if r["BCLNT"] == client]
+            return pd.DataFrame(rows[:1], columns=PRIMARY_COLS)
+        if "WHERE EBBR" in sql:
+            assert "EBBR = :branch_no" in sql, "الملغاة من غير فرع في المفتاح"
+            rows = [r for r in self.cancelled
+                    if r["EBBR"] == branch and r["EBCLNT"] == client]
+            return pd.DataFrame(rows[:1], columns=CANCELLED_COLS)
+        raise AssertionError(f"استعلام غير متوقع: {sql}")
+
+
+def test_basic_row_of_the_selected_branch_is_the_one_returned():
+    """الحالة ١: العميل موجود في الأساسي في الفرع المختار ← صف الفرع ده."""
+    world = BranchWorld(central=[
+        {"BBR": "01", "BCLNT": "10001", "BNAME": "عميل القاهرة",
+         "BADRS3": "شارع النيل", "BADRS4": "القاهرة"},
+        {"BBR": "02", "BCLNT": "10001", "BNAME": "عميل أسيوط",
+         "BADRS3": "شارع الجمهورية", "BADRS4": "أسيوط"},
+    ])
+    text = statement_balance.load_client_header(world, TABLE_ASSYUT, "10001", "02")
+
+    assert "عميل أسيوط" in text and "أسيوط" in text
+    assert "عميل القاهرة" not in text and "شارع النيل" not in text
+
+
+def test_cancelled_row_of_the_selected_branch_is_used_when_basic_is_empty():
+    """الحالة ٢: مش في الأساسي، وفيه سجل ملغى لنفس الفرع ← يتعرض معلَّم كملغى."""
+    world = BranchWorld(cancelled=[
+        {"EBBR": "02", "EBCLNT": "10001", "EBNAME": "عميل أسيوط الملغى",
+         "EBADRS1": "", "EBADRS2": "", "EBADRS3": "شارع الجمهورية", "EBADRS4": "أسيوط"},
+    ])
+    text = statement_balance.load_client_header(world, TABLE_ASSYUT, "10001", "02")
+
+    assert "عميل أسيوط الملغى" in text
+    assert CANCELLED_MARKER in text
+    assert text != statement_balance.NO_CLIENT_HEADER
+
+
+def test_a_cancelled_row_from_another_branch_is_never_returned():
+    """الحالة ٣: الملغى الوحيد لفرع تاني ← مفيش نتيجة خالص، مش صف الفرع التاني."""
+    world = BranchWorld(cancelled=[
+        {"EBBR": "01", "EBCLNT": "10001", "EBNAME": "عميل القاهرة الملغى",
+         "EBADRS1": "", "EBADRS2": "", "EBADRS3": "شارع النيل", "EBADRS4": "القاهرة"},
+    ])
+    text = statement_balance.load_client_header(world, TABLE_ASSYUT, "10001", "02")
+
+    assert text == statement_balance.NO_CLIENT_HEADER
+    assert "عميل القاهرة الملغى" not in text
+    # ولو اتغيّر الفرع لصاحب السجل، بيظهر — يعني الشرط شغال في الاتجاهين
+    statement_balance.clear_client_header_cache()
+    world2 = BranchWorld(cancelled=[
+        {"EBBR": "01", "EBCLNT": "10001", "EBNAME": "عميل القاهرة الملغى",
+         "EBADRS1": "", "EBADRS2": "", "EBADRS3": "شارع النيل", "EBADRS4": "القاهرة"},
+    ])
+    assert "عميل القاهرة الملغى" in statement_balance.load_client_header(
+        world2, TABLE_CAIRO, "10001", "01")
