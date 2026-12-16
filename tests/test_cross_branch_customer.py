@@ -1,0 +1,128 @@
+# -*- coding: utf-8 -*-
+"""
+نفس رقم العميل موجود في أكتر من فرع: البيانات الأساسية لازم تيجي من الفرع
+اللي اتاختار على الشاشة، مش من أول صف في الجدول المركزي.
+
+الباج اللي اتقفل هنا: ``client_header_central_query`` كان بيدور بـBCLNT لوحده،
+فعميل رقمه متكرر بين فرعين كان بيرجّع اسم وعنوان شخص من فرع تاني — حصل فعلاً
+مع موظف حط رقم عميل واختار فرع، فطلعله شخص مختلف.
+
+القاعدة اللي الاختبارات دي بتحرسها: الفرع جزء من مفتاح الاستعلام، مش شرط
+اختياري في WHERE، ومن غير فرع الاستعلام المركزي مابيتنفّذش خالص.
+"""
+import pandas as pd
+import pytest
+
+import statement_balance
+
+TABLE = "[dbo].[Clients_Cairo]"
+CENTRAL_COLS = ["BNAME", "BADRS3", "BADRS4"]
+PRIMARY_COLS = ["Bname", "BADRS3", "BADRS4"]
+CANCELLED_COLS = ["EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"]
+
+# نفس رقم العميل في فرعين، بأسماء وعناوين مختلفة
+CENTRAL_ROWS = [
+    {"BBR": "01", "BCLNT": "10001", "BNAME": "أحمد علي - فرع 01",
+     "BADRS3": "شارع النيل", "BADRS4": "القاهرة"},
+    {"BBR": "02", "BCLNT": "10001", "BNAME": "سمير فؤاد - فرع 02",
+     "BADRS3": "شارع الهرم", "BADRS4": "الجيزة"},
+]
+
+
+class TwoBranchRead:
+    """
+    قارئ وهمي بيمثّل الجدول المركزي اللي فيه الرقم في فرعين.
+
+    بيرفض أي استعلام مركزي مفيهوش شرط الفرع، عشان الاختبار يفشل لو حد شال
+    الفرع من المفتاح تاني.
+    """
+
+    def __init__(self, primary=None, cancelled=None):
+        self.primary = primary if primary is not None else pd.DataFrame(columns=PRIMARY_COLS)
+        self.cancelled = cancelled if cancelled is not None else pd.DataFrame(columns=CANCELLED_COLS)
+        self.calls = []
+
+    def __call__(self, sql, params):
+        self.calls.append((sql, dict(params)))
+        if "TBL_client_name" in sql:
+            assert "BBR = :branch_no" in sql, (
+                "الاستعلام المركزي مش بياخد الفرع في المفتاح: " + sql
+            )
+            branch = str(params.get("branch_no") or "").strip()
+            client = str(params.get("client_no") or "").strip()
+            rows = [r for r in CENTRAL_ROWS
+                    if r["BBR"] == branch and r["BCLNT"] == client]
+            return pd.DataFrame(rows[:1], columns=CENTRAL_COLS)
+        if "WHERE BCLNT" in sql:
+            return self.primary
+        if "WHERE EBBR" in sql:
+            return self.cancelled
+        raise AssertionError(f"استعلام غير متوقع: {sql}")
+
+    def central_calls(self):
+        return [c for c in self.calls if "TBL_client_name" in c[0]]
+
+
+@pytest.fixture(autouse=True)
+def _clean_cache():
+    statement_balance.clear_client_header_cache()
+    yield
+    statement_balance.clear_client_header_cache()
+
+
+def test_the_central_lookup_returns_the_selected_branch_row():
+    """الرقم موجود في 01 و02: كل فرع لازم ياخد صفه هو."""
+    read = TwoBranchRead()
+    first = statement_balance.load_client_header(read, TABLE, "10001", "01")
+    statement_balance.clear_client_header_cache()
+    second = statement_balance.load_client_header(read, TABLE, "10001", "02")
+
+    assert "أحمد علي - فرع 01" in first
+    assert "شارع النيل" in first
+    assert "سمير فؤاد - فرع 02" in second
+    assert "شارع الهرم" in second
+    assert "سمير" not in first, "فرع 01 رجّع اسم فرع تاني"
+    assert "أحمد" not in second, "فرع 02 رجّع اسم فرع تاني"
+
+
+def test_the_branch_is_part_of_the_central_key():
+    sql = statement_balance.client_header_central_query()
+    assert "BBR = :branch_no" in sql
+    assert "BCLNT = :client_no" in sql
+    assert sql.index("BBR") < sql.index("BCLNT"), "الفرع الأول زي ترتيب فهرس البحث"
+
+    read = TwoBranchRead()
+    statement_balance.load_client_header(read, TABLE, "10001", "02")
+    assert read.central_calls(), "الاستعلام المركزي مااتنفذش"
+    _sql, params = read.central_calls()[0]
+    assert params["branch_no"] == "02"
+    assert params["client_no"] == "10001"
+
+
+def test_without_a_branch_the_central_table_is_never_queried():
+    """من غير فرع مفيش مفتاح يميّز الصف، فالمفروض ما نسألش المركزي خالص."""
+    read = TwoBranchRead()
+    text = statement_balance.load_client_header(read, TABLE, "10001")
+
+    assert read.central_calls() == []
+    assert text == statement_balance.NO_CLIENT_HEADER
+
+
+def test_the_balance_screen_uses_the_same_branch_key():
+    """شاشة رصيد العميل بتستخدم نفس الدالة، فبتاخد نفس الإجابة."""
+    empty = pd.DataFrame({"BNAME": [None], "PGL": ["101"]})
+    read = TwoBranchRead()
+    assert statement_balance.client_name(read, TABLE, "10001", "02", empty) == \
+        "سمير فؤاد - فرع 02"
+    statement_balance.clear_client_header_cache()
+    read = TwoBranchRead()
+    assert statement_balance.client_name(read, TABLE, "10001", "01", empty) == \
+        "أحمد علي - فرع 01"
+
+
+def test_the_branch_table_fallback_still_answers_when_the_central_row_is_missing():
+    """الرقم مش في المركزي بالفرع ده: جدول الفرع هو اللي بيرد."""
+    primary = pd.DataFrame([["اسم من جدول الفرع", "شارع أ", "القاهرة"]], columns=PRIMARY_COLS)
+    read = TwoBranchRead(primary=primary)
+    text = statement_balance.load_client_header(read, TABLE, "77777", "02")
+    assert "اسم من جدول الفرع" in text
