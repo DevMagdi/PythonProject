@@ -108,14 +108,18 @@ def returned_cheques_rows(branch_code, cust_str, cust_int_str):
     }
 
 
-def local_recruitment_rows(cust_str, cust_int_str):
-    """بيانات التوظيف المحلي لعميل."""
+def local_recruitment_rows(cust_str, cust_int_str, branch_code):
+    """بيانات التوظيف المحلي لعميل في الفرع المختار."""
     sql = """
         SELECT IGL, ISUB, ICUR, ICOD, IAMT17, IAMT19, IAMT20, IAMT21
         FROM [dbo].[tbl_localrecruitmentprocesses]
-        WHERE iclnt = :cust OR iclnt = :cust_int
+        WHERE IBR = :branch AND (iclnt = :cust OR iclnt = :cust_int)
     """
-    return sql, {"cust": _text(cust_str), "cust_int": _text(cust_int_str)}
+    return sql, {
+        "branch": _text(branch_code),
+        "cust": _text(cust_str),
+        "cust_int": _text(cust_int_str),
+    }
 
 
 def collaterals_client_name(table, account_no):

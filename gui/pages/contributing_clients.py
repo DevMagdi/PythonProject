@@ -113,7 +113,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
         # =========================================
         # 📊 عرض تفاصيل حركات العميل (النافذة المنبثقة)
         # =========================================
-        def show_client_details(client_name, client_code):
+        def show_client_details(client_name, client_code, client_branch):
             details_win = ctk.CTkToplevel(self)
             details_win.title(f"تفاصيل حركات العميل: {client_name}")
             details_win.geometry("850x600")
@@ -147,10 +147,10 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                                    HAMTDR, \
                                    HBRD
                             FROM [dbo].[TBL_contributng_clients] \
-                            WHERE HCODL = ?
+                            WHERE HCODL = ? AND HBRD = ?
                             ORDER BY Hdat DESC \
                             """
-                    df_details = query_cap.read_sql(query, engine, params=(client_code,), notice=self.contrib_results_scroll)
+                    df_details = query_cap.read_sql(query, engine, params=(client_code, client_branch), notice=self.contrib_results_scroll)
                     self.after(0, lambda d=df_details: render_details_ui(d))
                 except Exception as e:
                     err_msg = str(e)
@@ -242,6 +242,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                 raw_name = row.get('HNAME', 'غير متوفر')
                 client_name = format_arabic_name(raw_name)
                 client_code = row.get('HCODL', '—')
+                client_branch = row.get('HBRD', '—')
 
                 card = ctk.CTkFrame(self.contrib_results_scroll, fg_color=CARD_BG, corner_radius=10, border_width=1,
                                     border_color="#CBD5E1", cursor="hand2")
@@ -261,8 +262,8 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
                 ctk.CTkLabel(code_frame, text=f"{client_code}", font=("Segoe UI", 16, "bold"),
                              text_color=FIB_GOLD_TEXT).pack(side="right", padx=(5, 10), pady=5)
 
-                def on_card_click(event, n=client_name, c=client_code):
-                    show_client_details(n, c)
+                def on_card_click(event, n=client_name, c=client_code, b=client_branch):
+                    show_client_details(n, c, b)
 
                 card.bind("<Button-1>", on_card_click)
                 inner_row.bind("<Button-1>", on_card_click)
@@ -296,7 +297,7 @@ class ContributingClientsInquiryPage(LegacyInquiryPage):
 
                     # الاستعلام الرئيسي لجلب العميل برقم كودي موحد فقط
                     query = """
-                            SELECT DISTINCT HNAME, HCODL
+                            SELECT DISTINCT HNAME, HCODL, HBRD
                             FROM [dbo].[TBL_contributng_clients] \
                             WHERE HNAME LIKE ?
                             ORDER BY HNAME ASC \

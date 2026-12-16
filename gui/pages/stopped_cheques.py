@@ -69,9 +69,9 @@ class StoppedChequesPage(BaseInquiryPage):
             sql_cheques = """
                 SELECT BCHNO, BDAT, BDAT1, BCOD
                 FROM [dbo].[TBL_cheques]
-                WHERE BCLNT_Idx = ?
+                WHERE BCLNT_Idx = ? AND MBR_Idx = ?
             """
-            df_cheques = query_cap.read_sql(sql_cheques, engine, params=(str(acc_num),))
+            df_cheques = query_cap.read_sql(sql_cheques, engine, params=(str(acc_num), str(branch_code)))
             return cust_name, df_cheques
 
         self.run_async(work, self._on_data_loaded)
