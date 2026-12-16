@@ -208,11 +208,13 @@ def test_matrix_3_both_empty_gives_the_message_and_no_exception():
 
 
 def test_matrix_4_without_a_branch_there_is_no_cancelled_query():
-    """من غير رقم فرع مفيش مفتاح للاستعلام التاني: قراءة واحدة ورسالة."""
+    """من غير رقم فرع: لا المركزي ولا الملغاة — قراءة واحدة على جدول الفرع."""
     read = FakeRead()
     assert statement_balance.load_client_header(read, TABLE, 19152) == \
         statement_balance.NO_CLIENT_HEADER
-    assert len(read.calls) == 2, "من غير فرع: المركزي وجدول الفرع بس"
+    assert len(read.calls) == 1, "من غير فرع: جدول الفرع بس"
+    assert "TBL_client_name" not in read.calls[0][0], \
+        "المركزي بيتقرأ بـBBR + BCLNT، فمن غير فرع مايتقراش"
 
 
 def test_a_reader_returning_none_is_treated_as_empty():
@@ -384,7 +386,8 @@ def test_the_central_query_is_indexed_shape():
     upper = sql.upper()
     assert "TBL_CLIENT_NAME" in upper
     assert "TOP 1" in upper and "DISTINCT" not in upper
-    assert "WHERE BCLNT = :client_no" in sql
+    # الفرع جزء من المفتاح: BBR الأول وبعده BCLNT، زي ترتيب فهرس البحث
+    assert "WHERE BBR = :branch_no AND BCLNT = :client_no" in sql
     assert "BNAME IS NOT NULL" in sql
 
 

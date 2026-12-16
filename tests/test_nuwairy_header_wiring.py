@@ -214,7 +214,7 @@ def test_empty_primary_label_comes_from_the_cancelled_query(page_module, monkeyp
                   if ("WHERE BCLNT" in s and "TBL_client_name" not in s) or "WHERE EBBR" in s]
     assert [("WHERE BCLNT" in s, "WHERE EBBR" in s) for s, _p in header_sql] == [
         (True, False), (False, True)], "لازم استعلامين مختلفين: BCLNT وبعده EBBR + EBCLNT"
-    assert header_sql[0][1] == {"client_no": "19152"}
+    assert header_sql[0][1] == {"client_no": "19152", "branch_no": "01"}
     assert header_sql[1][1] == {"client_no": "19152", "branch_no": "01"}
     assert not [c for c in messages.calls if c[0] == "showerror"], "ظهرت نافذة خطأ"
 
@@ -381,6 +381,10 @@ def test_a_failed_lookup_after_a_successful_one_leaves_no_old_name(page_module, 
         client = str((params or {}).get("client_no", ""))
         if "TBL_RESTRICTED" in sql or "Allowed_User" in sql:
             return pd.DataFrame({"Status": ["ALLOWED"]})
+        if "TBL_client_name" in sql:
+            # الجدول المركزي بيتقرأ بـBBR + BCLNT؛ هنا فاضي عشان الرد ييجي من
+            # جدول الفرع زي ما الاختبار ده بيقصد.
+            return _frame(CENTRAL_COLS)
         if "WHERE BCLNT" in sql:
             if client == "11111":
                 return _frame(PRIMARY_COLS, ["أحمد علي", "شارع النيل", "الجيزة"])

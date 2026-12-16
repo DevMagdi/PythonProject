@@ -574,16 +574,19 @@ def client_header_text(primary, cancelled=None, central=None):
 
 def client_header_central_query():
     """
-    الاسم والعنوان من جدول العملاء المركزي ``dbo.TBL_client_name`` بـBCLNT.
+    الاسم والعنوان من جدول العملاء المركزي ``dbo.TBL_client_name`` بمفتاحين:
+    BBR (الفرع) وBCLNT (رقم العميل).
 
-    الجدول ده عليه فهرس (IX_TBL_client_name_BCLNT) وبتستخدمه شاشة البحث عن
-    العملاء (customer.py)، فهو أسرع طريق لاسم برقم العميل. اسمه ثابت في الكود
-    (مش جاي من الداتابيز) فمفيش داعي لـsafe_table.
+    رقم العميل بيتكرر بين الفروع، فمفتاح BCLNT لوحده بيرجّع أول صف موجود بأي
+    فرع — وده اللي طلّع بيانات شخص من فرع تاني على شاشة الاستعلام. الفرع جزء
+    من المفتاح، مش شرط اختياري.
+
+    اسم الجدول ثابت في الكود (مش جاي من الداتابيز) فمفيش داعي لـsafe_table.
     """
     return (
         "SELECT TOP 1 BNAME, BADRS3, BADRS4\n"
         "FROM [dbo].[TBL_client_name]\n"
-        "WHERE BCLNT = :client_no\n"
+        "WHERE BBR = :branch_no AND BCLNT = :client_no\n"
         "  AND BNAME IS NOT NULL AND BNAME <> ''"
     )
 
@@ -657,7 +660,8 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
     """
     الاسم والعنوان بترتيب المحاولات، وأول نتيجة فيها صف بتوقف البحث.
 
-    1. ``dbo.TBL_client_name`` بـBCLNT — مفهرس، بيرد فوراً أو بيرجع فاضي فوراً.
+    1. ``dbo.TBL_client_name`` بـBBR + BCLNT — الفرع جزء من المفتاح، ولو مفيش
+       رقم فرع الخطوة دي بتتخطّى (مش بتتنفّذ بمفتاح ناقص).
     2. جدول الفرع بـBCLNT.
     3. جدول الفرع بمفاتيح الملغاة EBBR + EBCLNT.
 
@@ -676,8 +680,15 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
         if cached is not None:
             return cached
 
-    params = {"client_no": client_no}
-    central, central_timeout = _read_header(read, client_header_central_query(), params)
+    params = {"client_no": client_no, "branch_no": branch_no}
+    central = None
+    central_timeout = False
+    if branch_no not in (None, ""):
+        # من غير فرع مفيش مفتاح يميّز العميل عن نفسه في فرع تاني، فالمركزي
+        # بيتخطّى خالص وبنروح على جدول الفرع (اللي هو فرع واحد بالتعريف).
+        central, central_timeout = _read_header(
+            read, client_header_central_query(), params
+        )
 
     primary = None
     primary_timeout = False
