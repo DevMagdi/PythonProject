@@ -11,6 +11,7 @@ import pandas as pd
 import pytest
 
 import screen_queries
+import statement_balance
 
 CHEQUE_TABLE = "tbl_refferedcheques"
 PAYLOAD = "' OR 1=1; DROP TABLE TBL_clients --"
@@ -45,6 +46,20 @@ class FakeReader:
     @property
     def cheque_calls(self):
         return [(sql, params) for sql, params in self.calls if CHEQUE_TABLE in sql]
+
+
+@pytest.fixture(autouse=True)
+def _clean_name_cache():
+    """
+    كاش الأسماء المشترك بيتفضّى بين الاختبارات.
+
+    load_returned_cheques بقى بياخد الاسم من statement_balance، والكاش هناك
+    مفتاحه (الجدول، الفرع، رقم العميل) — وكل الاختبارات هنا بتستخدم نفس
+    المفاتيح بقارئ مختلف، فمن غير التفريغ نتيجة اختبار بتتسرب للي بعده.
+    """
+    statement_balance.clear_client_header_cache()
+    yield
+    statement_balance.clear_client_header_cache()
 
 
 BRANCH_OK = pd.DataFrame({"TableName": ["tbl_clients"]})

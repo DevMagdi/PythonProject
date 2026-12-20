@@ -15,7 +15,7 @@ import customtkinter as ctk
 import pandas as pd
 from sqlalchemy import text
 
-import screen_queries
+import statement_balance
 
 from gui import branch_loader
 from gui import query_cap
@@ -160,12 +160,25 @@ class CustomerCollateralsInquiryPage(LegacyInquiryPage):
                     if not client_table_name or client_table_name.lower() == 'nan':
                         raise Exception("اسم جدول العملاء (tablename) غير مسجل لهذا الفرع.")
 
-                    # 2. جلب اسم العميل (Bname) من الجدول المستخرج بناءً على رقم العميل (bclnt)
-                    client_query, client_params = screen_queries.collaterals_client_name(
-                        client_table_name, account_no)
-                    df_client = query_cap.read_sql(text(client_query), engine, params=client_params, notice=self.col_results_scroll)
-                    client_name = str(
-                        df_client.iloc[0]['Bname']).strip() if not df_client.empty else "الاسم غير مدرج بالجدول"
+                    # 2. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه:
+                    # البيانات الأساسية المركزية بالفرع ورقم العميل، بعدين جدول
+                    # الفرع، بعدين الملغاة (ومعاها «(حساب ملغي)»). كان هنا
+                    # استعلام على جدول الفرع لوحده بـBCLNT، فاسم موجود في
+                    # الأساسية كان بيطلع «الاسم غير مدرج بالجدول».
+                    def read_named(sql_text, params):
+                        return query_cap.read_sql(text(sql_text), engine, params=params,
+                                                  notice=self.col_results_scroll)
+
+                    client_name = statement_balance.CLIENT_UNKNOWN
+                    try:
+                        client_name = statement_balance.client_display_name(
+                            read_named, client_table_name, account_no, branch_code,
+                            fix=self.fix_arabic_name,
+                            client_variants=statement_balance.client_number_variants(account_no),
+                            branch_variants=statement_balance.branch_number_variants(branch_code),
+                        )
+                    except Exception as cl_err:
+                        logging.warning("تعذر جلب اسم العميل: %s", cl_err)
 
                     # 3. جدول الضمانات (TBL_customer_Collaterals): جلب الحقول المطلوبة حرفياً
                     col_query = """
