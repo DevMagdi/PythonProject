@@ -782,6 +782,42 @@ def fill_missing_names(frame, read, branch_table_for=None, source="BNAME",
     return filled
 
 
+# اسم العميل اللي بيتعرض جنب نتائج الشاشة. كلمتين مختلفتين عن بعض عن قصد:
+# - مفيش اسم خالص في البيانات الأساسية ولا الملغاة.
+# - الاستعلام طلع بمهلة، فالاسم ماتجابش — مانقولش «غير مسجل» على حاجة مش متأكدين منها.
+CLIENT_UNKNOWN = "غير مسجل"
+CLIENT_NAME_TIMEOUT = "تعذر جلب اسم العميل (مهلة الاستعلام)"
+
+
+def client_display_name(read, table_name, client_no, branch_no=None, fix=None):
+    """
+    اسم العميل اللي بيتعرض جنب نتائج أي شاشة استعلام.
+
+    الترتيب هو ترتيب ``load_client_identity``، وكل خطوة بأعمدتها هي:
+    1. البيانات الأساسية المركزية ``dbo.TBL_client_name``: BBR + BCLNT ← BNAME.
+    2. البيانات الأساسية في جدول الفرع: BCLNT ← BNAME.
+    3. البيانات الملغاة في جدول الفرع: EBBR + EBCLNT ← EBNAME.
+
+    يعني البحث في الأساسية بـBCLNT وBNAME، والملغاة بـEBCLNT وEBNAME — مفيش خلط
+    بين المجموعتين. الاسم اللي جاي من الملغاة بس هو اللي بياخد ``CANCELLED_MARKER``.
+
+    ``fix`` اختياري: دالة تصلّح الاسم (زي ``fix_arabic_name`` في الشاشات) وبتتنفّذ
+    على الاسم لوحده قبل ما العلامة تتضاف، فالعلامة ماتتعدلش.
+
+    بيرجّع ``CLIENT_UNKNOWN`` لو مفيش اسم، و``CLIENT_NAME_TIMEOUT`` لو الاستعلام
+    طلع بمهلة من غير اسم.
+    """
+    name, _address, is_cancelled, timed_out = load_client_identity(
+        read, table_name, client_no, branch_no
+    )
+    if name:
+        label = (fix(name) or name) if fix is not None else name
+        return f"{label} {CANCELLED_MARKER}" if is_cancelled else label
+    if timed_out:
+        return CLIENT_NAME_TIMEOUT
+    return CLIENT_UNKNOWN
+
+
 def load_client_header(read, table_name, client_no, branch_no=None, now=None,
                        use_cache=True):
     """
