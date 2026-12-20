@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 import page_errors
 import screen_queries
+import statement_balance
 
 from gui import branch_loader
 from gui import query_cap
@@ -222,17 +223,25 @@ class LocalRecruitmentPage(LegacyInquiryPage):
                     except Exception as b_err:
                         logging.error(f"Error fetching TableName: {b_err}")
 
-                    # 3. جلب اسم العميل
-                    fetched_client_name = "غير مسجل"
-                    if target_table:
-                        try:
-                            client_query, client_params = screen_queries.client_name(
-                                target_table, cust_str, cust_int_str)
-                            client_df = query_cap.read_sql(text(client_query), engine, params=client_params, notice=self.recruitment_results_scroll)
-                            if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
-                                fetched_client_name = str(client_df.iloc[0].get('BNAME')).strip()
-                        except Exception as cl_err:
-                            logging.warning(f"Could not fetch client name: {cl_err}")
+                    # 3. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه:
+                    # البيانات الأساسية المركزية بالفرع ورقم العميل، بعدين جدول
+                    # الفرع، بعدين الملغاة (ومعاها «(حساب ملغي)»). كان هنا
+                    # استعلام على جدول الفرع لوحده، فاسم موجود في الأساسية كان
+                    # بيطلع «غير مسجل». الرقم بيتسأل باحتمالات الأصفار (ومنها
+                    # الشكل الرقمي اللي الشاشة كانت بتسأل بيه).
+                    def read_named(sql_text, params):
+                        return query_cap.read_sql(text(sql_text), engine, params=params,
+                                                  notice=self.recruitment_results_scroll)
+
+                    fetched_client_name = statement_balance.CLIENT_UNKNOWN
+                    try:
+                        fetched_client_name = statement_balance.client_display_name(
+                            read_named, target_table, cust_str, str(branch_code).strip(),
+                            client_variants=statement_balance.client_number_variants(cust_str),
+                            branch_variants=statement_balance.branch_number_variants(branch_code),
+                        )
+                    except Exception as cl_err:
+                        logging.warning(f"Could not fetch client name: {cl_err}")
 
                     # 4. جلب بيانات التوظيف المحلي
                     sql, sql_params = screen_queries.local_recruitment_rows(cust_str, cust_int_str)

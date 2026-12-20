@@ -1,8 +1,13 @@
 # -*- coding: utf-8 -*-
+import logging
+
 import customtkinter as ctk
 import pandas as pd
+from sqlalchemy import text
 from utils import safe_table
 from tkinter import messagebox
+
+import statement_balance
 
 from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
@@ -64,14 +69,24 @@ class RejectedChequesPage(BaseInquiryPage):
             if not engine:
                 raise Exception(DB_UNAVAILABLE_MESSAGE)
 
-            # 1️⃣ جلب اسم العميل مرة واحدة فقط
-            sql_client = f"""
-                SELECT TOP 1 BNAME
-                FROM {table_name}
-                WHERE BCLNT = ? AND BNAME IS NOT NULL AND BNAME <> ''
-            """
-            df_client = query_cap.read_sql(sql_client, engine, params=(acc_num,))
-            cust_name = self.fix_arabic_name(df_client.iloc[0]['BNAME']) if not df_client.empty else "غير مدرج"
+            # 1️⃣ اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه: البيانات
+            # الأساسية المركزية بالفرع ورقم الحساب، بعدين جدول الفرع، بعدين
+            # الملغاة (والاسم الجاي من الملغاة بياخد «(حساب ملغي)»).
+            # كان هنا استعلام على جدول الفرع لوحده بـBCLNT من غير الفرع، فاسم
+            # موجود في البيانات الأساسية كان بيطلع «غير مدرج».
+            def read_named(sql_text, params):
+                return query_cap.read_sql(text(sql_text), engine, params=params)
+
+            try:
+                cust_name = statement_balance.client_display_name(
+                    read_named, table_name, acc_num, str(branch_code).strip(),
+                    fix=self.fix_arabic_name,
+                    client_variants=statement_balance.client_number_variants(acc_num),
+                    branch_variants=statement_balance.branch_number_variants(branch_code),
+                )
+            except Exception as cl_err:
+                logging.warning("تعذر جلب اسم العميل: %s", cl_err)
+                cust_name = statement_balance.CLIENT_UNKNOWN
 
             # 2️⃣ استخدام الـ Index الجديد MCLNT_Idx للسرعة القصوى
             sql_cheques = """

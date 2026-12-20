@@ -10,7 +10,9 @@ import tkinter as tk
 from tkinter import messagebox
 import customtkinter as ctk
 import pandas as pd
-from utils import safe_table
+from sqlalchemy import text
+
+import statement_balance
 
 from gui import branch_loader
 from gui import query_cap
@@ -252,25 +254,32 @@ class InstructionsPage(LegacyInquiryPage):
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
 
-                    # 2. جلب اسم العميل باستخدام Index عمود BCLNT مباشرة
-                    fetched_client_name = "غير مسجل"
-                    if target_table and pd.notna(target_table) and str(target_table).strip():
-                        try:
-                            clean_tbl = safe_table(target_table)
-                            c_placeholders_tbl = ",".join(["?"] * len(cust_variants))
+                    # 2. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه:
+                    # البيانات الأساسية المركزية بالفرع ورقم العميل، بعدين جدول
+                    # الفرع، بعدين الملغاة (والاسم الجاي من الملغاة بياخد
+                    # «(حساب ملغي)»).
+                    # كان هنا استعلام على جدول الفرع لوحده بـBCLNT من غير
+                    # الفرع، فعميل موجود في البيانات الأساسية كان بيطلع
+                    # «غير مسجل» (باج 20 ديسمبر). احتمالات الأصفار اللي الشاشة
+                    # بتبنيها بتتبعت زي ما هي، فالمفتاح بيفضل بنفس شكله في
+                    # البيانات.
+                    def read_named(sql_text, params):
+                        return query_cap.read_sql(text(sql_text), engine, params=params)
 
-                            client_query = f"""
-                                SELECT TOP 1 BNAME 
-                                FROM {clean_tbl}
-                                WHERE BCLNT IN ({c_placeholders_tbl})
-                                  AND BNAME IS NOT NULL 
-                                  AND BNAME <> ''
-                            """
-                            client_df = query_cap.read_sql(client_query, engine, params=tuple(cust_variants))
-                            if not client_df.empty and pd.notna(client_df.iloc[0].get('BNAME')):
-                                fetched_client_name = str(client_df.iloc[0]['BNAME']).strip()
-                        except Exception as cl_err:
-                            logging.warning(f"Could not fetch client name: {cl_err}")
+                    fetched_client_name = statement_balance.CLIENT_UNKNOWN
+                    try:
+                        fetched_client_name = statement_balance.client_display_name(
+                            read_named,
+                            str(target_table).strip()
+                            if target_table is not None and pd.notna(target_table) else None,
+                            clean_cust,
+                            clean_branch,
+                            fix=self.fix_arabic_name,
+                            client_variants=cust_variants,
+                            branch_variants=branch_variants,
+                        )
+                    except Exception as cl_err:
+                        logging.warning(f"Could not fetch client name: {cl_err}")
 
                     # 3. الاستعلام المباشر والسريع من جدول التعليمات (تفعيل IX_Instructions_TCLNT_TBR)
                     c_placeholders = ",".join(["?"] * len(cust_variants))
@@ -304,7 +313,9 @@ class InstructionsPage(LegacyInquiryPage):
 
         def on_data_loaded(df, client_name, cust_no, branch_name):
             self._current_df = df
-            self._client_name = self.fix_arabic_name(client_name)
+            # الاسم جاي جاهز من client_display_name (اللي بيصلّحه بنفس
+            # fix_arabic_name)، فمفيش تصليح تاني هنا عشان مايتصلحش مرتين.
+            self._client_name = client_name
             self._cust_no = cust_no
             self._branch_name = branch_name
             render_page()

@@ -574,7 +574,88 @@ def client_header_text(primary, cancelled=None, central=None):
     return f"اسم العميل: {label}\nالعنوان: {address}"
 
 
-def client_header_central_query():
+def _key_values(value, variants=None):
+    """
+    قيم المفتاح اللي بتتسأل عليها في العمود.
+
+    من غير ``variants`` القيمة بترجع زي ما هي (حتى لو ``None``) — قيمة واحدة،
+    فالاستعلام بيفضل بنفس شكله القديم بالحرف: ``BCLNT = :client_no``.
+
+    لما يبقى فيه احتمالات (زي الأصفار البادئة اللي شاشة التعليمات بتبنيها)،
+    التكرار والفاضي بيتشالوا. احتمالات أكتر من قيمة بتتحول لـ``IN``.
+    """
+    if not variants:
+        return [value]
+
+    values = []
+    for item in variants:
+        if item is None:
+            continue
+        text = str(item).strip()
+        if text and text not in values:
+            values.append(text)
+    return values
+
+
+def client_number_variants(value):
+    """
+    احتمالات رقم العميل زي ما الداتا متخزنة: الرقم زي ما اتكتب، ومن غير أصفار
+    البداية، وبأصفار 6 و7 خانات.
+
+    أرقام العملاء في النظام القديم متخزنة بأطوال مختلفة (10 و000010 و0000010
+    كلهم نفس العميل)، والشاشات كانت بتبني الاحتمالات دي بنفسها. الفرق إنها
+    هنا بتتحوّل باراميترات مربوطة، مش نص في الاستعلام.
+    """
+    clean = "" if value is None else str(value).strip()
+    if not clean:
+        return None
+    variants = []
+    for item in (clean, clean.lstrip("0"), clean.zfill(6), clean.zfill(7)):
+        if item and item not in variants:
+            variants.append(item)
+    return variants or None
+
+
+def branch_number_variants(value):
+    """احتمالات كود الفرع: زي ما اتكتب، ومن غير أصفار البداية، و3 خانات."""
+    clean = "" if value is None else str(value).strip()
+    if not clean:
+        return None
+    variants = []
+    for item in (clean, clean.lstrip("0"), clean.zfill(3)):
+        if item and item not in variants:
+            variants.append(item)
+    return variants or None
+
+
+def _key_params(name, values):
+    """
+    باراميترات عمود المفتاح: اسم واحد لقيمة واحدة (``client_no``)، وأسماء
+    مرقّمة للاحتمالات (``client_no_0`` … ``client_no_3``).
+
+    الشكل ده لازم يطابق شكل الشرط اللي ``client_header_*_query`` بتبنيه بنفس
+    ``_key_values`` — الاتنين بيقروا نفس القيم، فالاسم دايمًا موجود.
+    """
+    if len(values) <= 1:
+        return {name: values[0] if values else None}
+    return {f"{name}_{index}": value for index, value in enumerate(values)}
+
+
+def client_header_params(client_no, branch_no=None, client_variants=None,
+                         branch_variants=None):
+    """
+    باراميترات الاستعلامات التلاتة، بنفس القيم اللي الاستعلامات اتبنت بيها.
+
+    المفاتيح الزيادة في استعلام مش بيستخدمها بتتجاهل، فمفيش داعي لنسخة لكل
+    استعلام، ومستحيل يحصل إن الاستعلام مستني باراميتر مش موجود.
+    """
+    params = {}
+    params.update(_key_params("branch_no", _key_values(branch_no, branch_variants)))
+    params.update(_key_params("client_no", _key_values(client_no, client_variants)))
+    return params
+
+
+def client_header_central_query(client_variants=None, branch_variants=None):
     """
     الاسم والعنوان من جدول العملاء المركزي ``dbo.TBL_client_name`` بمفتاحين:
     BBR (الفرع) وBCLNT (رقم العميل).
@@ -583,17 +664,33 @@ def client_header_central_query():
     فرع — وده اللي طلّع بيانات شخص من فرع تاني على شاشة الاستعلام. الفرع جزء
     من المفتاح، مش شرط اختياري.
 
+    ``client_variants`` / ``branch_variants`` اختيارية: احتمالات الأصفار
+    البادئة اللي بعض الشاشات بتبنيها. من غيرها المفتاح قيمة واحدة زي الأول.
+
     اسم الجدول ثابت في الكود (مش جاي من الداتابيز) فمفيش داعي لـsafe_table.
     """
+    # الاحتمالات بتتحول لـIN بأسماء باراميترات مرقّمة. الأسماء نفسها ثابتة
+    # الشكل (اسم العمود + رقم)، والقيم كلها بتروح parameters مربوطة، فمفيش
+    # قيمة مستخدم بتتحط في نص الـSQL.
+    branch_keys = [f"branch_no_{index}"
+                   for index in range(len(_key_values(None, branch_variants)))]
+    client_keys = [f"client_no_{index}"
+                   for index in range(len(_key_values(None, client_variants)))]
+    branch_sql = "BBR = :branch_no"
+    if len(branch_keys) > 1:
+        branch_sql = f"BBR IN ({', '.join(':' + key for key in branch_keys)})"
+    client_sql = "BCLNT = :client_no"
+    if len(client_keys) > 1:
+        client_sql = f"BCLNT IN ({', '.join(':' + key for key in client_keys)})"
     return (
         "SELECT TOP 1 BNAME, BADRS3, BADRS4\n"
         "FROM [dbo].[TBL_client_name]\n"
-        "WHERE BBR = :branch_no AND BCLNT = :client_no\n"
+        f"WHERE {branch_sql} AND {client_sql}\n"
         "  AND BNAME IS NOT NULL AND BNAME <> ''"
     )
 
 
-def client_header_primary_query(table_name):
+def client_header_primary_query(table_name, client_variants=None):
     """
     الاسم والعنوان من جدول الفرع بـBCLNT: مفتاح واحد، ``TOP 1``.
 
@@ -602,15 +699,20 @@ def client_header_primary_query(table_name):
     أول صف)، وشرط إن الاسم مش NULL ومش فاضي.
     """
     table = safe_table(table_name)
+    client_keys = [f"client_no_{index}"
+                   for index in range(len(_key_values(None, client_variants)))]
+    client_sql = "BCLNT = :client_no"
+    if len(client_keys) > 1:
+        client_sql = f"BCLNT IN ({', '.join(':' + key for key in client_keys)})"
     return (
         "SELECT TOP 1 Bname, BADRS3, BADRS4\n"
         f"FROM {table}\n"
-        "WHERE BCLNT = :client_no\n"
+        f"WHERE {client_sql}\n"
         "  AND Bname IS NOT NULL AND Bname <> ''"
     )
 
 
-def client_header_cancelled_query(table_name):
+def client_header_cancelled_query(table_name, client_variants=None, branch_variants=None):
     """
     الاسم والعنوان من البيانات الملغاة في جدول الفرع: EBBR + EBCLNT، ``TOP 1``.
 
@@ -623,10 +725,20 @@ def client_header_cancelled_query(table_name):
     - الترتيب EBBR قبل EBCLNT هو ترتيب الفهرس في deploy/sql/index_header_lookup.sql.
     """
     table = safe_table(table_name)
+    branch_keys = [f"branch_no_{index}"
+                   for index in range(len(_key_values(None, branch_variants)))]
+    client_keys = [f"client_no_{index}"
+                   for index in range(len(_key_values(None, client_variants)))]
+    branch_sql = "EBBR = :branch_no"
+    if len(branch_keys) > 1:
+        branch_sql = f"EBBR IN ({', '.join(':' + key for key in branch_keys)})"
+    client_sql = "EBCLNT = :client_no"
+    if len(client_keys) > 1:
+        client_sql = f"EBCLNT IN ({', '.join(':' + key for key in client_keys)})"
     return (
         "SELECT TOP 1 EBNAME, EBADRS1, EBADRS2, EBADRS3, EBADRS4\n"
         f"FROM {table}\n"
-        "WHERE EBBR = :branch_no AND EBCLNT = :client_no\n"
+        f"WHERE {branch_sql} AND {client_sql}\n"
         "  AND EBNAME IS NOT NULL AND EBNAME <> ''"
     )
 
@@ -658,7 +770,7 @@ def _is_empty(frame):
 
 
 def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
-                         use_cache=True):
+                         use_cache=True, client_variants=None, branch_variants=None):
     """
     الاسم والعنوان بترتيب المحاولات، وأول نتيجة فيها صف بتوقف البحث.
 
@@ -674,6 +786,11 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
     بيرجّع ``(name, address, is_cancelled, timed_out)``. الاسم ``None`` معناها
     مفيش نتيجة. النتيجة اللي فيها اسم بتتخزن في الكاش (الجدول، الفرع، رقم
     العميل) لحد ``HEADER_CACHE_TTL_SECONDS``.
+
+    ``client_variants`` / ``branch_variants`` اختيارية: احتمالات الأصفار
+    البادئة (زي ما شاشة التعليمات بتبنيها)، وبتتحوّل لـ``IN (...)`` في كل
+    الخطوات. من غيرها كل مفتاح قيمة واحدة زي الأول. ولو مفيش جدول فرع،
+    الخطوتين التانية والتالتة بتتخطّوا — المركزي شغال بالفرع والرقم لوحدهما.
     """
     key = client_header_cache_key(table_name, branch_no, client_no)
     moment = time.monotonic() if now is None else now
@@ -682,30 +799,32 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
         if cached is not None:
             return cached
 
-    params = {"client_no": client_no, "branch_no": branch_no}
+    has_table = table_name is not None and str(table_name).strip() != ""
+    params = client_header_params(client_no, branch_no, client_variants, branch_variants)
     central = None
     central_timeout = False
     if branch_no not in (None, ""):
         # من غير فرع مفيش مفتاح يميّز العميل عن نفسه في فرع تاني، فالمركزي
         # بيتخطّى خالص وبنروح على جدول الفرع (اللي هو فرع واحد بالتعريف).
         central, central_timeout = _read_header(
-            read, client_header_central_query(), params
+            read, client_header_central_query(client_variants, branch_variants), params
         )
 
     primary = None
     primary_timeout = False
-    if _is_empty(central):
+    if _is_empty(central) and has_table:
         primary, primary_timeout = _read_header(
-            read, client_header_primary_query(table_name), params
+            read, client_header_primary_query(table_name, client_variants), params
         )
 
     cancelled = None
     cancelled_timeout = False
-    if _is_empty(central) and _is_empty(primary) and branch_no not in (None, ""):
+    if (_is_empty(central) and _is_empty(primary) and has_table
+            and branch_no not in (None, "")):
         cancelled, cancelled_timeout = _read_header(
             read,
-            client_header_cancelled_query(table_name),
-            {"client_no": client_no, "branch_no": branch_no},
+            client_header_cancelled_query(table_name, client_variants, branch_variants),
+            params,
         )
 
     name, address, is_cancelled = client_identity_from_frames(central, primary, cancelled)
@@ -793,7 +912,8 @@ CLIENT_UNKNOWN = "غير مسجل"
 CLIENT_NAME_TIMEOUT = "تعذر جلب اسم العميل (مهلة الاستعلام)"
 
 
-def client_display_name(read, table_name, client_no, branch_no=None, fix=None):
+def client_display_name(read, table_name, client_no, branch_no=None, fix=None,
+                        client_variants=None, branch_variants=None):
     """
     اسم العميل اللي بيتعرض جنب نتائج أي شاشة استعلام.
 
@@ -808,11 +928,16 @@ def client_display_name(read, table_name, client_no, branch_no=None, fix=None):
     ``fix`` اختياري: دالة تصلّح الاسم (زي ``fix_arabic_name`` في الشاشات) وبتتنفّذ
     على الاسم لوحده قبل ما العلامة تتضاف، فالعلامة ماتتعدلش.
 
+    ``client_variants`` / ``branch_variants`` اختيارية: احتمالات الأصفار البادئة
+    اللي الشاشة بتبنيها. بتمشي على الخطوات التلاتة كلها، فالاسم اللي في
+    البيانات الأساسية بيتلاقى حتى لو الرقم متخزن بأصفار.
+
     بيرجّع ``CLIENT_UNKNOWN`` لو مفيش اسم، و``CLIENT_NAME_TIMEOUT`` لو الاستعلام
     طلع بمهلة من غير اسم.
     """
     name, _address, is_cancelled, timed_out = load_client_identity(
-        read, table_name, client_no, branch_no
+        read, table_name, client_no, branch_no,
+        client_variants=client_variants, branch_variants=branch_variants,
     )
     if name:
         label = (fix(name) or name) if fix is not None else arabic_names.fix_arabic_name(name)

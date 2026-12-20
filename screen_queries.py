@@ -11,6 +11,7 @@ screen_queries — جمل SQL الخاصة بالشاشات، مكتوبة مر�
 
 الملف ده منطق نقي (مفيش tkinter ولا pandas)، فالاختبارات بتشغّله مباشرة.
 """
+import statement_balance
 from utils import safe_table
 
 
@@ -166,18 +167,26 @@ def load_returned_cheques(read_sql, branch_code, cust_no, clean_name=None):
     except Exception:
         target_table = None
 
-    # 2. اسم العميل — لو الاستعلام وقع، الاسم يفضل "غير مسجل" والشيكات بتتسحب
-    fetched_name = "غير مسجل"
-    if target_table:
-        try:
-            name_sql, name_params = client_name(target_table, cust_str, cust_int_str)
-            name_rows = read_sql(name_sql, name_params)
-            if name_rows is not None and not name_rows.empty:
-                found = _cell_text(name_rows.iloc[0], "BNAME")
-                if found:
-                    fetched_name = clean_name(found) if clean_name else found
-        except Exception:
-            pass
+    # 2. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه: البيانات
+    # الأساسية المركزية بالفرع ورقم العميل، بعدين جدول الفرع، بعدين الملغاة
+    # (والاسم الجاي من الملغاة بياخد «(حساب ملغي)»).
+    # قبل كده كان استعلام على جدول الفرع لوحده بـBCLNT من غير الفرع، فاسم
+    # موجود في البيانات الأساسية كان بيطلع «غير مسجل».
+    # لو الاستعلام وقع، الاسم يفضل "غير مسجل" والشيكات بتتسحب زي الأول.
+    fetched_name = statement_balance.CLIENT_UNKNOWN
+    try:
+        found = statement_balance.client_display_name(
+            read_sql, target_table, cust_str, branch_code,
+            client_variants=statement_balance.client_number_variants(cust_str),
+            branch_variants=statement_balance.branch_number_variants(branch_code),
+        )
+        if found in (statement_balance.CLIENT_UNKNOWN, statement_balance.CLIENT_NAME_TIMEOUT):
+            # «مفيش اسم» أو «مهلة» كلام الدالة المشتركة نفسه، مش اسم بيتنضف
+            fetched_name = found
+        elif found:
+            fetched_name = clean_name(found) if clean_name else found
+    except Exception:
+        pass
 
     # 3. الشيكات المرتدة
     cheque_sql, cheque_params = returned_cheques_rows(branch_code, cust_str, cust_int_str)

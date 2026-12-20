@@ -17,6 +17,7 @@ from sqlalchemy import text
 
 import page_errors
 import screen_queries
+import statement_balance
 
 from gui import branch_loader
 from gui import query_cap
@@ -193,10 +194,26 @@ class GuaranteesInquiryPage(LegacyInquiryPage):
                     else:
                         raise Exception("لم يتم العثور على جدول البيانات المربوط بهذا الفرع.")
 
-                    # 2. جلب اسم العميل BNAME من جدول الفرع
-                    name_query, name_params = screen_queries.client_name(target_table, cust_str, cust_int_str)
-                    name_df = query_cap.read_sql(text(name_query), engine, params=name_params, notice=self.lg_results_scroll)
-                    client_name = str(name_df.iloc[0]['BNAME']).strip() if not name_df.empty else "غير مسجل"
+                    # 2. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه:
+                    # البيانات الأساسية المركزية بالفرع ورقم العميل، بعدين جدول
+                    # الفرع، بعدين الملغاة (ومعاها «(حساب ملغي)»). كان هنا
+                    # استعلام على جدول الفرع لوحده، فاسم موجود في الأساسية كان
+                    # بيطلع «غير مسجل». الرقم بيتسأل باحتمالات الأصفار (ومنها
+                    # الشكل الرقمي اللي الشاشة كانت بتسأل بيه).
+                    def read_named(sql_text, params):
+                        return query_cap.read_sql(text(sql_text), engine, params=params,
+                                                  notice=self.lg_results_scroll)
+
+                    client_name = statement_balance.CLIENT_UNKNOWN
+                    try:
+                        client_name = statement_balance.client_display_name(
+                            read_named, target_table, cust_str, str(branch_code).strip(),
+                            fix=self.fix_arabic_name,
+                            client_variants=statement_balance.client_number_variants(cust_str),
+                            branch_variants=statement_balance.branch_number_variants(branch_code),
+                        )
+                    except Exception as cl_err:
+                        logging.warning("تعذر جلب اسم العميل: %s", cl_err)
 
                     # 3. الاستعلام عن خطابات الضمان — كل القيم parameters
                     lg_query, lg_params = screen_queries.guarantees_rows(
