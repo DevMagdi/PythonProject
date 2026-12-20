@@ -20,6 +20,8 @@ import threading
 
 import customtkinter as ctk
 import pandas as pd
+
+import arabic_names
 from tkinter import messagebox
 
 from gui.constants import (
@@ -320,33 +322,13 @@ class BaseInquiryPage(ctk.CTkFrame):
     @staticmethod
     def fix_arabic_name(raw_name) -> str:
         """
-        معالجة الأسماء العربية: فصل الكلمات الملتصقة (ال التعريف، السوابق و
-        اللواحق، الحروف غير المتصلة). كانت مكررة 5 مرات بداخل الشاشات — تجمّعت هنا.
+        اسم العميل/الوكيل جاهز للعرض — القاعدة المشتركة في ``arabic_names``.
+
+        كانت النسخة دي بتدوّر على «ال» وتفصل قبلها، فكانت بتقسّم «جلالسعد»
+        «جل» + «السعد» (الحروف بتتنقل بين الكلمتين). دلوقتي التقسيم قاموس
+        (longest-match) والكلمة اللي مش عارفة تتقسم بالكامل بتفضل زي ما هي.
         """
-        if pd.isna(raw_name) or not str(raw_name).strip():
-            return "غير مسجل"
-
-        text = str(raw_name).strip()
-        # إزالة أي أرقام مسجلة في بداية الاسم (مثل 300083)
-        text = re.sub(r'^\d+', '', text).strip()
-        text = re.sub(r'\s+(يه|ية|ه|ة)\b', r'\1', text)
-
-        previous_text = ""
-        while text != previous_text:
-            previous_text = text
-            # فصل الحروف التي لا تتصل بما بعدها (ة، ى، ء) إذا جاء بعدها حرف
-            text = re.sub(r'([ةىء])([\u0621-\u064A])', r'\1 \2', text)
-            # فصل أي كلمة تلتصق بـ "ال" المعرفة
-            text = re.sub(r'([\u0621-\u064A]{2,})((?:ب|ك|ف|و)?ال[\u0621-\u064A]{2,})', r'\1 \2', text)
-            # فصل الأسماء المركبة المشهورة (السوابق)
-            for p in ['عبد', 'ابو', 'أبو', 'ام', 'أم', 'بن', 'بنت', 'ذو', 'ذي']:
-                text = re.sub(f'(?<![\u0621-\u064A])({p})(?=[\u0621-\u064A])', r'\1 ', text)
-            # فصل الأسماء المركبة المشهورة (اللواحق)
-            for s in ['الدين', 'مخمد', 'الله', 'الاسلام', 'الإسلام', 'الحق']:
-                text = re.sub(f'(?<=[\u0621-\u064A])({s})(?![\u0621-\u064A])', r' \1', text)
-            text = re.sub(r'\s+', ' ', text).strip()
-
-        return text
+        return arabic_names.fix_arabic_name(raw_name)
 
     @staticmethod
     def format_date_str(raw_date) -> str:

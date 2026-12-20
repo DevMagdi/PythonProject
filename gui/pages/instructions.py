@@ -183,25 +183,6 @@ class InstructionsPage(LegacyInquiryPage):
         self.instructions_results_scroll = ctk.CTkScrollableFrame(main_container, fg_color="transparent")
         self.instructions_results_scroll.pack(fill="both", expand=True, padx=15, pady=(0, 20))
 
-        # --- دالة تنظيف اسم العميل ---
-        def clean_arabic_name(raw_name):
-            if pd.isna(raw_name) or not str(raw_name).strip():
-                return "غير مسجل"
-            text = str(raw_name).strip()
-            text = re.sub(r'^\d+', '', text).strip()
-            text = re.sub(r'\s+(يه|ية|ه|ة)\b', r'\1', text)
-            previous_text = ""
-            while text != previous_text:
-                previous_text = text
-                text = re.sub(r'([ةىء])([\u0621-\u064A])', r'\1 \2', text)
-                text = re.sub(r'([\u0621-\u064A]{2,})((?:ب|ك|ف|و)?ال[\u0621-\u064A]{2,})', r'\1 \2', text)
-                for p in ['عبد', 'ابو', 'أبو', 'ام', 'أم', 'بن', 'بنت', 'ذو', 'ذي']:
-                    text = re.sub(f'(?<![\u0621-\u064A])({p})(?=[\u0621-\u064A])', r'\1 ', text)
-                for s in ['الدين', 'مخمد', 'الله', 'الاسلام', 'الإسلام', 'الحق']:
-                    text = re.sub(f'(?<=[\u0621-\u064A])({s})(?![\u0621-\u064A])', r' \1', text)
-                text = re.sub(r'\s+', ' ', text).strip()
-            return text
-
         # --- دالة تنسيق التاريخ ---
         def format_date_str(raw_date):
             if pd.isna(raw_date) or not str(raw_date).strip():
@@ -323,7 +304,7 @@ class InstructionsPage(LegacyInquiryPage):
 
         def on_data_loaded(df, client_name, cust_no, branch_name):
             self._current_df = df
-            self._client_name = clean_arabic_name(client_name)
+            self._client_name = self.fix_arabic_name(client_name)
             self._cust_no = cust_no
             self._branch_name = branch_name
             render_page()

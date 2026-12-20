@@ -21,6 +21,7 @@ statement_balance — كل حساب كشف الحساب في مكان واحد،
 import os
 import time
 
+import arabic_names
 from utils import safe_table
 
 # أكواد نوع الحركة زي ما هي في قاعدة البيانات
@@ -568,6 +569,7 @@ def client_header_text(primary, cancelled=None, central=None):
     name, address, is_cancelled = client_identity_from_frames(central, primary, cancelled)
     if name is None:
         return NO_CLIENT_HEADER
+    name = arabic_names.fix_arabic_name(name)
     label = f"{name} {CANCELLED_MARKER}".strip() if is_cancelled else name
     return f"اسم العميل: {label}\nالعنوان: {address}"
 
@@ -730,13 +732,15 @@ def client_name(read, table_name, client_no, branch_no=None, frame=None):
         known = frame[frame["BNAME"].notna()
                       & (frame["BNAME"].astype(str).str.strip() != "")]["BNAME"]
         if not known.empty:
-            return str(known.iloc[0]).strip()
+            # نفس قاعدة الأسماء المشتركة: الاسم الملزوق بيتقسم صح
+            return arabic_names.fix_arabic_name(str(known.iloc[0]).strip())
 
     name, _address, is_cancelled, _timed_out = load_client_identity(
         read, table_name, client_no, branch_no
     )
     if not name:
         return ""
+    name = arabic_names.fix_arabic_name(name)
     return f"{name} {CANCELLED_MARKER}" if is_cancelled else name
 
 
@@ -811,7 +815,7 @@ def client_display_name(read, table_name, client_no, branch_no=None, fix=None):
         read, table_name, client_no, branch_no
     )
     if name:
-        label = (fix(name) or name) if fix is not None else name
+        label = (fix(name) or name) if fix is not None else arabic_names.fix_arabic_name(name)
         return f"{label} {CANCELLED_MARKER}" if is_cancelled else label
     if timed_out:
         return CLIENT_NAME_TIMEOUT
