@@ -39,7 +39,6 @@ class CancelledCertsPage(LegacyInquiryPage):
         # كاش محلي لتسريع الاستعلامات المتكررة فوراً
         self._branch_table_cache = {}
         self._results_cache = {}
-        self._name_fix_cache = {}
         self._search_token = 0
         # صلاحية كاش النتائج: أي إلغاء جديد يظهر من غير ما نقفل البرنامج
         self._cache_ttl_seconds = 300
@@ -144,29 +143,6 @@ class CancelledCertsPage(LegacyInquiryPage):
         # =========================================
         self.canc_results_scroll = ctk.CTkScrollableFrame(main_container, fg_color="transparent")
         self.canc_results_scroll.pack(fill="both", expand=True, padx=15, pady=(0, 20))
-
-        # دالة تنظيف الاسم مع كاش فوري
-        def fix_arabic_name(raw_name):
-            if pd.isna(raw_name) or not str(raw_name).strip():
-                return "غير مسجل"
-            raw_str = str(raw_name).strip()
-            if raw_str in self._name_fix_cache:
-                return self._name_fix_cache[raw_str]
-
-            text = re.sub(r'\s+(يه|ية|ه|ة)\b', r'\1', raw_str)
-            previous_text = ""
-            while text != previous_text:
-                previous_text = text
-                text = re.sub(r'([ةىء])([\u0621-\u064A])', r'\1 \2', text)
-                text = re.sub(r'([\u0621-\u064A]{2,})((?:ب|ك|ف|و)?ال[\u0621-\u064A]{2,})', r'\1 \2', text)
-                for p in ['عبد', 'ابو', 'أبو', 'ام', 'أم', 'بن', 'بنت', 'ذو', 'ذي']:
-                    text = re.sub(f'(?<![\u0621-\u064A])({p})(?=[\u0621-\u064A])', r'\1 ', text)
-                for s in ['الدين', 'مخمد', 'الله', 'الاسلام', 'الإسلام', 'الحق']:
-                    text = re.sub(f'(?<=[\u0621-\u064A])({s})(?![\u0621-\u064A])', r' \1', text)
-                text = re.sub(r'\s+', ' ', text).strip()
-
-            self._name_fix_cache[raw_str] = text
-            return text
 
         # =========================================
         # ⚙️ 4. Search Engine Logic (بدون أي تعديل DB)
@@ -322,7 +298,7 @@ class CancelledCertsPage(LegacyInquiryPage):
                 except (TypeError, ValueError):
                     camt_val = 0.0
 
-                cust_name = fix_arabic_name(row['CNAME']) if pd.notna(row['CNAME']) else "غير مسجل"
+                cust_name = self.fix_arabic_name(row['CNAME']) if pd.notna(row['CNAME']) else "غير مسجل"
                 cdat1_val = str(row['CDAT1']).split()[0] if pd.notna(row['CDAT1']) and str(row['CDAT1']).strip() else "—"
                 cdat10_val = str(row['CDAT10']).split()[0] if pd.notna(row['CDAT10']) and str(row['CDAT10']).strip() else "—"
 

@@ -112,12 +112,25 @@ def test_cancelled_address_is_not_filtered_or_validated():
     assert "تحفظ المراسلات بالبنك" in text
 
 
-def test_values_are_trimmed_but_not_rewritten():
+def test_the_name_is_cleaned_and_the_address_is_passed_through():
+    """
+    الاسم بيتعرض بقاعدة الأسماء المشتركة (arabic_names): المسافات الزيادة
+    بتتشال، والرقم اللي في أول الاسم بيتشال، والاسم الملزوق بيتقسم صح.
+    العنوان بيتعرض زي ما هو — مفيش فلتر ولا تحقق على محتواه.
+    """
     frame = _cancelled(["   0سوميه عبد الستار   ", "  عنوان  ", None, None, None])
     text = statement_balance.client_header_text(_primary(), frame)
-    assert "0سوميه عبد الستار" in text
-    assert "  0سوميه" not in text
+    assert "سوميه عبد الستار" in text
+    assert "0سوميه" not in text
     assert "عنوان" in text
+
+
+def test_a_glued_name_is_split_the_same_way_on_every_screen():
+    """نفس الاسم الملزوق لازم يطلع صح في سطر الكشف زي الشاشات."""
+    frame = _cancelled(["جلالسعد حسن شعبان", None, None, None, None])
+    text = statement_balance.client_header_text(_primary(), frame)
+    assert "جلال سعد حسن شعبان" in text
+    assert "جل السعد" not in text
 
 
 def test_null_values_render_as_empty_not_nan():

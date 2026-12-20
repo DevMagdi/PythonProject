@@ -10,6 +10,8 @@ import tkinter as tk
 import customtkinter as ctk
 import pandas as pd
 
+import arabic_names
+
 from sqlalchemy import text
 
 import statement_balance
@@ -197,24 +199,13 @@ class CustomerInquiryPage(LegacyInquiryPage):
         self._search_timer = None
 
         def morphological_unglue_arabic(raw_name):
+            # نفس قاعدة الأسماء المشتركة (arabic_names) — مفيش نسخة تانية هنا.
+            # الحروف اللي مش عربية بتتشال زي الأول، لأن الشاشة دي بتستعمل نفس
+            # الدالة على العنوان كمان.
             if pd.isna(raw_name) or not raw_name:
                 return "—"
-            text = str(raw_name)
-            text = re.sub(r'[^\u0621-\u064A\s]', ' ', text)
-            previous_text = ""
-            while text != previous_text:
-                previous_text = text
-                text = re.sub(r'([ةىء])([\u0621-\u064A])', r'\1 \2', text)
-                text = re.sub(r'([\u0621-\u064A]{2,})((?:ب|ك|ف|و)?ال[\u0621-\u064A]{2,})', r'\1 \2', text)
-                prefixes = ['عبد', 'ابو', 'أبو', 'ام', 'أم', 'بن', 'بنت', 'ذو', 'ذي', 'صاحب', 'سمو', 'معالي', 'سعادة']
-                for p in prefixes:
-                    text = re.sub(f'(?<![\u0621-\u064A])({p})(?=[\u0621-\u064A])', r'\1 ', text)
-                text = re.sub(r'(صاحب)(سمو)', r'\1 \2', text)
-                suffixes = ['الدين', 'الله', 'الاسلام', 'الإسلام', 'الحق']
-                for s in suffixes:
-                    text = re.sub(f'(?<=[\u0621-\u064A])({s})(?![\u0621-\u064A])', r' \1', text)
-                text = re.sub(r'\s+', ' ', text).strip()
-            return text if text else str(raw_name)
+            cleaned = re.sub(r'[^\u0621-\u064A\s]', ' ', str(raw_name))
+            return arabic_names.fix_arabic_name(cleaned, unknown="—")
 
         def on_search_change(event):
             if event.keysym in ("Up", "Down", "Left", "Right", "Shift_L", "Shift_R", "Control_L", "Control_R"):
