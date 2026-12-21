@@ -239,9 +239,54 @@ def test_the_screen_no_longer_has_its_own_name_query():
 
 
 def test_the_fallback_is_the_shared_word_not_a_local_one():
+    """«غير مسجل» ومهلة الاستعلام و«جاري الجلب» كلهم من statement_balance."""
     source = _source()
-    assert "fetched_client_name = statement_balance.CLIENT_UNKNOWN" in source
-    assert 'fetched_client_name = "غير مسجل"' not in source
+    assert "statement_balance.CLIENT_UNKNOWN" in source
+    assert "statement_balance.CLIENT_FETCHING" in source
+    assert '"غير مسجل"' not in source, "نص محلي بدل الكلمة المشتركة"
+    assert '"جاري جلب"' not in source, "نص محلي بدل الكلمة المشتركة"
+
+
+# =========================================================
+# 5ب) الاسم مش بيمسك الشاشة: الجدول بيرسم الأول، والاسم في الخلفية
+# =========================================================
+def test_the_table_is_rendered_before_the_client_name_is_fetched():
+    """
+    ترتيب النداءات في fetch_data: تعليمات العميل ← رسم الشاشة ← قراءة الاسم.
+
+    قبل كده الاسم كان بيتقرا الأول، فخطوة الملغاة البطيئة كانت بتمسك الشاشة
+    كلها (تلات استعلامات × مهلة) قبل ما أي تعليمات تظهر.
+    """
+    source = _source()
+    render_at = source.index("lambda: on_data_loaded(")
+    fetch_at = source.index("= fetch_client_name(")
+    assert render_at < fetch_at, "الاسم بيتقرا قبل ما الجدول يرسم"
+
+
+def test_the_name_read_uses_the_header_timeout_budget():
+    """قراءة الاسم على مهلة الاسم (DB_HEADER_QUERY_TIMEOUT) مش مهلة التطبيق."""
+    source = _source()
+    assert "database.query_timeout(" in source
+    assert "database.HEADER_QUERY_TIMEOUT_SECONDS" in source
+    assert "statement_balance.remaining_budget(" in source
+    assert "engine.connect()" in source
+
+
+def test_a_late_name_is_dropped_when_the_search_changed():
+    """الاسم اللي بيرجع بعد ما الموظف غيّر البحث مايتعرضش على نتيجة تانية."""
+    source = _source()
+    assert "def on_name_loaded(" in source
+    assert "self._search_key != (cust_no, branch_name)" in source
+    assert "self._search_key = (cust_no, branch_name)" in source
+    assert "self._client_name_label" in source
+
+
+def test_a_client_without_instructions_skips_the_name_read():
+    """مفيش تعليمات = مفيش كارت اسم، فمفيش داعي لقراءة الاسم."""
+    source = _source()
+    empty_at = source.index("if df.empty:")
+    fetch_at = source.index("= fetch_client_name(")
+    assert empty_at < fetch_at, "القراءة بتحصل حتى لو مفيش تعليمات"
 
 
 # =========================================================
@@ -292,3 +337,12 @@ def test_the_returned_cheques_screen_goes_through_the_shared_lookup():
         BRANCH, "10",
     )
     assert name == "جلال سعد حسن شعبان"
+
+
+def test_the_screen_writes_a_name_timeout_to_the_step_log():
+    """مهلة الاسم بتتسجل في سجل الخطوات بتاع البرنامج، مش في سجل بايثون لوحده."""
+    source = _source()
+    assert "on_timeout=note_timeout" in source
+    assert "def note_timeout(step)" in source
+    assert "sys_logger" in source
+    assert "statement_balance.HEADER_STEP_NAMES" in source
