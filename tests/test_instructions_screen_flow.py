@@ -241,9 +241,19 @@ class Screen:
         callback()
         return True
 
-    def drain_all(self, timeout=0.3):
-        while self.drain_one(timeout=timeout):
-            pass
+    def drain_all(self, timeout=0.3, limit=200):
+        """
+        بيفرّغ طابور الواجهة، بس بعدد محدود.
+
+        من غير الحد ده، أي callback بيعيد جدولة نفسه (زي retry_later لما مفيش
+        فروع) بيخلي الاختبار يلف للأبد بدل ما يفشل ويقول السبب.
+        """
+        for _ in range(limit):
+            if not self.drain_one(timeout=timeout):
+                return
+        raise AssertionError(
+            "طابور الواجهة مش بيفضى: فيه callback بيعيد جدولة نفسه"
+        )
 
     @property
     def label(self):
@@ -276,6 +286,21 @@ def page_module(monkeypatch):
     module.DataTable = Table
     module.BUTTONS = buttons
     yield module
+
+
+@pytest.fixture
+def _restore_globals(page_module):
+    """
+    Screen بتستبدل gui.query_cap.read_sql وthreading جوه موديول الشاشة مباشرة،
+    مش بـmonkeypatch — فالتغيير بيفضل بعد الاختبار ويسرّب لاختبارات تانية.
+    الاختبارات اللي بتفتح شاشات حقيقية بتتخطى على جهاز مفيهوش Tk، فالتسريب ده
+    بيبان في الـ CI بس. الفيكستشر ده بيرجّع الاتنين زي ما كانوا.
+    """
+    original_read_sql = page_module.query_cap.read_sql
+    original_threading = page_module.threading
+    yield
+    page_module.query_cap.read_sql = original_read_sql
+    page_module.threading = original_threading
 
 
 def _screen(page_module, **reader_kwargs):
