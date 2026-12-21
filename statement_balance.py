@@ -598,8 +598,6 @@ def _key_values(value, variants=None):
     """
     if not variants:
         return [value.strip() if isinstance(value, str) else value]
-    if not variants:
-        return [value]
 
     values = []
     for item in variants:
