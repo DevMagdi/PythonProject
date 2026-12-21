@@ -350,11 +350,10 @@ class InstructionsPage(LegacyInquiryPage):
                     # بتبنيها بتتبعت زي ما هي، فالمفتاح بيفضل بنفس شكله في
                     # البيانات.
                     #
-                    # مفيش تعليمات = مفيش كارت اسم في الشاشة، فالقراءة دي
-                    # بتتخطى بدل ما تدفع مهلة الاسم على نتيجة مش هتتعرض.
-                    if df.empty:
-                        return
-
+                    # الاسم بيتقرا مهما كانت نتيجة التعليمات: العميل اللي ملهوش
+                    # تعليمات لسه ليه اسم، والشاشة بتعرضه وتحته سطر «لا توجد
+                    # تعليمات». القراءة لسه في الخلفية على مهلة الاسم، فالسطر
+                    # الفاضي بيظهر على طول والاسم بيملا مكانه لما يوصل.
                     fetched_client_name = fetch_client_name(
                         engine, target_table, clean_cust, clean_branch,
                         cust_variants, branch_variants,
@@ -404,15 +403,6 @@ class InstructionsPage(LegacyInquiryPage):
             for widget in self.instructions_results_scroll.winfo_children():
                 widget.destroy()
 
-            if self._current_df.empty:
-                ctk.CTkLabel(
-                    self.instructions_results_scroll,
-                    text="🔍 لا توجد تعليمات مسجلة لهذا العميل في هذا الفرع",
-                    font=("Segoe UI", 18, "bold"),
-                    text_color=TEXT_MUTED
-                ).pack(pady=60)
-                return
-
             total_records = len(self._current_df)
 
             # =========================================
@@ -448,6 +438,19 @@ class InstructionsPage(LegacyInquiryPage):
                 fg_color=BOX_BG,
                 corner_radius=6
             ).pack(side="left", ipadx=10, ipady=3)
+
+            # مفيش تعليمات: الكارت بيفضل معروض بالاسم، وتحته السطر ده — بدل ما
+            # الشاشة كانت بتشيل الكارت كله وتسيب السطر لوحده، فاسم العميل
+            # ماكانش بيظهر خالص لو ملهوش تعليمات في الفرع.
+            if self._current_df.empty:
+                ctk.CTkLabel(
+                    self.instructions_results_scroll,
+                    text="🔍 لا توجد تعليمات مسجلة لهذا العميل في هذا الفرع",
+                    font=("Segoe UI", 18, "bold"),
+                    text_color=TEXT_MUTED
+                ).pack(pady=40)
+                self._timing_rows = 0
+                return
 
             # =========================================
             # 📑 2. جدول التعليمات (بدل كارت لكل تعليمات)
