@@ -243,3 +243,38 @@ def test_a_real_error_that_is_not_about_the_lookup_still_raises():
 
     with pytest.raises(ValueError):
         _name(Boom())
+
+
+# ---------------------------------------------------------------------------
+# 5) تفاصيل اتفاق الطرفين
+# ---------------------------------------------------------------------------
+def test_the_key_is_trimmed_before_it_is_bound():
+    """
+    الطرفين يتفقوا على شكل المفتاح: الجدول بيخزن المفتاح مقصوص، فالبحث لازم
+    يبعت مقصوص — وإلا رقم مكتوب بمسافة مايلاقيش صفه.
+    """
+    params = statement_balance.client_header_params(" 000010 ", " 01 ")
+    assert set(params.values()) == {"000010", "01"}
+
+
+def test_numbers_keep_their_type_so_old_callers_are_unaffected():
+    assert statement_balance.client_header_params(19152, "1")["client_no"] == 19152
+
+
+def test_a_lock_timeout_counts_as_a_timeout():
+    """1222 (مهلة قفل) مش خطأ حقيقي: الشاشة تقول «مهلة» مش «غير مسجل»."""
+    assert statement_balance._is_query_timeout(
+        RuntimeError("(1222) Lock request time out period exceeded."))
+    assert not statement_balance._is_query_timeout(
+        RuntimeError("Invalid object name 'dbo.TBL_CancelledClients'."))
+
+
+def test_a_missing_branch_table_still_asks_the_lookup():
+    """
+    من غير جدول فرع معروف، خطوة الملغاة بتشتغل على الجدول الصغير — مفتاحها
+    الفرع ورقم العميل، مش محتاجة اسم الجدول.
+    """
+    world = World(lookup=_row())
+    assert statement_balance.client_display_name(world, None, CLIENT, BRANCH) == \
+        "سوميه عبد الستار السيد (حساب ملغي)"
+    assert not world.old_cancelled_calls()

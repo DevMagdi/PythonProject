@@ -226,7 +226,7 @@ python install_migration.py --seal-password --shared "\\fileserver\share\FGS\con
 | --- | --- | --- |
 | `deploy/sql/create_system_tables.sql` | يعمل `FGS_APP_LOG` و`SYS_ROW_INDEX` و`SYS_FILES_LOG` و`SYS_RUNS` و`SYS_REJECTED_ROWS` و`SYS_COLUMN_LABELS` والفهارس | الأدمن، مرة واحدة لكل قاعدة بيانات |
 | `deploy/sql/least_privilege.sql` | يعمل login + دور `FGS_RUNTIME` (كتابة/قراءة/تنضيف السجل، وقراءة/كتابة جداول النظام) + دور `FGS_SUPPORT_READER` لقراءة السجل | الأدمن |
-| `deploy/sql/create_cancelled_clients_lookup.sql` | يعمل `TBL_CancelledClients` (جدول صغير مفهرس لأسماء العملاء الملغاة) + الإجراء `usp_RefreshCancelledClients` اللي بيبنيه من جدول الحركات، ويدي `SELECT` لـ`FGS_RUNTIME` | الأدمن، مرة واحدة + أول تعبئة |
+| `deploy/sql/create_cancelled_clients_lookup.sql` | يعمل `TBL_CancelledClients` (جدول صغير مفهرس لأسماء العملاء الملغاة) + الإجراء `usp_RefreshCancelledClients` اللي بيبنيه من جداول الحركات (جدول لكل فرع، من `TBL_Branches`)، ويدي `SELECT` لـ`FGS_RUNTIME` | الأدمن، مرة واحدة + أول تعبئة |
 | `deploy/sql/cancelled_clients_nightly_job.sql` | جوب SQL Agent بيشغّل الإجراء كل يوم ١ صباحاً | الأدمن على `msdb` |
 
 **ليه جدول الأسماء الملغاة مهم:**

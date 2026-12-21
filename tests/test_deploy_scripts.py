@@ -221,3 +221,42 @@ def test_the_nightly_job_runs_the_refresh_on_a_schedule():
 def test_the_lookup_script_grants_select_to_the_runtime_role():
     script = _lookup_script()
     assert "GRANT SELECT ON dbo.TBL_CancelledClients TO FGS_RUNTIME" in script
+
+
+def test_the_refresh_reads_every_branch_table_not_one_hard_coded_table():
+    """
+    البنك عنده جدول حركة لكل فرع. لو السكربت قرا جدول واحد، كل عميل ملغي في
+    فرع تاني بيطلع «مش ملغي» من غير أي خطأ — أسوأ نوع غلط.
+    """
+    script = _lookup_script()
+    assert "JOIN dbo.TBL_Branches" in script, "القايمة لازم تيجي من TBL_Branches"
+    assert "FROM dbo.TBL_cairo" not in script, "جدول واحد مكتوب بالنص"
+    assert "UNION ALL" in script, "كل الجداول بتتقرا مع بعض"
+
+
+def test_the_refresh_names_the_table_when_sys_id_is_missing():
+    """SYS_ID مش مضمون: الفحص بيسمّي الجدول بدل ما الترتيب يفشل بخطأ غامض."""
+    script = _lookup_script()
+    assert "COL_LENGTH(" in script
+    assert "SYS_ID" in script
+    assert "@missing_sys_id" in script
+    assert "RAISERROR(N'الجدول %s" in script, "الرسالة لازم تسمّي الجدول"
+
+
+def test_the_refresh_does_not_assume_the_address_columns_exist():
+    """أعمدة العنوان بتتحط لو موجودة، وإلا NULL — مش شرط في كل جدول فرع."""
+    script = _lookup_script()
+    for column in ("EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"):
+        assert f"COL_LENGTH(@full, N'{column}')" in script, column
+        assert f"CAST(NULL AS NVARCHAR(200)) AS {column}" in script, column
+
+
+def test_the_empty_stub_procedure_shouts_instead_of_doing_nothing():
+    """
+    الهيكل اللي بيتعمل أول مرة (قبل الـALTER) بيرمي خطأ. لو حد شغّل نص الملف
+    بس، أول تنفيذ بيقول السبب بدل ما يعدي كأنه نجح.
+    """
+    script = _lookup_script()
+    stub = script[script.index("IF OBJECT_ID('dbo.usp_RefreshCancelledClients', 'P') IS NULL"):]
+    stub = stub[:stub.index("GO")]
+    assert "RAISERROR(" in stub, "الهيكل بيسكت من غير ما يقول حاجة"
