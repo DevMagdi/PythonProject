@@ -21,6 +21,8 @@ import types
 import pandas as pd
 import pytest
 
+import statement_balance
+
 STUBBED = ("tkinter", "tkinter.filedialog", "tkinter.messagebox", "tkinter.ttk",
            "customtkinter", "tksheet")
 
@@ -241,9 +243,19 @@ class Screen:
         callback()
         return True
 
-    def drain_all(self, timeout=0.3):
-        while self.drain_one(timeout=timeout):
-            pass
+    def drain_all(self, timeout=0.3, limit=200):
+        """
+        بيفرّغ طابور الواجهة، بس بعدد محدود.
+
+        من غير الحد ده، أي callback بيعيد جدولة نفسه (زي retry_later لما مفيش
+        فروع) بيخلي الاختبار يلف للأبد بدل ما يفشل ويقول السبب.
+        """
+        for _ in range(limit):
+            if not self.drain_one(timeout=timeout):
+                return
+        raise AssertionError(
+            "طابور الواجهة مش بيفضى: فيه callback بيعيد جدولة نفسه"
+        )
 
     @property
     def label(self):
@@ -276,6 +288,26 @@ def page_module(monkeypatch):
     module.DataTable = Table
     module.BUTTONS = buttons
     yield module
+
+    # الاختبار ده بيستبدل حاجات جوه موديولات gui مباشرة (read_sql، threading،
+    # DataTable، BUTTONS) وبيسيب كاش الاسم مليان. بنرمي موديولات gui من
+    # sys.modules بعد كل اختبار، فالاختبار اللي بعده يستوردها نضيفة — بدل ما
+    # التسريب يوصل لاختبارات الشاشات الحقيقية اللي بتتشغّل في الـ CI بس.
+    reset_gui_modules()
+
+
+def reset_gui_modules():
+    """
+    يرجّع حالة الموديولات زي ما كانت قبل الاختبار.
+
+    gui.query_cap.read_sql وthreading جوه موديول الشاشة وDataTable وBUTTONS
+    كلهم بيتبدلوا على الموديولات نفسها، مش بـmonkeypatch. طالما الموديولات
+    نفسها بتتشال من sys.modules، الاختبار اللي بعده بيستورد نسخة نضيفة. وكاش
+    اسم العميل في statement_balance مالوش علاقة بالاستيراد، فبيتمسح لوحده.
+    """
+    for name in [m for m in list(sys.modules) if m == "gui" or m.startswith("gui.")]:
+        sys.modules.pop(name, None)
+    statement_balance.clear_client_header_cache()
 
 
 def _screen(page_module, **reader_kwargs):
@@ -360,3 +392,35 @@ def test_the_three_steps_share_one_budget(page_module):
     assert len(timeouts) >= 2, timeouts
     assert timeouts[0] >= 19 and timeouts[-1] <= 18, timeouts
     assert screen.label == "👤 اسم العميل: سوميه عبد الستار السيد (حساب ملغي)"
+
+
+def test_the_reset_helper_clears_the_modules_and_the_cache(page_module):
+    """
+    اختبار للدالة نفسها: بعد بحث حقيقي (الglobals اتبدلت والكاش اتملى)،
+    الدالة بترجّع كل حاجة.
+    """
+    screen = _screen(page_module, central=CENTRAL)
+    screen.search()
+    screen.drain_all()
+    assert statement_balance._HEADER_CACHE, "المفروض البحث يخزّن الاسم في الكاش"
+
+    reset_gui_modules()
+
+    assert not [m for m in sys.modules if m == "gui" or m.startswith("gui.")]
+    assert statement_balance._HEADER_CACHE == {}
+
+    fresh = importlib.import_module("gui.pages.instructions")
+    assert fresh.threading is threading, "threading اتسرّب من الاختبار"
+    assert fresh.DataTable.__module__.startswith("gui.components"), \
+        "DataTable فضل الـ stub"
+    assert not hasattr(fresh, "BUTTONS"), "BUTTONS فضلت على الموديول"
+
+
+# الحراسة الحقيقية: آخر اختبار في الملف، من غير فيكستشر ومن غير ما ينادي
+# التنضيف بنفسه. لو الـ teardown اتشال، الاختبار ده بيفشل — عشان كده هو
+# اللي بيمنع التسريب إنه يرجع تاني بهدوء.
+def test_the_next_test_finds_clean_state():
+    mod = sys.modules.get("gui.pages.instructions")
+    assert mod is None or (mod.threading is threading
+                           and not hasattr(mod, "BUTTONS")), "globals leaked"
+    assert statement_balance._HEADER_CACHE == {}, "header cache leaked"

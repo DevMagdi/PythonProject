@@ -14,6 +14,9 @@ jobs:
   pytest:
     name: pytest (${{ matrix.os }}, Python ${{ matrix.python-version }})
     runs-on: ${{ matrix.os }}
+    # سقف زمني: الشغل كله بيخلص في دقيقة ونص، وقبل كده تشغيل اتعلق ساعات ومسك
+    # الوظيفة والطابور. بعد عشرين دقيقة يفشل ويبان، بدل ما يعلّق كل حاجة.
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
