@@ -394,12 +394,10 @@ def test_the_three_steps_share_one_budget(page_module):
     assert screen.label == "👤 اسم العميل: سوميه عبد الستار السيد (حساب ملغي)"
 
 
-def test_the_teardown_leaves_clean_modules_for_the_next_test(page_module):
+def test_the_reset_helper_clears_the_modules_and_the_cache(page_module):
     """
-    الحراسة على التنضيف نفسه: الاختبار ده بيستبدل globals على الموديولات
-    الحقيقية، فلازم يرجّعها. الاختبار اللي بعده (وبعده اختبارات الشاشات
-    الحقيقية في الـ CI) لازم يلاقي threading الحقيقي وDataTable الحقيقي،
-    ومفيش BUTTONS، وكاش الاسم فاضي.
+    اختبار للدالة نفسها: بعد بحث حقيقي (الglobals اتبدلت والكاش اتملى)،
+    الدالة بترجّع كل حاجة.
     """
     screen = _screen(page_module, central=CENTRAL)
     screen.search()
@@ -416,3 +414,13 @@ def test_the_teardown_leaves_clean_modules_for_the_next_test(page_module):
     assert fresh.DataTable.__module__.startswith("gui.components"), \
         "DataTable فضل الـ stub"
     assert not hasattr(fresh, "BUTTONS"), "BUTTONS فضلت على الموديول"
+
+
+# الحراسة الحقيقية: آخر اختبار في الملف، من غير فيكستشر ومن غير ما ينادي
+# التنضيف بنفسه. لو الـ teardown اتشال، الاختبار ده بيفشل — عشان كده هو
+# اللي بيمنع التسريب إنه يرجع تاني بهدوء.
+def test_the_next_test_finds_clean_state():
+    mod = sys.modules.get("gui.pages.instructions")
+    assert mod is None or (mod.threading is threading
+                           and not hasattr(mod, "BUTTONS")), "globals leaked"
+    assert statement_balance._HEADER_CACHE == {}, "header cache leaked"
