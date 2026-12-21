@@ -21,6 +21,8 @@ import types
 import pandas as pd
 import pytest
 
+import statement_balance
+
 STUBBED = ("tkinter", "tkinter.filedialog", "tkinter.messagebox", "tkinter.ttk",
            "customtkinter", "tksheet")
 
@@ -287,20 +289,25 @@ def page_module(monkeypatch):
     module.BUTTONS = buttons
     yield module
 
+    # الاختبار ده بيستبدل حاجات جوه موديولات gui مباشرة (read_sql، threading،
+    # DataTable، BUTTONS) وبيسيب كاش الاسم مليان. بنرمي موديولات gui من
+    # sys.modules بعد كل اختبار، فالاختبار اللي بعده يستوردها نضيفة — بدل ما
+    # التسريب يوصل لاختبارات الشاشات الحقيقية اللي بتتشغّل في الـ CI بس.
+    reset_gui_modules()
 
-@pytest.fixture
-def _restore_globals(page_module):
+
+def reset_gui_modules():
     """
-    Screen بتستبدل gui.query_cap.read_sql وthreading جوه موديول الشاشة مباشرة،
-    مش بـmonkeypatch — فالتغيير بيفضل بعد الاختبار ويسرّب لاختبارات تانية.
-    الاختبارات اللي بتفتح شاشات حقيقية بتتخطى على جهاز مفيهوش Tk، فالتسريب ده
-    بيبان في الـ CI بس. الفيكستشر ده بيرجّع الاتنين زي ما كانوا.
+    يرجّع حالة الموديولات زي ما كانت قبل الاختبار.
+
+    gui.query_cap.read_sql وthreading جوه موديول الشاشة وDataTable وBUTTONS
+    كلهم بيتبدلوا على الموديولات نفسها، مش بـmonkeypatch. طالما الموديولات
+    نفسها بتتشال من sys.modules، الاختبار اللي بعده بيستورد نسخة نضيفة. وكاش
+    اسم العميل في statement_balance مالوش علاقة بالاستيراد، فبيتمسح لوحده.
     """
-    original_read_sql = page_module.query_cap.read_sql
-    original_threading = page_module.threading
-    yield
-    page_module.query_cap.read_sql = original_read_sql
-    page_module.threading = original_threading
+    for name in [m for m in list(sys.modules) if m == "gui" or m.startswith("gui.")]:
+        sys.modules.pop(name, None)
+    statement_balance.clear_client_header_cache()
 
 
 def _screen(page_module, **reader_kwargs):
@@ -385,3 +392,27 @@ def test_the_three_steps_share_one_budget(page_module):
     assert len(timeouts) >= 2, timeouts
     assert timeouts[0] >= 19 and timeouts[-1] <= 18, timeouts
     assert screen.label == "👤 اسم العميل: سوميه عبد الستار السيد (حساب ملغي)"
+
+
+def test_the_teardown_leaves_clean_modules_for_the_next_test(page_module):
+    """
+    الحراسة على التنضيف نفسه: الاختبار ده بيستبدل globals على الموديولات
+    الحقيقية، فلازم يرجّعها. الاختبار اللي بعده (وبعده اختبارات الشاشات
+    الحقيقية في الـ CI) لازم يلاقي threading الحقيقي وDataTable الحقيقي،
+    ومفيش BUTTONS، وكاش الاسم فاضي.
+    """
+    screen = _screen(page_module, central=CENTRAL)
+    screen.search()
+    screen.drain_all()
+    assert statement_balance._HEADER_CACHE, "المفروض البحث يخزّن الاسم في الكاش"
+
+    reset_gui_modules()
+
+    assert not [m for m in sys.modules if m == "gui" or m.startswith("gui.")]
+    assert statement_balance._HEADER_CACHE == {}
+
+    fresh = importlib.import_module("gui.pages.instructions")
+    assert fresh.threading is threading, "threading اتسرّب من الاختبار"
+    assert fresh.DataTable.__module__.startswith("gui.components"), \
+        "DataTable فضل الـ stub"
+    assert not hasattr(fresh, "BUTTONS"), "BUTTONS فضلت على الموديول"
