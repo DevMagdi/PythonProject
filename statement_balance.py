@@ -752,12 +752,148 @@ def _is_query_timeout(exc):
     return any(marker in message for marker in _TIMEOUT_MARKERS)
 
 
+# جدول الأسماء الملغاة الصغير اللي بيتعمل ويتحدث بسكربت
+# deploy/sql/create_cancelled_clients_lookup.sql، والتحديث اليومي في
+# deploy/sql/cancelled_clients_nightly_job.sql.
+# ليه: أعمدة الملغاة في جدول الفرع (EBBR, EBCLNT, EBNAME) نوعها nvarchar(max)،
+# وSQL Server مابيرفضش أي فهرس عليها، فكل بحث فيهم مسح على جدول الحركات كله
+# (56 مليون صف في TBL_cairo) — مهما كانت المهلة. الجدول ده مفهرس على
+# (EBBR, EBCLNT) وبيرد من غير ما يلمس جدول الحركات.
+CANCELLED_LOOKUP_TABLE = "[dbo].[TBL_CancelledClients]"
+
+# أخطاء معناها «الجدول لسه مااتعملش أو حساب التشغيل مالوش صلاحية عليه» — مش
+# عيب في الاستعلام. في الحالة دي البرنامج بيرجع للطريقة القديمة بدل ما يوقع.
+_LOOKUP_UNAVAILABLE_MARKERS = (
+    "invalid object name",       # 208: الجدول مش موجود
+    "permission was denied",     # 229: موجود ومفيش صلاحية
+    "permission denied",
+    "42s02",                     # SQLSTATE للكائن غير الموجود
+)
+
+
+def _is_lookup_unavailable(exc):
+    """هل الخطأ معناه إن جدول الأسماء الملغاة مش جاهز (مش عيب في الاستعلام)؟"""
+    message = str(exc).lower()
+    return any(marker in message for marker in _LOOKUP_UNAVAILABLE_MARKERS)
+
+
+def cancelled_lookup_probe_query():
+    """
+    هل جدول الأسماء الملغاة فيه صفوف؟
+
+    استعلام واحد على أول صف من المفتاح الأساسي، وبيعرفنا الفرق بين «الجدول
+    لسه مااتعملش/اتمسح» و«الجدول موجود ومفيش صف للعميل ده» — الأول معناه
+    ارجع للطريقة القديمة، والتاني معناه العميل مش ملغي وخلاص.
+    """
+    return f"SELECT TOP 1 1 AS has_rows FROM {CANCELLED_LOOKUP_TABLE}"
+
+
+def client_cancelled_lookup_query(client_variants=None, branch_variants=None):
+    """
+    الاسم والعنوان من جدول الأسماء الملغاة الصغير بمفتاحين: EBBR + EBCLNT.
+
+    نفس شكل استعلام جدول الفرع بالحرف (TOP 1، مفتاحين، من غير DISTINCT ولا
+    دالة على العمود)، بس على جدول مفهرس، فالرد seek على صف واحد.
+    """
+    branch_keys = [f"branch_no_{index}"
+                   for index in range(len(_key_values(None, branch_variants)))]
+    client_keys = [f"client_no_{index}"
+                   for index in range(len(_key_values(None, client_variants)))]
+    branch_sql = "EBBR = :branch_no"
+    if len(branch_keys) > 1:
+        branch_sql = f"EBBR IN ({', '.join(':' + key for key in branch_keys)})"
+    client_sql = "EBCLNT = :client_no"
+    if len(client_keys) > 1:
+        client_sql = f"EBCLNT IN ({', '.join(':' + key for key in client_keys)})"
+    return (
+        "SELECT TOP 1 EBNAME, EBADRS1, EBADRS2, EBADRS3, EBADRS4\n"
+        f"FROM {CANCELLED_LOOKUP_TABLE}\n"
+        f"WHERE {branch_sql} AND {client_sql}"
+    )
+
+
+def _note_timeout(step, on_timeout=None):
+    """
+    مهلة في خطوة من خطوات قراءة الاسم: تتكتب في السجل، وتتبعت للشاشة لو عايزة.
+
+    سجل بايثون العادي مش مربوط بملف في البرنامج، فالشاشة بتاخد الاسم وبتسجله
+    في سجل الخطوات بتاعها (اللي بيتكتب في الداتابيز باسم مستخدم السيتركس).
+    """
+    logger.warning(
+        "مهلة استعلام في قراءة اسم العميل — الخطوة: %s",
+        HEADER_STEP_NAMES.get(step, step or "غير معروفة"),
+    )
+    if on_timeout is not None:
+        try:
+            on_timeout(step)
+        except Exception:
+            pass        # السجل مبيوقفش البحث
+
+
+def _read_cancelled(read, table_name, params, client_variants=None, branch_variants=None,
+                    on_timeout=None):
+    """
+    الاسم من البيانات الملغاة: جدول الأسماء الملغاة الصغير الأول، وبعدين — لو
+    الجدول لسه مااتعملش أو فاضي — استعلام جدول الفرع القديم.
+
+    بيرجّع ``(النتيجة، هل كانت مهلة)`` زي باقي خطوات الهيدر.
+
+    الفرق المهم: لما الجدول موجود وفيه صفوف ومفيش صف للعميل ده، النتيجة نهائية
+    — العميل مش ملغي — ومابنروحش لجدول الفرع، لأن ده مسح على 56 مليون صف.
+    أسوأ حالة: عميل اتلغى النهاردة قبل التحديث الليلي بيبان بكرة الصبح.
+
+    والفرق التاني: الجدول مش موجود أو الحساب مالوش صلاحية عليه → مابنفشلش
+    الشاشة، بنرجع بالحرف للسلوك القديم (``client_header_cancelled_query``).
+    """
+    has_table = table_name is not None and str(table_name).strip() != ""
+
+    def old_step():
+        """السلوك القديم بالحرف: مسح على جدول الفرع بمفاتيح الملغاة."""
+        if not has_table:
+            return None, False
+        return _read_header(
+            read,
+            client_header_cancelled_query(table_name, client_variants, branch_variants),
+            params, step="cancelled", on_timeout=on_timeout,
+        )
+
+    def lookup_unavailable(exc):
+        """الجدول مش موجود أو مفيش صلاحية: مش عيب في الاستعلام، ارجع للقديم."""
+        if _is_query_timeout(exc):
+            _note_timeout("cancelled_lookup", on_timeout)
+            return None, True
+        if not _is_lookup_unavailable(exc):
+            raise
+        logger.info("جدول الأسماء الملغاة مش جاهز — رجوع لجدول الفرع: %s", exc)
+        return old_step()
+
+    try:
+        found = read(client_cancelled_lookup_query(client_variants, branch_variants), params)
+    except Exception as exc:
+        return lookup_unavailable(exc)
+
+    if not _is_empty(found):
+        return found, False
+
+    # مفيش صف للعميل ده: هل الجدول فاضي (يعني لسه مااتحدثش)، ولا العميل مش
+    # ملغي؟ الفرق مهم: الأول معناه ارجع للطريقة القديمة، والتاني رد نهائي.
+    try:
+        has_rows = read(cancelled_lookup_probe_query(), {})
+    except Exception as exc:
+        return lookup_unavailable(exc)
+
+    if _is_empty(has_rows):
+        return old_step()
+    return found, False
+
+
 # اسم كل خطوة من خطوات قراءة الاسم، للنص اللي بيتكتب في السجل لما الخطوة
 # تطلع بمهلة. من غيره كل مهلة بتوصل المستخدم بنفس النص، ومحدش يعرف أي استعلام
 # محتاج فهرس: المركزي ولا جدول الفرع ولا الملغاة.
 HEADER_STEP_NAMES = {
     "central": "البيانات الأساسية المركزية (TBL_client_name)",
     "primary": "البيانات الأساسية في جدول الفرع (BCLNT)",
+    "cancelled_lookup": "جدول الأسماء الملغاة (TBL_CancelledClients)",
     "cancelled": "البيانات الملغاة في جدول الفرع (EBBR + EBCLNT)",
 }
 
@@ -781,15 +917,7 @@ def _read_header(read, sql, params, step=None, on_timeout=None):
     except Exception as exc:
         if not _is_query_timeout(exc):
             raise
-        logger.warning(
-            "مهلة استعلام في قراءة اسم العميل — الخطوة: %s",
-            HEADER_STEP_NAMES.get(step, step or "غير معروفة"),
-        )
-        if on_timeout is not None:
-            try:
-                on_timeout(step)
-            except Exception:
-                pass        # السجل مبيوقفش البحث
+        _note_timeout(step, on_timeout)
         return None, True
 
 
@@ -806,7 +934,9 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
     1. ``dbo.TBL_client_name`` بـBBR + BCLNT — الفرع جزء من المفتاح، ولو مفيش
        رقم فرع الخطوة دي بتتخطّى (مش بتتنفّذ بمفتاح ناقص).
     2. جدول الفرع بـBCLNT.
-    3. جدول الفرع بمفاتيح الملغاة EBBR + EBCLNT.
+    3. البيانات الملغاة: جدول الأسماء الملغاة الصغير (``CANCELLED_LOOKUP_TABLE``)
+       بـEBBR + EBCLNT، ولو الجدول ده لسه مااتعملش أو فاضي — جدول الفرع
+       بمفاتيح الملغاة. التفاصيل في ``_read_cancelled``.
 
     مهلة في خطوة مابتوقفش اللي بعدها: الخطوة اللي طلعت بمهلة بتتعامل كأنها
     رجعت فاضي، والبحث بيكمل. لو كله فاضي وفيه مهلة، النتيجة بتقول كده
@@ -850,13 +980,10 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
 
     cancelled = None
     cancelled_timeout = False
-    if (_is_empty(central) and _is_empty(primary) and has_table
-            and branch_no not in (None, "")):
-        cancelled, cancelled_timeout = _read_header(
-            read,
-            client_header_cancelled_query(table_name, client_variants, branch_variants),
-            params,
-            step="cancelled", on_timeout=on_timeout,
+    if _is_empty(central) and _is_empty(primary) and branch_no not in (None, ""):
+        cancelled, cancelled_timeout = _read_cancelled(
+            read, table_name, params, client_variants, branch_variants,
+            on_timeout=on_timeout,
         )
 
     name, address, is_cancelled = client_identity_from_frames(central, primary, cancelled)

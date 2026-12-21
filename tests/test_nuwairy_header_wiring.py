@@ -158,6 +158,9 @@ def _run(page_module, monkeypatch, primary, cancelled, cancelled_exc=None, centr
             return central if central is not None else _frame(CENTRAL_COLS)
         if "WHERE BCLNT" in sql:
             return primary
+        if "TBL_CancelledClients" in sql:
+            # الجدول لسه مااتعملش: الشاشة بترجع للمسار القديم
+            return pd.DataFrame(columns=["has_rows"])
         if "WHERE EBBR" in sql:
             if cancelled_exc is not None:
                 raise cancelled_exc
@@ -211,7 +214,8 @@ def test_empty_primary_label_comes_from_the_cancelled_query(page_module, monkeyp
     assert text == statement_balance.client_header_text(_frame(PRIMARY_COLS), cancelled)
     assert "سوميه عبد الستار" in text and statement_balance.NO_CLIENT_HEADER not in text
     header_sql = [(s, p) for s, p in sql_log
-                  if ("WHERE BCLNT" in s and "TBL_client_name" not in s) or "WHERE EBBR" in s]
+                  if "TBL_CancelledClients" not in s
+                  and (("WHERE BCLNT" in s and "TBL_client_name" not in s) or "WHERE EBBR" in s)]
     assert [("WHERE BCLNT" in s, "WHERE EBBR" in s) for s, _p in header_sql] == [
         (True, False), (False, True)], "لازم استعلامين مختلفين: BCLNT وبعده EBBR + EBCLNT"
     assert header_sql[0][1] == {"client_no": "19152", "branch_no": "01"}
@@ -327,6 +331,8 @@ def _read_sql_for(primary, cancelled):
             return _frame(CENTRAL_COLS)
         if "WHERE BCLNT" in sql:
             return primary
+        if "TBL_CancelledClients" in sql:
+            return pd.DataFrame(columns=["has_rows"])
         if "WHERE EBBR" in sql:
             return cancelled
         if "SELECT DISTINCT ngl" in sql:

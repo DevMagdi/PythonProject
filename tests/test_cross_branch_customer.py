@@ -44,6 +44,9 @@ class TwoBranchRead:
 
     def __call__(self, sql, params):
         self.calls.append((sql, dict(params)))
+        if "TBL_CancelledClients" in sql:
+            # الجدول لسه مااتعملش على سيرفر البنك: المسار القديم هو اللي بيشتغل
+            return pd.DataFrame(columns=["has_rows"])
         if "TBL_client_name" in sql:
             assert "BBR = :branch_no" in sql, (
                 "الاستعلام المركزي مش بياخد الفرع في المفتاح: " + sql
@@ -153,6 +156,9 @@ class BranchWorld:
         self.calls.append((sql, params))
         branch = str(params.get("branch_no") or "").strip()
         client = str(params.get("client_no") or "").strip()
+        if "TBL_CancelledClients" in sql:
+            # الجدول لسه مااتعملش على سيرفر البنك: المسار القديم هو اللي بيشتغل
+            return pd.DataFrame(columns=["has_rows"])
         if "TBL_client_name" in sql:
             assert "BBR = :branch_no" in sql, "المركزي من غير فرع في المفتاح"
             rows = [r for r in self.central
