@@ -18,11 +18,14 @@ statement_balance — كل حساب كشف الحساب في مكان واحد،
 والملفات دي بتستورد من غير tkinter عشان تتختبر على أي جهاز. أي اسم جدول
 بيعدي على ``utils.safe_table`` زي باقي استعلامات الشاشات.
 """
+import logging
 import os
 import time
 
 import arabic_names
 from utils import safe_table
+
+logger = logging.getLogger(__name__)
 
 # أكواد نوع الحركة زي ما هي في قاعدة البيانات
 CREDIT_CODES = ("1", "2")   # إضافة
@@ -749,19 +752,44 @@ def _is_query_timeout(exc):
     return any(marker in message for marker in _TIMEOUT_MARKERS)
 
 
-def _read_header(read, sql, params):
+# اسم كل خطوة من خطوات قراءة الاسم، للنص اللي بيتكتب في السجل لما الخطوة
+# تطلع بمهلة. من غيره كل مهلة بتوصل المستخدم بنفس النص، ومحدش يعرف أي استعلام
+# محتاج فهرس: المركزي ولا جدول الفرع ولا الملغاة.
+HEADER_STEP_NAMES = {
+    "central": "البيانات الأساسية المركزية (TBL_client_name)",
+    "primary": "البيانات الأساسية في جدول الفرع (BCLNT)",
+    "cancelled": "البيانات الملغاة في جدول الفرع (EBBR + EBCLNT)",
+}
+
+
+def _read_header(read, sql, params, step=None, on_timeout=None):
     """
     يقرا استعلام واحد من استعلامات الهيدر: ``(النتيجة، هل كانت مهلة)``.
 
     مهلة الاستعلام بترجع ``None`` مع علامة مهلة بدل ما ترمي استثناء، عشان باقي
     الخطوات تكمّل. أي استثناء تاني (اسم جدول غلط، اتصال مقفول، صلاحية) بيتعاد
     رميه زي الأول.
+
+    ``step`` اسم الخطوة (``central`` / ``primary`` / ``cancelled``): بيتكتب في
+    السجل مع المهلة، فاللي بيقرا السجل يعرف أي استعلام بالظبط عدّى الوقت المسموح
+    بدل ما يفتح الشاشة ويجرّب. ``on_timeout`` اختياري: بيتنادى باسم الخطوة عشان
+    الشاشة تسجله في سجل الخطوات بتاعها (اللي بيتكتب في الداتابيز باسم مستخدم
+    السيتركس) — سجل بايثون لوحده مش مربوط بملف في البرنامج ده.
     """
     try:
         return read(sql, params), False
     except Exception as exc:
         if not _is_query_timeout(exc):
             raise
+        logger.warning(
+            "مهلة استعلام في قراءة اسم العميل — الخطوة: %s",
+            HEADER_STEP_NAMES.get(step, step or "غير معروفة"),
+        )
+        if on_timeout is not None:
+            try:
+                on_timeout(step)
+            except Exception:
+                pass        # السجل مبيوقفش البحث
         return None, True
 
 
@@ -770,7 +798,8 @@ def _is_empty(frame):
 
 
 def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
-                         use_cache=True, client_variants=None, branch_variants=None):
+                         use_cache=True, client_variants=None, branch_variants=None,
+                         on_timeout=None):
     """
     الاسم والعنوان بترتيب المحاولات، وأول نتيجة فيها صف بتوقف البحث.
 
@@ -807,14 +836,16 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
         # من غير فرع مفيش مفتاح يميّز العميل عن نفسه في فرع تاني، فالمركزي
         # بيتخطّى خالص وبنروح على جدول الفرع (اللي هو فرع واحد بالتعريف).
         central, central_timeout = _read_header(
-            read, client_header_central_query(client_variants, branch_variants), params
+            read, client_header_central_query(client_variants, branch_variants), params,
+            step="central", on_timeout=on_timeout,
         )
 
     primary = None
     primary_timeout = False
     if _is_empty(central) and has_table:
         primary, primary_timeout = _read_header(
-            read, client_header_primary_query(table_name, client_variants), params
+            read, client_header_primary_query(table_name, client_variants), params,
+            step="primary", on_timeout=on_timeout,
         )
 
     cancelled = None
@@ -825,6 +856,7 @@ def load_client_identity(read, table_name, client_no, branch_no=None, now=None,
             read,
             client_header_cancelled_query(table_name, client_variants, branch_variants),
             params,
+            step="cancelled", on_timeout=on_timeout,
         )
 
     name, address, is_cancelled = client_identity_from_frames(central, primary, cancelled)
@@ -910,10 +942,25 @@ def fill_missing_names(frame, read, branch_table_for=None, source="BNAME",
 # - الاستعلام طلع بمهلة، فالاسم ماتجابش — مانقولش «غير مسجل» على حاجة مش متأكدين منها.
 CLIENT_UNKNOWN = "غير مسجل"
 CLIENT_NAME_TIMEOUT = "تعذر جلب اسم العميل (مهلة الاستعلام)"
+# النص اللي بيقعد على اللابل من أول البحث لحد ما الاسم يوصل. القراءة بقت في
+# الخلفية، فالشاشة بتترسم بالتعليمات على طول والاسم بيملا مكانه لما يرجع.
+CLIENT_FETCHING = "جاري جلب اسم العميل..."
+
+
+def remaining_budget(started, total, clock=time.monotonic):
+    """
+    الثواني الفاضلة من ميزانية واحدة لقراءة الاسم (ثانية واحدة على الأقل).
+
+    ميزانية قراءة الاسم بتتقسم على الخطوات التلاتة (المركزي، جدول الفرع،
+    الملغاة)، وكل خطوة بتاخد اللي فاضل منها بس. من غير الحساب ده، الشاشة كانت
+    ممكن تستنى 3 × مهلة الاسم قبل ما تقول كلمة.
+    """
+    left = total - (clock() - started)
+    return max(1, int(left))
 
 
 def client_display_name(read, table_name, client_no, branch_no=None, fix=None,
-                        client_variants=None, branch_variants=None):
+                        client_variants=None, branch_variants=None, on_timeout=None):
     """
     اسم العميل اللي بيتعرض جنب نتائج أي شاشة استعلام.
 
@@ -938,6 +985,7 @@ def client_display_name(read, table_name, client_no, branch_no=None, fix=None,
     name, _address, is_cancelled, timed_out = load_client_identity(
         read, table_name, client_no, branch_no,
         client_variants=client_variants, branch_variants=branch_variants,
+        on_timeout=on_timeout,
     )
     if name:
         label = (fix(name) or name) if fix is not None else arabic_names.fix_arabic_name(name)

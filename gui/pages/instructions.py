@@ -5,6 +5,7 @@
 import logging
 import re
 import threading
+import time
 
 import tkinter as tk
 from tkinter import messagebox
@@ -12,6 +13,7 @@ import customtkinter as ctk
 import pandas as pd
 from sqlalchemy import text
 
+import database
 import statement_balance
 
 from gui import branch_loader
@@ -48,7 +50,9 @@ class InstructionsPage(LegacyInquiryPage):
         # =========================================
 
         self._current_df = pd.DataFrame()
-        self._client_name = "غير مسجل"
+        self._client_name = statement_balance.CLIENT_UNKNOWN
+        self._client_name_label = None
+        self._search_key = None
         self._cust_no = ""
         self._branch_name = ""
 
@@ -197,6 +201,7 @@ class InstructionsPage(LegacyInquiryPage):
         def clear_search():
             self.ent_instructions_cust_no.delete(0, 'end')
             self._current_df = pd.DataFrame()
+            self._search_key = None
             for widget in self.instructions_results_scroll.winfo_children():
                 widget.destroy()
 
@@ -230,6 +235,69 @@ class InstructionsPage(LegacyInquiryPage):
             )
             lbl_loading.pack(pady=50)
 
+            # مفتاح البحث الحالي: الاسم اللي بيرجع متأخر بيتعرض بس لو البحث لسه
+            # هو هو (نفس العميل ونفس الفرع).
+            self._search_key = (cust_no, branch_name)
+
+            def fetch_client_name(engine, target_table, clean_cust, clean_branch,
+                                  cust_variants, branch_variants):
+                """
+                اسم العميل من المسار المشترك — بميزانية مهلة الاسم كلها.
+
+                الشاشة كانت بتقرا الاسم على مهلة التطبيق العامة (8 ثواني)،
+                وقراءة الملغاة (EBBR + EBCLNT) مسح على جدول حركات كبير زي
+                TBL_cairo: الثمانية ثواني بتخلص قبل ما الصف يتلقى، فالموظف
+                بيشوف «مهلة الاستعلام» حتى لو الاسم موجود. هنا القراءة على
+                اتصال لوحدها بمهلة الاسم (DB_HEADER_QUERY_TIMEOUT، 20 ثانية
+                افتراضيًا)، والميزانية واحدة للخطوات التلاتة كلها عشان الشاشة
+                ما تستناش 3 × 20.
+                """
+                started = time.monotonic()
+
+                def read_named(sql_text, params):
+                    left = statement_balance.remaining_budget(
+                        started, database.HEADER_QUERY_TIMEOUT_SECONDS)
+                    with engine.connect() as conn:
+                        with database.query_timeout(conn, left):
+                            return query_cap.read_sql(text(sql_text), conn, params=params)
+
+                def note_timeout(step):
+                    """
+                    مهلة الاسم بتتكتب في سجل الخطوات بتاع البرنامج.
+
+                    سجل بايثون العادي مش مربوط بملف في البرنامج ده، فالرسالة
+                    اللي في السجل لازم تروح لسجل الخطوات (اللي بيتكتب في
+                    الداتابيز باسم مستخدم السيتركس) عشان حد يلاقيها بعدين.
+                    """
+                    step_logger = getattr(getattr(self, "app", None), "sys_logger", None)
+                    if step_logger is None:
+                        return
+                    try:
+                        step_logger.log(
+                            "⚠️ مهلة في قراءة اسم العميل — الخطوة: "
+                            + statement_balance.HEADER_STEP_NAMES.get(step, str(step)),
+                            "WARNING",
+                        )
+                    except Exception:
+                        pass
+
+                table = (str(target_table).strip()
+                         if target_table is not None and pd.notna(target_table) else None)
+                try:
+                    return statement_balance.client_display_name(
+                        read_named,
+                        table,
+                        clean_cust,
+                        clean_branch,
+                        fix=self.fix_arabic_name,
+                        client_variants=cust_variants,
+                        branch_variants=branch_variants,
+                        on_timeout=note_timeout,
+                    )
+                except Exception as cl_err:
+                    logging.warning(f"Could not fetch client name: {cl_err}")
+                    return statement_balance.CLIENT_UNKNOWN
+
             def fetch_data():
                 try:
                     engine = getattr(self, '_get_db_connection', lambda: None)()
@@ -254,34 +322,10 @@ class InstructionsPage(LegacyInquiryPage):
                         if not branch_df.empty and pd.notna(branch_df.iloc[0]['TableName']):
                             target_table = str(branch_df.iloc[0]['TableName']).strip()
 
-                    # 2. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه:
-                    # البيانات الأساسية المركزية بالفرع ورقم العميل، بعدين جدول
-                    # الفرع، بعدين الملغاة (والاسم الجاي من الملغاة بياخد
-                    # «(حساب ملغي)»).
-                    # كان هنا استعلام على جدول الفرع لوحده بـBCLNT من غير
-                    # الفرع، فعميل موجود في البيانات الأساسية كان بيطلع
-                    # «غير مسجل» (باج 20 ديسمبر). احتمالات الأصفار اللي الشاشة
-                    # بتبنيها بتتبعت زي ما هي، فالمفتاح بيفضل بنفس شكله في
-                    # البيانات.
-                    def read_named(sql_text, params):
-                        return query_cap.read_sql(text(sql_text), engine, params=params)
-
-                    fetched_client_name = statement_balance.CLIENT_UNKNOWN
-                    try:
-                        fetched_client_name = statement_balance.client_display_name(
-                            read_named,
-                            str(target_table).strip()
-                            if target_table is not None and pd.notna(target_table) else None,
-                            clean_cust,
-                            clean_branch,
-                            fix=self.fix_arabic_name,
-                            client_variants=cust_variants,
-                            branch_variants=branch_variants,
-                        )
-                    except Exception as cl_err:
-                        logging.warning(f"Could not fetch client name: {cl_err}")
-
-                    # 3. الاستعلام المباشر والسريع من جدول التعليمات (تفعيل IX_Instructions_TCLNT_TBR)
+                    # 2. تعليمات العميل الأول (استعلام مفهرس، بيرجع فورًا):
+                    # الشاشة بقت بترسم الجدول قبل ما تستنى اسم العميل، والاسم
+                    # بيملا مكانه لما يرجع. قبل كده اسم العميل كان بيتبعت قبل
+                    # الاستعلام ده، فخطوة بطيئة واحدة كانت بتمسك الشاشة كلها.
                     c_placeholders = ",".join(["?"] * len(cust_variants))
                     b_placeholders = ",".join(["?"] * len(branch_variants))
 
@@ -293,7 +337,29 @@ class InstructionsPage(LegacyInquiryPage):
                     """
                     df = query_cap.read_sql(sql, engine, params=tuple(cust_variants + branch_variants))
 
-                    self.after(0, lambda: on_data_loaded(df, fetched_client_name, clean_cust, branch_name))
+                    self.after(0, lambda: on_data_loaded(df, statement_balance.CLIENT_FETCHING,
+                                                        clean_cust, branch_name))
+
+                    # 3. اسم العميل من المسار المشترك اللي كل الشاشات بتستخدمه:
+                    # البيانات الأساسية المركزية بالفرع ورقم العميل، بعدين جدول
+                    # الفرع، بعدين الملغاة (والاسم الجاي من الملغاة بياخد
+                    # «(حساب ملغي)»).
+                    # كان هنا استعلام على جدول الفرع لوحده بـBCLNT من غير
+                    # الفرع، فعميل موجود في البيانات الأساسية كان بيطلع
+                    # «غير مسجل» (باج 20 ديسمبر). احتمالات الأصفار اللي الشاشة
+                    # بتبنيها بتتبعت زي ما هي، فالمفتاح بيفضل بنفس شكله في
+                    # البيانات.
+                    #
+                    # مفيش تعليمات = مفيش كارت اسم في الشاشة، فالقراءة دي
+                    # بتتخطى بدل ما تدفع مهلة الاسم على نتيجة مش هتتعرض.
+                    if df.empty:
+                        return
+
+                    fetched_client_name = fetch_client_name(
+                        engine, target_table, clean_cust, clean_branch,
+                        cust_variants, branch_variants,
+                    )
+                    self.after(0, lambda: on_name_loaded(fetched_client_name, clean_cust, branch_name))
                 except Exception as e:
                     logging.error(f"Error fetching instructions: {e}")
                     err_msg = str(e)
@@ -320,7 +386,21 @@ class InstructionsPage(LegacyInquiryPage):
             self._branch_name = branch_name
             render_page()
 
+        def on_name_loaded(client_name, cust_no, branch_name):
+            """الاسم وصل بعد ما الجدول اترسم: بيتحط مكانه لو البحث لسه هو هو."""
+            if self._search_key != (cust_no, branch_name):
+                return          # الموظف غيّر البحث: النتيجة دي بقت قديمة
+            self._client_name = client_name
+            label = getattr(self, "_client_name_label", None)
+            if label is None:
+                return
+            try:
+                label.configure(text=f"👤 اسم العميل: {client_name}")
+            except Exception:
+                pass
+
         def render_page():
+            self._client_name_label = None
             for widget in self.instructions_results_scroll.winfo_children():
                 widget.destroy()
 
@@ -350,12 +430,15 @@ class InstructionsPage(LegacyInquiryPage):
             client_inner = ctk.CTkFrame(client_header_card, fg_color="transparent")
             client_inner.pack(fill="x", padx=20, pady=12)
 
-            ctk.CTkLabel(
+            # اللابل محفوظ عشان الاسم اللي بيرجع بعد الرسم يتحدث مكانه من غير
+            # ما الصفحة كلها تترسم تاني.
+            self._client_name_label = ctk.CTkLabel(
                 client_inner,
                 text=f"👤 اسم العميل: {self._client_name}",
                 font=("Segoe UI", 16, "bold"),
                 text_color=FIB_GREEN
-            ).pack(side="right")
+            )
+            self._client_name_label.pack(side="right")
 
             ctk.CTkLabel(
                 client_inner,

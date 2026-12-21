@@ -12,6 +12,7 @@ out-of-bounds».
 غير DISTINCT ولا OR ولا دالة على العمود)، والمهلة بقت رسالة مش نافذة خطأ،
 والكاش بيرجّع نفس البحث من غير قراءة تانية.
 """
+import logging
 import pathlib
 import re
 
@@ -514,3 +515,72 @@ def test_the_customer_search_screen_uses_the_shared_function():
     source = (ROOT / "gui" / "pages" / "customer.py").read_text(encoding="utf-8")
     assert "statement_balance.fill_missing_names(" in source
     assert "EBNAME" not in source
+
+
+# ---------------------------------------------------------------------------
+# المهلة في السجل: أي خطوة بالظبط؟
+# ---------------------------------------------------------------------------
+def test_a_timeout_names_the_step_it_happened_in(caplog):
+    """
+    المهلة بتتكتب في السجل باسم الخطوة اللي حصلت فيها.
+
+    قبل كده كل مهلة كانت بتوصل المستخدم بنفس النص، ومحدش يعرف إذا كان
+    الاستعلام اللي محتاج فهرس هو المركزي ولا جدول الفرع ولا الملغاة — والفرق
+    بينهم هو الفرق بين «مفيش فهرس على (EBBR, EBCLNT)» و«الداتابيز بطيئة».
+    """
+    read = FakeRead(central="timeout", primary="timeout", cancelled="timeout")
+    with caplog.at_level(logging.WARNING):
+        assert statement_balance.load_client_header(read, TABLE, 19152, "1") == \
+            statement_balance.HEADER_TIMEOUT
+
+    messages = " ".join(record.getMessage() for record in caplog.records)
+    for step in ("central", "primary", "cancelled"):
+        assert statement_balance.HEADER_STEP_NAMES[step] in messages
+
+
+def test_a_successful_read_logs_nothing(caplog):
+    """القراءة اللي بتنجح مابتكتبش تحذير في السجل."""
+    read = FakeRead(primary=_primary(["أحمد علي", "شارع النيل", "الجيزة"]))
+    with caplog.at_level(logging.WARNING):
+        statement_balance.load_client_header(read, TABLE, 19152, "1")
+    assert [record for record in caplog.records
+            if "مهلة" in record.getMessage()] == []
+
+
+# ---------------------------------------------------------------------------
+# ميزانية قراءة الاسم: واحدة للخطوات التلاتة
+# ---------------------------------------------------------------------------
+def test_the_name_budget_shrinks_and_never_goes_below_one_second():
+    """
+    الخطوة التانية بتاخد اللي فاضل من ميزانية الاسم، مش ميزانية جديدة.
+
+    من غير الحساب ده، الشاشة كانت تقدر تستنى 3 × 20 ثانية على عميل واحد.
+    """
+    assert statement_balance.remaining_budget(100.0, 20, clock=lambda: 100.0) == 20
+    assert statement_balance.remaining_budget(100.0, 20, clock=lambda: 112.0) == 8
+    assert statement_balance.remaining_budget(100.0, 20, clock=lambda: 400.0) == 1
+
+
+def test_the_timeout_hook_reports_the_step_to_the_screen():
+    """
+    الشاشة بتعرف أي خطوة طلعت بمهلة، عشان تسجلها في سجل الخطوات.
+
+    سجل بايثون مش مربوط بملف في البرنامج، فالسطر اللي في السجل لوحده مش كفاية
+    عشان حد يلاقي السبب بعد كده.
+    """
+    steps = []
+    read = FakeRead(central="timeout", primary="timeout", cancelled="timeout")
+    assert statement_balance.client_display_name(
+        read, TABLE, 19152, "1", on_timeout=steps.append
+    ) == statement_balance.CLIENT_NAME_TIMEOUT
+    assert steps == ["central", "primary", "cancelled"]
+
+
+def test_a_broken_timeout_hook_does_not_break_the_lookup():
+    """لو سجل الخطوات وقع، البحث بيكمّل ويرجّع نفس النتيجة."""
+    def boom(step):
+        raise RuntimeError("سجل الخطوات واقع")
+
+    read = FakeRead(central="timeout", primary="timeout", cancelled="timeout")
+    assert statement_balance.client_display_name(read, TABLE, 19152, "1", on_timeout=boom) == \
+        statement_balance.CLIENT_NAME_TIMEOUT
