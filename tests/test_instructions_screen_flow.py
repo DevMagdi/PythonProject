@@ -8,9 +8,9 @@
 
 اللي بيثبته: تعليمات العميل بتترسم الأول والاسم بيوصل بعدها على اللابل،
 واسم الملغاة بيوصل بعلامته، والاسم المتأخر بيتجاهل لو الموظف غيّر البحث،
-ومفيش تعليمات = مفيش قراءة اسم، والمهلة بتتكتب باسم الخطوة في سجل الخطوات،
-والميزانية واحدة للخطوات التلاتة. اللي مش بيثبته: رسم الويدجت الحقيقي
-(RTL والخط) ووقت الاستعلام على سيرفر البنك.
+وعميل بلا تعليمات بيتعرض اسمه وتحته سطر «لا توجد تعليمات»، والمهلة بتتكتب
+باسم الخطوة في سجل الخطوات، والميزانية واحدة للخطوات التلاتة. اللي مش بيثبته:
+رسم الويدجت الحقيقي (RTL والخط) ووقت الاستعلام على سيرفر البنك.
 """
 import importlib
 import sys
@@ -360,14 +360,17 @@ def test_a_late_name_is_dropped_when_the_employee_searched_again(page_module):
     assert screen.page._client_name == page_module.statement_balance.CLIENT_FETCHING
 
 
-def test_no_instructions_means_no_name_query(page_module):
-    """مفيش تعليمات = مفيش كارت اسم، فمفيش قراءة اسم."""
-    screen = _screen(page_module, instructions=[])
+def test_a_client_without_instructions_shows_the_name_and_the_empty_line(page_module):
+    """مفيش تعليمات: الاسم بيتقرا ويتعرض، وسطر «لا توجد تعليمات» تحته."""
+    screen = _screen(page_module, instructions=[], central=CENTRAL)
     screen.search()
     screen.drain_all()
-    assert all(call[0].upper().startswith("SELECT TMM") for call in screen.reader.calls)
-    assert len(screen.reader.calls) == 1, screen.reader.calls
-    assert screen.label is None
+    assert any("TBL_CLIENT_NAME" in call[0].upper() for call in screen.reader.calls), \
+        "الاسم مااتقراش رغم إن الشاشة بتعرضه"
+    assert screen.label == "👤 اسم العميل: جلال سعد حسن شعبان"
+    texts = [getattr(widget, "text", None)
+             for widget in screen.page.instructions_results_scroll.children]
+    assert "🔍 لا توجد تعليمات مسجلة لهذا العميل في هذا الفرع" in texts, texts
 
 
 def test_a_timeout_names_the_step_in_the_step_log(page_module):

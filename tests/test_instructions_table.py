@@ -56,5 +56,14 @@ def test_the_status_code_stays_visible_and_coloured():
     assert '"cancelled": {"foreground": "#DC2626"}' in source
 
 
+def test_the_client_card_comes_before_the_empty_check():
+    """كارت الاسم بيتبني قبل فحص «مفيش تعليمات»، فالسطر الفاضي بيجي تحته."""
+    source = _source()
+    card_at = source.index("client_header_card = ctk.CTkFrame(")
+    empty_at = source.index("if self._current_df.empty:")
+    assert card_at < empty_at, "الكارت بيتشال قبل السطر الفاضي"
+    assert '"🔍 لا توجد تعليمات مسجلة لهذا العميل في هذا الفرع"' in source
+
+
 def test_the_render_is_a_method_now_so_it_can_be_measured():
     assert "self._render_page = render_page" in _source()

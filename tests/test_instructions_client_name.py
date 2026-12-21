@@ -284,12 +284,14 @@ def test_a_late_name_is_dropped_when_the_search_changed():
     assert "self._client_name_label" in source
 
 
-def test_a_client_without_instructions_skips_the_name_read():
-    """مفيش تعليمات = مفيش كارت اسم، فمفيش داعي لقراءة الاسم."""
+def test_a_client_without_instructions_still_gets_a_name_read():
+    """مفيش تعليمات ≠ مفيش اسم: مفيش تخطي لقراءة الاسم لما نتيجة التعليمات تطلع فاضية."""
     source = _source()
-    empty_at = source.index("if df.empty:")
+    render_at = source.index("lambda: on_data_loaded(")
     fetch_at = source.index("= fetch_client_name(")
-    assert empty_at < fetch_at, "القراءة بتحصل حتى لو مفيش تعليمات"
+    assert render_at < fetch_at, "الاسم بيتقرا قبل ما الجدول يرسم"
+    assert "if df.empty:" not in source[render_at:fetch_at], \
+        "قراءة الاسم بتتخطى لما مفيش تعليمات"
 
 
 # =========================================================
