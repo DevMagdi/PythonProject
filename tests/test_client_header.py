@@ -46,16 +46,32 @@ def _cancelled(*rows):
 
 
 class FakeRead:
-    """قارئ وهمي بيفرّق بين التلات استعلامات من نص الـSQL، وبيسجّل كل نداء."""
+    """
+    قارئ وهمي بيفرّق بين الاستعلامات من نص الـSQL، وبيسجّل كل نداء.
 
-    def __init__(self, central=None, primary=None, cancelled=None):
+    ``lookup`` نتيجة جدول الأسماء الملغاة، و``lookup_ready`` هل الجدول فيه صفوف
+    (الفحص اللي بيفرّق بين «لسه مااتحدثش» و«العميل مش ملغي»). الافتراضي: الجدول
+    لسه مااتعملش، فالمسار القديم هو اللي بيشتغل — زي ما هو قبل الجدول.
+    """
+
+    def __init__(self, central=None, primary=None, cancelled=None,
+                 lookup=None, lookup_ready=False):
         self.central = _primary() if central is None else central
         self.primary = _primary() if primary is None else primary
         self.cancelled = _cancelled() if cancelled is None else cancelled
+        self.lookup = _cancelled() if lookup is None else lookup
+        self.lookup_ready = lookup_ready
         self.calls = []
 
     def __call__(self, sql, params):
         self.calls.append((sql, dict(params)))
+        if "TBL_CancelledClients" in sql:
+            if "has_rows" in sql:
+                if isinstance(self.lookup, str):
+                    _value(self.lookup)
+                return pd.DataFrame([[1]] if self.lookup_ready else [],
+                                    columns=["has_rows"])
+            return _value(self.lookup)
         if "TBL_client_name" in sql:
             return _value(self.central)
         if "WHERE BCLNT" in sql:
@@ -71,6 +87,15 @@ def _value(value):
             raise RuntimeError(TIMEOUT_TEXT)
         if value == "boom":
             raise ValueError("اسم الجدول غلط")
+        if value == "missing":
+            # 208: الجدول لسه مااتعملش على سيرفر البنك
+            raise RuntimeError("('42S02', \"[42S02] [Microsoft][ODBC Driver 17 for SQL Server]"
+                               "[SQL Server]Invalid object name 'dbo.TBL_CancelledClients'.\")")
+        if value == "denied":
+            # 229: الجدول موجود وحساب التشغيل مالوش صلاحية عليه
+            raise RuntimeError("('42000', \"[42000] [Microsoft][ODBC Driver 17 for SQL Server]"
+                               "[SQL Server]The SELECT permission was denied on the object "
+                               "'TBL_CancelledClients', database 'FIB', schema 'dbo'.\")")
     return value
 
 
@@ -206,19 +231,22 @@ def test_matrix_2_empty_primary_reads_the_cancelled_row_with_both_keys():
 
     assert "سوميه عبد الستار" in text
     assert statement_balance.NO_CLIENT_HEADER not in text
-    assert len(read.calls) == 3, "المفروض: المركزي، بعدين جدول الفرع، بعدين الملغاة"
-    central_sql, branch_sql, cancelled_sql = (call[0] for call in read.calls)
+    # المركزي، جدول الفرع، جدول الملغاة (لسه فاضي)، الفحص بتاعه، الملغاة القديمة
+    assert len(read.calls) == 5, [call[0].splitlines()[0] for call in read.calls]
+    central_sql, branch_sql = read.calls[0][0], read.calls[1][0]
     assert "TBL_client_name" in central_sql
     assert "TBL_client_name" not in branch_sql and "WHERE BCLNT" in branch_sql
-    assert "WHERE EBBR" in cancelled_sql and "EBCLNT" in cancelled_sql
-    assert read.calls[2][1] == {"client_no": 19152, "branch_no": "1"}
+    assert "TBL_CancelledClients" in read.calls[2][0]
+    old_cancelled_sql = read.calls[4][0]
+    assert "WHERE EBBR" in old_cancelled_sql and "EBCLNT" in old_cancelled_sql
+    assert read.calls[4][1] == {"client_no": 19152, "branch_no": "1"}
 
 
 def test_matrix_3_both_empty_gives_the_message_and_no_exception():
     read = FakeRead()
     assert statement_balance.load_client_header(read, TABLE, 19152, "1") == \
         statement_balance.NO_CLIENT_HEADER
-    assert len(read.calls) == 3
+    assert len(read.calls) == 5
 
 
 def test_matrix_4_without_a_branch_there_is_no_cancelled_query():
@@ -310,13 +338,15 @@ def test_empty_and_timeout_results_are_not_cached():
     """«مفيش بيانات» والمهلة بيتعاد السؤال فيهم، عشان البيانات ممكن تتضاف."""
     empty = FakeRead()
     statement_balance.load_client_header(empty, TABLE, 19152, "1")
+    first = len(empty.calls)
     statement_balance.load_client_header(empty, TABLE, 19152, "1")
-    assert len(empty.calls) == 6
+    assert len(empty.calls) == 2 * first, "«مفيش بيانات» اتحفظت في الكاش"
 
     timed_out = FakeRead(primary="timeout", cancelled="timeout")
     statement_balance.load_client_header(timed_out, TABLE, 19152, "1")
+    first = len(timed_out.calls)
     statement_balance.load_client_header(timed_out, TABLE, 19152, "1")
-    assert len(timed_out.calls) == 6
+    assert len(timed_out.calls) == 2 * first, "المهلة اتحفظت في الكاش"
 
 
 # ---------------------------------------------------------------------------
@@ -417,7 +447,7 @@ def test_a_timeout_in_the_branch_table_does_not_stop_the_cancelled_step():
     text = statement_balance.load_client_header(read, TABLE, 19152, "1")
     assert "سوميه" in text
     assert text.count(statement_balance.CANCELLED_MARKER) == 1
-    assert len(read.calls) == 3
+    assert len(read.calls) == 5
 
 
 def test_three_timeouts_give_the_timeout_line():

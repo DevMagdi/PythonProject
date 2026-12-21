@@ -72,6 +72,9 @@ class FakeWorld:
     def __call__(self, sql, params):
         self.calls.append((sql, dict(params)))
         upper = sql.upper()
+        if "TBL_CANCELLEDCLIENTS" in upper:
+            # الجدول لسه مااتعملش: المسار القديم (جدول الفرع) هو اللي بيشتغل
+            return pd.DataFrame(columns=["has_rows"])
         if "TBL_CLIENT_NAME" in upper:
             assert "BBR" in upper, "الاستعلام المركزي من غير الفرع"
             branches = _values(params, "branch_no")

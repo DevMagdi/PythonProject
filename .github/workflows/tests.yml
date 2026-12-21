@@ -137,6 +137,7 @@ jobs:
         run: |
           python -m pytest tests/test_sqlserver_concurrency.py -v -W default
           python -m pytest tests/test_capped_queries_parse_on_sqlserver.py -v -W default
+          python -m pytest tests/test_cancelled_clients_sql.py -v -W default
 
       # نفس اختبار الشاشات، بس على SQL Server حقيقي: بيبني كل شاشة والنافذة
       # الرئيسية الحقيقية، والسقف شغال (TOP) من غير أي إطفاء.

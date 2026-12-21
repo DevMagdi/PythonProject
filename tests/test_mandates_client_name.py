@@ -81,6 +81,9 @@ class FakeRead:
             if "primary" in self.timeout_on:
                 raise RuntimeError("[HY00] Query timeout expired")
             return self.primary
+        if "TBL_CANCELLEDCLIENTS" in upper:
+            # الجدول لسه مااتعملش على سيرفر البنك: المسار القديم هو اللي بيشتغل
+            return pd.DataFrame(columns=["has_rows"])
         if "WHERE EBBR" in upper:
             assert "EBCLNT = :CLIENT_NO" in upper
             assert "EBNAME" in upper, "الملغاة من غير EBNAME"

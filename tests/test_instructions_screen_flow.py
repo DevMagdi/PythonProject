@@ -167,6 +167,9 @@ class FakeReader:
         self.calls.append((text, getattr(con, "timeout", None)))
         if "TBL_INSTRUCTIONSBANKACCOUNTS" in upper:
             return pd.DataFrame(self.instructions)
+        if "TBL_CANCELLEDCLIENTS" in upper:
+            # الجدول لسه مااتعملش على السيرفر: الشاشة بترجع للمسار القديم
+            return pd.DataFrame(columns=["has_rows"])
         if "TBL_CLIENT_NAME" in upper:
             time.sleep(self.central_sleep)
             return pd.DataFrame(self.central)

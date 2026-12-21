@@ -59,7 +59,9 @@ def test_the_privilege_script_lists_what_it_does_not_grant():
 def test_the_sql_scripts_are_balanced():
     for name in ("create_system_tables.sql", "least_privilege.sql",
                  "read_committed_snapshot.sql",
-                 "diagnose_header_lookup.sql", "index_header_lookup.sql"):
+                 "diagnose_header_lookup.sql", "index_header_lookup.sql",
+                 "create_cancelled_clients_lookup.sql",
+                 "cancelled_clients_nightly_job.sql"):
         text = _text(f"deploy/sql/{name}")
         assert text.count("/*") == text.count("*/"), name
         assert text.lower().count("begin") >= text.lower().count("\nend"), name
@@ -112,3 +114,149 @@ def test_the_index_script_is_dry_run_by_default():
     script = _text("deploy/sql/index_header_lookup.sql")
     assert re.search(r"DECLARE\s+@dry_run\s+bit\s*=\s*1", script)
     assert "sp_executesql" in script
+
+
+# ---------------------------------------------------------------------------
+# جدول الأسماء الملغاة: السكربت لازم يطابق اللي الكود بيسأله بالحرف
+# ---------------------------------------------------------------------------
+def _lookup_script():
+    return _text("deploy/sql/create_cancelled_clients_lookup.sql")
+
+
+def test_the_lookup_script_creates_the_table_the_code_queries():
+    """
+    اسم الجدول في الكود هو نفسه اللي في السكربت — وإلا الشاشة تفضل على
+    الاستعلام القديم (البطيء) ومحدش ياخد باله.
+    """
+    import statement_balance
+
+    script = _lookup_script()
+    table = statement_balance.CANCELLED_LOOKUP_TABLE.strip("[]").replace("].[", ".")
+    assert f"CREATE TABLE {table}" in script, table
+    assert statement_balance.CANCELLED_LOOKUP_TABLE in \
+        statement_balance.client_cancelled_lookup_query()
+    assert statement_balance.CANCELLED_LOOKUP_TABLE in \
+        statement_balance.cancelled_lookup_probe_query()
+
+
+def test_the_lookup_table_columns_cover_what_the_code_selects():
+    import statement_balance
+
+    script = _lookup_script().upper()
+    query = statement_balance.client_cancelled_lookup_query().upper()
+    for column in ("EBBR", "EBCLNT", "EBNAME", "EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"):
+        assert column in query, column
+        assert column in script, column
+
+
+def test_the_lookup_table_key_is_branch_and_client():
+    """المفتاح الأساسي (EBBR, EBCLNT) — نفس ترتيب شرط الكود."""
+    import re
+
+    script = _lookup_script()
+    key = re.search(r"PRIMARY KEY CLUSTERED\s*\(EBBR,\s*EBCLNT\)", script)
+    assert key, "المفتاح لازم يكون (EBBR, EBCLNT)"
+
+
+def test_the_refresh_takes_the_newest_row_per_client():
+    """الاسم الأحدث لكل عميل: ROW_NUMBER على (EBBR, EBCLNT) مرتّب بـSYS_ID."""
+    import re
+
+    script = _lookup_script()
+    assert re.search(r"ROW_NUMBER\(\)\s*OVER\s*\(\s*PARTITION BY EBBR, EBCLNT\s+ORDER BY SYS_ID DESC\s*\)",
+                     script), "الترتيب لازم يكون أكبر SYS_ID"
+    assert "WHERE RN = 1" in script
+    assert "EBCLNT IS NOT NULL" in script, "الصفوف اللي EBCLNT فيها فاضي مش ملغاة"
+
+
+def test_the_refresh_swaps_inside_a_transaction_and_never_empties_the_table():
+    """
+    البناء في جدول مؤقت، والتبديل (مسح + إدخال) في ترانزاكشن واحد — عشان
+    القارئ مايشوفش الجدول فاضي في نص التحديث.
+    """
+    script = _lookup_script()
+    assert "TBL_CancelledClients_Stage" in script
+    begin = script.index("BEGIN TRANSACTION")
+    delete = script.index("DELETE FROM dbo.TBL_CancelledClients;")
+    # الإدخال في الجدول نفسه، مش في جدول البناء (اسمه بيبدأ بنفس النص)
+    insert = script.index("INSERT INTO dbo.TBL_CancelledClients\n")
+    commit = script.index("COMMIT TRANSACTION")
+    assert begin < delete < insert < commit
+
+
+def test_the_refresh_refuses_to_write_an_empty_result():
+    """مسح رجع صفر صف = حاجة غلط: الجدول القديم يفضل، والتحديث يفشل بصوت."""
+    script = _lookup_script()
+    assert "@rows = 0" in script
+    assert "RAISERROR" in script
+    guard = script.index("@rows = 0")
+    swap = script.index("BEGIN TRANSACTION")
+    assert guard < swap, "فحص الصفر لازم يكون قبل التبديل"
+
+
+def test_the_lookup_scripts_never_touch_the_movement_table():
+    """
+    وعد للمستخدم: جدول الحركات مايتعدلش. السكربتات دي بتقرا منه بس.
+    """
+    import re
+
+    for name in ("create_cancelled_clients_lookup.sql", "cancelled_clients_nightly_job.sql"):
+        script = _text(f"deploy/sql/{name}")
+        for statement in re.findall(r"\b(ALTER TABLE|UPDATE|DELETE FROM|TRUNCATE TABLE|DROP TABLE)\s+"
+                                    r"(?:\[?dbo\]?\.)?\[?(\w+)", script, re.IGNORECASE):
+            verb, table = statement
+            assert table.lower() in ("tbl_cancelledclients", "tbl_cancelledclients_stage"), \
+                f"{name}: {verb} على {table}"
+
+
+def test_the_nightly_job_runs_the_refresh_on_a_schedule():
+    script = _text("deploy/sql/cancelled_clients_nightly_job.sql")
+    assert "usp_RefreshCancelledClients" in script
+    assert "sp_add_job" in script and "sp_add_jobstep" in script
+    assert "sp_add_schedule" in script and "sp_attach_schedule" in script
+    assert "freq_type" in script
+    assert "sp_delete_job" in script, "السكربت لازم يبقى آمن لو اتشغّل مرتين"
+
+
+def test_the_lookup_script_grants_select_to_the_runtime_role():
+    script = _lookup_script()
+    assert "GRANT SELECT ON dbo.TBL_CancelledClients TO FGS_RUNTIME" in script
+
+
+def test_the_refresh_reads_every_branch_table_not_one_hard_coded_table():
+    """
+    البنك عنده جدول حركة لكل فرع. لو السكربت قرا جدول واحد، كل عميل ملغي في
+    فرع تاني بيطلع «مش ملغي» من غير أي خطأ — أسوأ نوع غلط.
+    """
+    script = _lookup_script()
+    assert "JOIN dbo.TBL_Branches" in script, "القايمة لازم تيجي من TBL_Branches"
+    assert "FROM dbo.TBL_cairo" not in script, "جدول واحد مكتوب بالنص"
+    assert "UNION ALL" in script, "كل الجداول بتتقرا مع بعض"
+
+
+def test_the_refresh_names_the_table_when_sys_id_is_missing():
+    """SYS_ID مش مضمون: الفحص بيسمّي الجدول بدل ما الترتيب يفشل بخطأ غامض."""
+    script = _lookup_script()
+    assert "COL_LENGTH(" in script
+    assert "SYS_ID" in script
+    assert "@missing_sys_id" in script
+    assert "RAISERROR(N'الجدول %s" in script, "الرسالة لازم تسمّي الجدول"
+
+
+def test_the_refresh_does_not_assume_the_address_columns_exist():
+    """أعمدة العنوان بتتحط لو موجودة، وإلا NULL — مش شرط في كل جدول فرع."""
+    script = _lookup_script()
+    for column in ("EBADRS1", "EBADRS2", "EBADRS3", "EBADRS4"):
+        assert f"COL_LENGTH(@full, N'{column}')" in script, column
+        assert f"CAST(NULL AS NVARCHAR(200)) AS {column}" in script, column
+
+
+def test_the_empty_stub_procedure_shouts_instead_of_doing_nothing():
+    """
+    الهيكل اللي بيتعمل أول مرة (قبل الـALTER) بيرمي خطأ. لو حد شغّل نص الملف
+    بس، أول تنفيذ بيقول السبب بدل ما يعدي كأنه نجح.
+    """
+    script = _lookup_script()
+    stub = script[script.index("IF OBJECT_ID('dbo.usp_RefreshCancelledClients', 'P') IS NULL"):]
+    stub = stub[:stub.index("GO")]
+    assert "RAISERROR(" in stub, "الهيكل بيسكت من غير ما يقول حاجة"
