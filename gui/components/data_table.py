@@ -34,7 +34,7 @@ from gui.constants import BOX_BG, CARD_BG, TEXT_DARK, TEXT_MUTED
 from gui.query_cap import count_line
 from gui.table_model import (
     DATE, MONEY, TEXT, SortState, cell_text, copy_text, filter_rows, fit_widths,
-    rtl_columns, row_tags, totals_display, value_cap, wrap_label,
+    rtl_columns, row_tags, totals_display, wrap_label,
 )
 
 STYLE_NAME = "Shared.Treeview"
@@ -467,10 +467,8 @@ class DataTable(ctk.CTkFrame):
                 if text:
                     widest = max(widest, self._body_font.measure(text))
             # أوسع قيمة لازم تبان كاملة — ده قياس الخط الفعلي مش تقدير.
-            # السقف حماية من عمود واحد فيه نص شاذ طويل أوي، وبيجي من نوع
-            # العمود: النصوص (أسماء الشركات) سقفها 800px عشان الاسم يبان
-            # كامل، والأرقام والتواريخ 160% من العرض المعلن.
-            cap = value_cap(col)
+            # السقف حماية من عمود واحد فيه نص شاذ طويل أوي.
+            cap = int(col.width * 1.6)
             floors[col.key] = min(widest + CELL_PAD_X, cap) if widest else 0
         return floors
 
