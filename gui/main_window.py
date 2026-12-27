@@ -59,6 +59,7 @@ MENU_STRUCTURE = [
         ("الاستفسار عن تعليمات عميل", "instructions"),
         ("الشيكات الموقوفة", "stopped_cheques"),
         ("الشيكات المرفوضة", "rejected_cheques"),
+        ("الشيكات والكمبيالات", "cheques_and_promissory"),
     ]),
     ("📄 التوظيف", [
         ("بحث التوظيف المحلي", "local_recruitment"),
