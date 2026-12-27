@@ -249,7 +249,7 @@ def test_the_registry_matches_the_page_files():
     stale = sorted(registry_targets - found)
     assert not missing, "صفحات موجودة في الملفات ومش مربوطة في PAGE_REGISTRY: " + ", ".join(missing)
     assert not stale, "PAGE_REGISTRY بيشاور على كلاسات مش موجودة: " + ", ".join(stale)
-    assert len(PAGE_REGISTRY) == 25, f"عدد الشاشات المسجلة اتغير: {len(PAGE_REGISTRY)}"
+    assert len(PAGE_REGISTRY) == 26, f"عدد الشاشات المسجلة اتغير: {len(PAGE_REGISTRY)}"
     assert len(UNROUTED) == 3, f"عدد الشاشات غير المسجلة اتغير: {sorted(UNROUTED)}"
 
 

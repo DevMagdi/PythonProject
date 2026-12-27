@@ -16,7 +16,7 @@ import gui.query_cap as cap
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE_SCREENS = {
     "returned_cheques", "stopped_cheques", "rejected_cheques",
-    "cancelled_certs", "mandates", "instructions",
+    "cancelled_certs", "mandates", "instructions", "cheques_and_promissory",
 }
 
 

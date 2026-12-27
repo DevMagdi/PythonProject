@@ -61,7 +61,8 @@ def test_the_sql_scripts_are_balanced():
                  "read_committed_snapshot.sql",
                  "diagnose_header_lookup.sql", "index_header_lookup.sql",
                  "create_cancelled_clients_lookup.sql",
-                 "cancelled_clients_nightly_job.sql"):
+                 "cancelled_clients_nightly_job.sql",
+                 "index_cheques_and_promissory.sql"):
         text = _text(f"deploy/sql/{name}")
         assert text.count("/*") == text.count("*/"), name
         assert text.lower().count("begin") >= text.lower().count("\nend"), name
@@ -260,3 +261,58 @@ def test_the_empty_stub_procedure_shouts_instead_of_doing_nothing():
     stub = script[script.index("IF OBJECT_ID('dbo.usp_RefreshCancelledClients', 'P') IS NULL"):]
     stub = stub[:stub.index("GO")]
     assert "RAISERROR(" in stub, "الهيكل بيسكت من غير ما يقول حاجة"
+
+
+# ---------------------------------------------------------------------------
+# فهرس شاشة «الشيكات والكمبيالات»
+# ---------------------------------------------------------------------------
+def test_the_cheques_index_script_covers_exactly_what_the_code_queries():
+    """
+    مفاتيح الفهرس = مفاتيح شرط الكود وبنفس الترتيب، والأعمدة المعروضة بتروح
+    INCLUDE، وفهرس الأسماء بيغطي الـOUTER APPLY — وإلا البحث هيدفع مسح.
+    """
+    import screen_queries
+
+    script = _text("deploy/sql/index_cheques_and_promissory.sql").upper()
+    query, _params = screen_queries.cheques_and_promissory_rows("001", "1", "0")
+    upper_query = query.upper()
+
+    assert "CP.CBR IN (:BRANCH_0, :BRANCH_1, :BRANCH_2)" in upper_query
+    assert "CP.CCLNT IN (:CLIENT_0, :CLIENT_1, :CLIENT_2, :CLIENT_3)" in upper_query
+    assert "CP.CCUR = :CURRENCY" in upper_query
+    where = upper_query[upper_query.index("WHERE CP.CBR"):]
+    assert where.index("CP.CBR") < where.index("CP.CCLNT") < where.index("CP.CCUR")
+
+    # مفاتيح جدول الشيكات بالترتيب، وأعمدة العرض في INCLUDE
+    assert "N'CBR, CCLNT, CCUR'" in script
+    for column in ("CCHNO", "CCOD1", "CCLIENT", "CGL", "CSUB", "CDAT1", "CDAT4",
+                   "CAMT1", "CCOD5", "CSEQ", "CYYY"):
+        assert column in script, column
+
+    # فهرس جدول الأسماء اللي الـOUTER APPLY بيدور بيه
+    assert "OUTER APPLY" in upper_query
+    assert "N'BCLNT'" in script
+    assert "N'BNAME'" in script
+
+    # نفس أسماء الجداول اللي في ثوابت البايثون — مش نسخة تانية من الاسم
+    assert screen_queries.CHEQUES_AND_PROMISSORY_TABLE.upper() in script
+    assert screen_queries.CLIENT_NAMES_TABLE.upper() in script
+
+
+def test_the_cheques_index_script_is_dry_run_by_default():
+    """سكربت DDL على جدول حركات مايتنفذش بالغلط."""
+    script = _text("deploy/sql/index_cheques_and_promissory.sql")
+    assert re.search(r"DECLARE\s+@dry_run\s+bit\s*=\s*1", script)
+    assert "sp_executesql" in script
+
+
+def test_the_cheques_index_script_says_what_to_do_when_the_key_does_not_fit():
+    """
+    لو أي عمود مفتاحي nvarchar(max)، أو مجموع المفاتيح عدّى 900 بايت، الفهرس
+    مستحيل — والسكربت لازم يقولها ويوجّه لجدول البحث زي الأسماء الملغاة.
+    """
+    script = _text("deploy/sql/index_cheques_and_promissory.sql")
+    assert "nvarchar(max)" in script
+    assert "max_length = -1" in script
+    assert "900" in script
+    assert "create_cancelled_clients_lookup.sql" in script
