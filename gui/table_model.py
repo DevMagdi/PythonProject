@@ -22,8 +22,13 @@ MONEY = "money"
 NUMBER = "number"
 DATE = "date"
 
-Column = namedtuple("Column", "key label kind width")
-Column.__doc__ = "عمود واحد: المفتاح، العنوان، النوع، العرض المقترح بالبكسل."
+Column = namedtuple("Column", "key label kind width min_width weight")
+Column.__doc__ = (
+    "عمود واحد: المفتاح، العنوان، النوع، العرض المطلوب بالبكسل، أقل عرض مسموح، "
+    "ووزن التمدد لما الشاشة تتوسّع."
+)
+# min_width و weight اختياريين: أي عمود قديم بيتبني بأربعة قيم زي ما هو
+Column.__new__.__defaults__ = (None, None)
 
 # أقصى عرض للنص في الخلية قبل النسخ/القياس — مش بيأثر على البيانات
 _MONEY_FMT = "{:,.2f}"
@@ -32,11 +37,21 @@ _DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
 _AR_NORMAL = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي", "ؤ": "و", "ئ": "ي"})
 
 
-def column(key, label, kind=TEXT, width=120):
-    """يبني عمود بعد التحقق من النوع."""
+def column(key, label, kind=TEXT, width=120, min_width=None, weight=None):
+    """
+    يبني عمود بعد التحقق من النوع.
+
+    ``min_width`` أقل عرض يقدر العمود ينزل له لما الشاشة تضيق، و``weight``
+    نصيبه من المساحة الزايدة لما الشاشة تتوسّع. لو مش محددين، بيتحسبوا من
+    العرض المطلوب — فالشاشات القديمة بتفضل زي ما هي.
+    """
     if kind not in (TEXT, MONEY, NUMBER, DATE):
         raise ValueError(f"نوع عمود غير معروف: {kind}")
-    return Column(key=key, label=label, kind=kind, width=int(width))
+    return Column(
+        key=key, label=label, kind=kind, width=int(width),
+        min_width=None if min_width is None else int(min_width),
+        weight=None if weight is None else int(weight),
+    )
 
 
 def rtl_columns(columns):
@@ -210,6 +225,125 @@ def column_align(kind):
 def column_min_widths(columns):
     """عروض الأعمدة بالترتيب المنطقي (مش المعروض)."""
     return [col.width for col in columns]
+
+
+# =========================================================
+# 📐 توزيع العروض على المساحة المتاحة (شاشة عريضة أو ضيقة)
+# =========================================================
+MIN_COLUMN_WIDTH = 60      # أقل عرض يقدر أي عمود يوصل له بالبكسل
+DEFAULT_MIN_RATIO = 0.6    # أقل عرض افتراضي = 60% من العرض المطلوب
+
+
+def column_limits(col):
+    """(أقل عرض، وزن التمدد) لعمود — بالقيم الافتراضية لو مش محددة."""
+    width = int(col.width)
+    minimum = int(col.min_width) if col.min_width else int(round(width * DEFAULT_MIN_RATIO))
+    # أقل عرض ممكن يبقى أكبر من العرض المطلوب: لو المحتوى (اسم شركة طويل)
+    # محتاج مساحة أكتر، المحتوى بيكسب — العمود ما بيقصّش الكلام.
+    minimum = max(MIN_COLUMN_WIDTH, minimum)
+    weight = int(col.weight) if col.weight else max(1, width)
+    return minimum, weight
+
+
+def _spread(values, weights, extra):
+    """يوزّع ``extra`` بكسل على ``values`` بنسبة ``weights`` من غير ما يضيع كسر."""
+    if extra <= 0 or not values:
+        return list(values)
+    total_weight = sum(weights) or len(weights)
+    shares = [extra * weight // total_weight for weight in weights]
+    out = [value + share for value, share in zip(values, shares)]
+    rest = extra - sum(shares)
+    order = sorted(range(len(out)), key=lambda i: weights[i], reverse=True)
+    index = 0
+    while rest > 0:
+        out[order[index % len(order)]] += 1
+        rest -= 1
+        index += 1
+    return out
+
+
+def fit_widths(columns, available):
+    """
+    عروض الأعمدة اللي تملأ ``available`` بكسل بالظبط (بنفس ترتيب الأعمدة الداخلة).
+
+    - المساحة أكبر من مجموع العروض المطلوبة: الزيادة بتتوزع بالنِسَب (weight)،
+      فالعمود المهم (اسم الشركة) بياخد أكبر نصيب.
+    - المساحة أصغر: كل عمود بيتقلّص من عرضه المطلوب لحد أقل عرض مسموح له،
+      والتقليص بالتناسب مع المساحة المتاحة للتقليص (مش بنسبة واحدة للكل).
+    - المساحة أصغر من مجموع أقل العروض: بترجع أقل العروض، والجدول بيسكرول
+      أفقي بدل ما يقصّ عمود من غير ما حد يشوفه.
+    """
+    widths = [max(int(col.width), column_limits(col)[0]) for col in columns]
+    if not widths:
+        return []
+    available = int(available or 0)
+    if available <= 0:
+        return widths
+
+    limits = [column_limits(col) for col in columns]
+    minimums = [minimum for minimum, _weight in limits]
+    weights = [weight for _minimum, weight in limits]
+    total = sum(widths)
+
+    if total == available:
+        return widths
+    if total < available:
+        return _spread(widths, weights, available - total)
+    if available <= sum(minimums):
+        return minimums
+
+    slack = [width - minimum for width, minimum in zip(widths, minimums)]
+    slack_total = sum(slack)
+    if slack_total <= 0:
+        return minimums
+
+    deficit = total - available
+    cuts = [deficit * room // slack_total for room in slack]
+    out = [width - cut for width, cut in zip(widths, cuts)]
+    leftover = sum(out) - available
+    order = sorted(range(len(out)), key=lambda i: out[i] - minimums[i], reverse=True)
+    index = 0
+    while leftover > 0 and index < len(order) * 4:
+        position = order[index % len(order)]
+        if out[position] - 1 >= minimums[position]:
+            out[position] -= 1
+            leftover -= 1
+        index += 1
+    return out
+
+
+def wrap_label(text, max_width, measure, max_lines=None):
+    """
+    يقسّم عنوان العمود على سطور بحيث كل سطر يدخل في ``max_width``.
+
+    ``measure`` دالة بترجع عرض النص بالبكسل (خط الـTk في الشاشة، ودالة وهمية
+    في الاختبارات). الكلمة الواحدة اللي أوسع من العمود بتفضل في سطر لوحدها —
+    مفيش تقسيم جوه الكلمة — و``max_lines`` بيلمّ الباقي في آخر سطر.
+    """
+    text = " ".join(str(text or "").split())
+    if not text:
+        return []
+    max_width = int(max_width or 0)
+    if max_width <= 0:
+        return [text]
+
+    lines = []
+    current = ""
+    for word in text.split(" "):
+        candidate = word if not current else f"{current} {word}"
+        if not current or measure(candidate) <= max_width:
+            current = candidate
+        else:
+            lines.append(current)
+            current = word
+    if current:
+        lines.append(current)
+
+    if max_lines and len(lines) > max_lines:
+        head = lines[:max_lines - 1]
+        head.append(" ".join(lines[max_lines - 1:]))
+        lines = head
+    return lines
 
 
 class SortState:

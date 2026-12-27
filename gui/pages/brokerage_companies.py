@@ -23,7 +23,7 @@ import screen_queries
 from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
-from gui.constants import CARD_BG, DB_UNAVAILABLE_MESSAGE, FIB_GREEN, TEXT_DARK
+from gui.constants import CARD_BG, DB_UNAVAILABLE_MESSAGE, FIB_GOLD, FIB_GREEN, TEXT_DARK
 from gui.table_model import DATE, MONEY, TEXT, column
 
 
@@ -44,6 +44,18 @@ class BrokerageCompaniesPage(BaseInquiryPage):
     def build(self):
         self._current_df = pd.DataFrame()
         self._company_code = "—"
+
+    def _build_results_area(self):
+        """
+        منطقة النتائج هنا إطار عادي مش صفحة بتسكرول.
+
+        الجدول نفسه هو اللي بيسكرول رأسيًا (ttk Treeview)، فلو حطيناه جوّا
+        صفحة بتسكرول كان بيتاخد عرضه الطبيعي (مجموع عروض الأعمدة) وبيطلع برّه
+        الشاشة — ده اللي كان بيقص عمود اسم الشركة. الإطار العادي بيدّي الجدول
+        عرض الشاشة الحقيقي، والجدول بيوزّع الأعمدة عليه.
+        """
+        self.results_scroll = ctk.CTkFrame(self.main_container, fg_color="transparent")
+        self.results_scroll.pack(fill="both", expand=True, padx=12, pady=(0, 12))
 
     # =========================================================
     # 🔍 البحث
@@ -100,23 +112,37 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         self.companies_table = DataTable(
             self.results_scroll,
             [
-                column("company_name", "اسم الشركة", TEXT, 220),
-                column("nominal_usd", "القيمة الاسمية للسهم بالدولار الأمريكي", MONEY, 170),
-                column("nominal_egp", "القيمة الاسمية للسهم بالجنيه المصري", MONEY, 170),
-                column("market_usd", "القيمة السوقية للسهم بالدولار الأمريكي", MONEY, 170),
-                column("market_egp", "القيمة السوقية للسهم بالجنيه المصري", MONEY, 170),
-                column("price_date", "تاريخ السعر", DATE, 120),
-                column("coupon_no", "رقم الكوبون المرفق", TEXT, 130),
-                column("last_coupon_date", "تاريخ صرف آخر كوبون", DATE, 140),
-                column("coupon_net", "صافي قيمة الكوبون", MONEY, 140),
+                # اسم الشركة هو اللي بيثبّت الصف: أعرض عمود وأكبر وزن في التمدد،
+                # وأقل عرض ليه بيسيب اسم كامل يبان من غير قص.
+                # قرار محمد: الاسم 340 والباقي 110. الأعمدة التانية بتقدر
+                # تنزل لأقل عرض يسع أوسع قيمة فيها لما الشاشة تضيق، عشان
+                # الجدول كله يدخل من غير سكرول — والاسم عمره ما بينزل عن 340.
+                column("company_name", "اسم الشركة", TEXT, 340, min_width=340, weight=1),
+                column("nominal_usd", "القيمة الاسمية للسهم بالدولار الأمريكي", MONEY, 110, weight=1),
+                column("nominal_egp", "القيمة الاسمية للسهم بالجنيه المصري", MONEY, 110, weight=1),
+                column("market_usd", "القيمة السوقية للسهم بالدولار الأمريكي", MONEY, 110, weight=1),
+                column("market_egp", "القيمة السوقية للسهم بالجنيه المصري", MONEY, 110, weight=1),
+                column("price_date", "تاريخ السعر", DATE, 110, weight=1),
+                column("coupon_no", "رقم الكوبون المرفق", TEXT, 110, weight=1),
+                column("last_coupon_date", "تاريخ صرف آخر كوبون", DATE, 110, weight=1),
+                column("coupon_net", "صافي قيمة الكوبون", MONEY, 110, weight=1),
             ],
-            height=14,
+            height=12,
             # صف الإجماليات مالوش معنى هنا: جمع «القيمة الاسمية للسهم» بين سجلات
             # شركات مختلفة مش رقم بيتصرف.
             show_totals=False,
             empty_text=self.EMPTY_MESSAGE,
+            # عرض الشاشة: العناوين العربية الطويلة بتلف على سطور بدل ما تتقص،
+            # والعروض بتتوزّع على عرض الشاشة الفعلي.
+            wrap_headers=True,
+            fit_width=True,
+            row_height=36,
+            stripe="#F6F8FB",
+            header_bg=FIB_GREEN,
+            header_fg="#FFFFFF",
+            header_accent=FIB_GOLD,
         )
-        self.companies_table.pack(fill="x", padx=10, pady=(0, 10))
+        self.companies_table.pack(fill="both", expand=True, padx=6, pady=(0, 6))
         self.companies_table.set_rows(rows, more=query_cap.LAST_RESULT_MORE["more"])
         self._timing_rows = len(rows)
 

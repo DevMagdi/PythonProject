@@ -189,3 +189,82 @@ def test_negative_row_style_only_fires_below_zero():
     assert negative_row_style({"balance": None}) is None
     assert negative_row_style({"balance": "مش رقم"}) is None
     assert negative_row_style({"other": -5}, "balance") is None
+
+
+# =========================================================
+# 📐 توزيع العروض على عرض الشاشة
+# =========================================================
+class TestColumnLimits:
+    def test_defaults_come_from_the_declared_width(self):
+        minimum, weight = tm.column_limits(tm.column("x", "س", tm.TEXT, 200))
+        assert minimum == 120          # 60% من 200
+        assert weight == 200
+
+    def test_declared_minimum_and_weight_win(self):
+        col = tm.column("x", "س", tm.TEXT, 200, min_width=150, weight=6)
+        assert tm.column_limits(col) == (150, 6)
+
+    def test_a_minimum_wider_than_the_declared_width_wins(self):
+        # المحتوى بيكسب: عمود فيه نص طويل ما ينفعش يبقى أضيق من نصه
+        col = tm.column("x", "س", tm.TEXT, 100, min_width=400)
+        assert tm.column_limits(col)[0] == 400
+
+    def test_old_columns_still_build_with_four_values(self):
+        col = tm.Column("x", "س", tm.TEXT, 120)
+        assert (col.min_width, col.weight) == (None, None)
+
+
+class TestFitWidths:
+    def columns(self):
+        return [
+            tm.column("name", "اسم الشركة", tm.TEXT, 300, min_width=200, weight=6),
+            tm.column("a", "قيمة", tm.MONEY, 120, min_width=100, weight=1),
+            tm.column("b", "قيمة", tm.MONEY, 120, min_width=100, weight=1),
+        ]
+
+    def test_widths_always_fill_the_available_space(self):
+        for available in (600, 700, 830, 1000, 1400):
+            widths = tm.fit_widths(self.columns(), available)
+            assert sum(widths) == available
+
+    def test_the_wide_column_gets_the_bigger_share_of_extra_space(self):
+        widths = tm.fit_widths(self.columns(), 700)
+        assert widths[0] > widths[1]
+
+    def test_narrow_space_shrinks_to_the_declared_minimums(self):
+        widths = tm.fit_widths(self.columns(), 400)
+        assert widths == [200, 100, 100]
+
+    def test_below_the_minimums_it_returns_them_and_the_table_scrolls(self):
+        assert tm.fit_widths(self.columns(), 300) == [200, 100, 100]
+
+    def test_zero_or_missing_space_keeps_the_declared_widths(self):
+        assert tm.fit_widths(self.columns(), 0) == [300, 120, 120]
+        assert tm.fit_widths([], 500) == []
+
+
+class TestWrapLabel:
+    def measure(self, text):
+        return len(text) * 10
+
+    def test_short_label_stays_on_one_line(self):
+        assert tm.wrap_label("تاريخ السعر", 200, self.measure) == ["تاريخ السعر"]
+
+    def test_long_label_wraps_on_word_boundaries(self):
+        lines = tm.wrap_label("القيمة الاسمية للسهم بالدولار الأمريكي", 120, self.measure)
+        assert len(lines) > 1
+        assert " ".join(lines) == "القيمة الاسمية للسهم بالدولار الأمريكي"
+        assert all(self.measure(line) <= 120 for line in lines)
+
+    def test_max_lines_folds_the_rest_into_the_last_line(self):
+        lines = tm.wrap_label("القيمة الاسمية للسهم بالدولار الأمريكي", 120, self.measure,
+                              max_lines=2)
+        assert len(lines) == 2
+        assert lines[-1].endswith("الأمريكي")
+
+    def test_one_word_wider_than_the_column_stays_whole(self):
+        assert tm.wrap_label("الأمريكي", 10, self.measure) == ["الأمريكي"]
+
+    def test_empty_label_has_no_lines(self):
+        assert tm.wrap_label("", 100, self.measure) == []
+        assert tm.wrap_label(None, 100, self.measure) == []
