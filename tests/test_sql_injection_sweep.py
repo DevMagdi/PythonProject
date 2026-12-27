@@ -418,6 +418,7 @@ PAYLOAD = "' OR 1=1; DROP TABLE TBL_clients --"
     (screen_queries.sponsors_rows, ("001", "USD", PAYLOAD, PAYLOAD)),
     (screen_queries.returned_cheques_rows, ("001", PAYLOAD, PAYLOAD)),
     (screen_queries.cheques_and_promissory_rows, ("001", PAYLOAD, PAYLOAD)),
+    (screen_queries.brokerage_company_rows, (PAYLOAD,)),
     (screen_queries.local_recruitment_rows, (PAYLOAD, PAYLOAD)),
     (screen_queries.collaterals_client_name, ("tbl_clients", PAYLOAD)),
 ])

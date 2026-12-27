@@ -1,0 +1,238 @@
+# -*- coding: utf-8 -*-
+"""
+شاشة «تسجيل شركات الأوراق المالية»: بتتبني، وبتشتغل، وبتعرض كل سجلات الكود.
+
+الشاشة الحقيقية على نافذة Tk حقيقية، وقاعدة البيانات مستبدلة بقارئ وهمي بيرد
+على الاستعلام وبيفلتر الصفوف بالباراميتر اللي وصله — فالبحث بكود الشركة بيتجرّب
+فعلًا مش بيتقرأ كنص.
+
+اللي بيثبته:
+- الشاشة بتتبني بعنوانها، ومفيش فيها حقل فرع (الجدول مفيهوش فرع).
+- الكود اللي ليه تلات سجلات بأسماء مختلفة بيرجعوا كلهم — مفيش اختيار صف واحد.
+- سجلات كود تاني مايجوش في النتيجة.
+- الكود بيتحول لباراميتر مربوط، وعلامته (:company) في نص الاستعلام.
+- كود فاضي بيوقف البحث قبل أي استعلام، وكود مش مسجل بيظهر كحالة فاضية مش خطأ.
+
+اللي مش بيثبته: شكل الواجهة على ويندوز، ووقت الاستعلام على سيرفر البنك.
+"""
+import os
+import sys
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ui_display  # noqa: E402
+
+pytest.importorskip("tkinter", reason="tkinter مش متاح على الجهاز ده")
+ctk = pytest.importorskip("customtkinter", reason="customtkinter مش متاح على الجهاز ده")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import gui.query_cap as query_cap  # noqa: E402
+from gui.pages.brokerage_companies import BrokerageCompaniesPage  # noqa: E402
+
+COLUMNS = ["cname", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P", "CDAT", "CNO", "CDATL", "CAMT"]
+
+# كود واحد (1001) بتلات سجلات بأسماء مختلفة — لازم يظهروا كلهم. وسجل بكود تاني
+# (2002) لازم يتشال.
+RECORDS = pd.DataFrame([
+    {"cname": "شركة النيل للأوراق المالية", "CAMT1D": 10.0, "CAMT1P": 480.0,
+     "CAMT2D": 12.5, "CAMT2P": 600.0, "CDAT": "20261201", "CNO": "3",
+     "CDATL": "20261101", "CAMT": 7.25, "ccom": "1001"},
+    {"cname": "النيل للسمسرة", "CAMT1D": 5.0, "CAMT1P": 240.0,
+     "CAMT2D": 6.25, "CAMT2P": 300.0, "CDAT": "20261202", "CNO": "1",
+     "CDATL": "20261102", "CAMT": 3.5, "ccom": "1001"},
+    {"cname": "شركة النيل القابضة", "CAMT1D": 20.0, "CAMT1P": 960.0,
+     "CAMT2D": 25.0, "CAMT2P": 1200.0, "CDAT": "20261203", "CNO": "2",
+     "CDATL": "20261103", "CAMT": 15.0, "ccom": "1001"},
+    # نفس الشركة بكود متخزن بأصفار بادئة — لازم تطلع مع البحث بـ1001
+    {"cname": "النيل لتداول الأوراق", "CAMT1D": 7.0, "CAMT1P": 336.0,
+     "CAMT2D": 8.0, "CAMT2P": 384.0, "CDAT": "20261205", "CNO": "4",
+     "CDATL": "20261105", "CAMT": 4.0, "ccom": "001001"},
+    {"cname": "شركة تانية خالص", "CAMT1D": 1.0, "CAMT1P": 48.0,
+     "CAMT2D": 1.0, "CAMT2P": 48.0, "CDAT": "20261204", "CNO": "9",
+     "CDATL": "20261104", "CAMT": 0.5, "ccom": "2002"},
+], columns=COLUMNS + ["ccom"])
+
+
+class FakeReader:
+    """بديل query_cap.read_sql: بيرد على استعلام الشركات ويفلتر بالباراميتر."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
+        statement = str(sql)
+        params = dict(params or {})
+        self.calls.append((statement, params))
+
+        assert "tbl_brokeragecompanies" in statement.lower(), statement
+        # علامات الكود لازم تكون في نص الاستعلام نفسه، وإلا الفلترة بتبقى على
+        # قيم الشاشة مش على شرط في الـSQL
+        for index in range(4):
+            assert f":company_{index}" in statement, statement
+
+        codes = {params.get(f"company_{index}") for index in range(4)}
+        rows = RECORDS[RECORDS["ccom"].isin(codes)]
+        return rows[COLUMNS].reset_index(drop=True)
+
+    def search_calls(self):
+        return list(self.calls)
+
+
+class FakeApp:
+    """بديل MainWindow: محرك فقط — الشاشة مابتحتاجش فروع."""
+
+    def __init__(self):
+        self.engine = object()
+
+    def _get_db_connection(self):
+        return self.engine
+
+
+def _run_now(self, work, on_success):
+    """run_async بشكل متزامن: الاختبار مش بيفتح mainloop، فالقراءة في نفس الخيط."""
+    try:
+        result = work()
+    except Exception as exc:  # noqa: BLE001 - نفس مسار الخطأ في الشاشة
+        self.show_error(str(exc))
+        return
+    on_success(result)
+
+
+@pytest.fixture()
+def reader():
+    return FakeReader()
+
+
+@pytest.fixture()
+def page(monkeypatch, reader):
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(BrokerageCompaniesPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = BrokerageCompaniesPage(root, app=FakeApp())
+            root.update()
+            widget.reader = reader
+            yield widget
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def _search(page, code="1001"):
+    page.search_entry.delete(0, "end")
+    page.search_entry.insert(0, code)
+    page.on_search()
+
+
+def test_the_page_builds_with_its_own_title_and_no_branch_field(page):
+    assert isinstance(page, ctk.CTkFrame)
+    assert page.TITLE == "تسجيل شركات الأوراق المالية"
+    assert page.SEARCH_LABEL == "كود الشركة:"
+    # الجدول مفيهوش عمود فرع، فالشاشة مابتنشئش قائمة فروع
+    assert not hasattr(page, "branch_combo")
+
+
+def test_a_code_with_several_records_shows_all_of_them(page):
+    """
+    الكود مش فريد: أربع سجلات بنفس الشركة (واحد منهم بكود متخزن بأصفار بادئة)
+    بتظهر كلها، مش صف واحد.
+    """
+    _search(page, "1001")
+
+    rows = page.companies_table.rows
+    assert len(rows) == 4
+    assert [row["company_name"] for row in rows] == [
+        "شركة النيل للأوراق المالية", "النيل للسمسرة", "شركة النيل القابضة",
+        "النيل لتداول الأوراق",
+    ]
+
+
+def test_the_search_binds_the_code_in_its_stored_shapes(page):
+    _search(page, "1001")
+
+    calls = page.reader.search_calls()
+    assert len(calls) == 1
+    statement, params = calls[0]
+    assert params["company_0"] == "1001"
+    assert "001001" in params.values()
+    assert ":company_0" in statement
+    assert "1001" not in statement
+
+
+def test_rows_of_another_code_never_appear(page):
+    _search(page, "1001")
+
+    names = [row["company_name"] for row in page.companies_table.rows]
+    assert "شركة تانية خالص" not in names
+
+
+def test_the_columns_are_the_nine_asked_for_in_the_asked_order(page):
+    _search(page)
+
+    assert [col.key for col in page.companies_table.columns] == [
+        "company_name", "nominal_usd", "nominal_egp", "market_usd", "market_egp",
+        "price_date", "coupon_no", "last_coupon_date", "coupon_net",
+    ]
+    assert [col.label for col in page.companies_table.columns] == [
+        "اسم الشركة",
+        "القيمة الاسمية للسهم بالدولار الأمريكي",
+        "القيمة الاسمية للسهم بالجنيه المصري",
+        "القيمة السوقية للسهم بالدولار الأمريكي",
+        "القيمة السوقية للسهم بالجنيه المصري",
+        "تاريخ السعر",
+        "رقم الكوبون المرفق",
+        "تاريخ صرف آخر كوبون",
+        "صافي قيمة الكوبون",
+    ]
+
+
+def test_the_dates_and_the_amounts_are_shown_in_their_places(page):
+    _search(page)
+
+    first = page.companies_table.rows[0]
+    assert first["nominal_usd"] == 10.0
+    assert first["nominal_egp"] == 480.0
+    assert first["market_usd"] == 12.5
+    assert first["market_egp"] == 600.0
+    assert first["price_date"] == "2026-12-01"
+    assert first["coupon_no"] == "3"
+    assert first["last_coupon_date"] == "2026-11-01"
+    assert first["coupon_net"] == 7.25
+
+
+def test_the_header_shows_the_code_and_the_number_of_records(page):
+    _search(page, "1001")
+
+    assert page._company_code == "1001"
+    assert len(page._current_df) == 4
+
+
+def test_an_empty_code_never_reaches_the_database(page, monkeypatch):
+    warnings = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning",
+                        lambda *a, **k: warnings.append(a), raising=False)
+
+    _search(page, "")
+
+    assert warnings, "مفيش تنبيه للمستخدم"
+    assert page.reader.search_calls() == []
+
+
+def test_an_unknown_code_shows_the_empty_state_not_an_error(page):
+    _search(page, "9999")
+
+    assert page._current_df.empty
+    assert not hasattr(page, "companies_table")
