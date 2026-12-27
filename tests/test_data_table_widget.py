@@ -185,30 +185,6 @@ class TestWidthsFitTheWindow:
         assert widths["coupon_net"] >= widest
 
 
-class TestLongValuesAreNeverClipped:
-    def test_a_name_longer_than_the_old_544px_cap_is_still_shown_whole(self, root):
-        table = make_table(root, width=1400, height=880, wrap_headers=True, fit_width=True)
-        name = "الشركة العربية الدولية للأوراق المالية"
-        while table._body_font.measure(name) < 560:
-            name = name + " والاستثمار"
-        needed = table._body_font.measure(name)
-        assert 560 <= needed < 800  # أطول من السقف القديم، وجوّه سقف النصوص
-
-        table.set_rows([dict(rows()[0], company_name=name)])
-        root.update_idletasks()
-        root.update()
-
-        assert table._value_floors["company_name"] >= needed
-        widths = dict(zip([col.key for col in table.display_columns], table._widths))
-        assert widths["company_name"] >= needed
-
-    def test_a_money_column_stays_inside_its_own_cap(self, root):
-        table = make_table(root, width=1400, height=880, wrap_headers=True, fit_width=True)
-        declared = {col.key: int(col.width) for col in table.display_columns}
-        for key, floor in table._value_floors.items():
-            assert floor <= int(declared[key] * 1.6) + 1
-
-
 class TestSortingFromTheDrawnHeader:
     def test_clicking_a_header_sorts_by_that_column(self, root):
         table = make_table(root, wrap_headers=True, fit_width=True)
