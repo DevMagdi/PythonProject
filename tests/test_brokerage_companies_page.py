@@ -236,3 +236,170 @@ def test_an_unknown_code_shows_the_empty_state_not_an_error(page):
 
     assert page._current_df.empty
     assert not hasattr(page, "companies_table")
+
+
+# =========================================================
+# 🖥️ العرض على نافذة حقيقية: الجدول بيدخل في الشاشة من غير قص
+# =========================================================
+@pytest.fixture()
+def shown_page(monkeypatch, reader):
+    """
+    الشاشة على نافذة ظاهرة بعرض 1400 (افتراضي البرنامج بعد التعديل).
+
+    الاختبارات التانية بتسحب النافذة (withdraw) عشان تجرّب المنطق بس؛ هنا
+    محتاجين قياسات حقيقية، فالنافذة لازم تكون ظاهرة ومظبوطة على عرض معروف.
+    """
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(BrokerageCompaniesPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.geometry("1440x880")
+            sidebar = ctk.CTkFrame(root, width=244, corner_radius=0, fg_color="#FFFFFF")
+            sidebar.grid(row=0, column=1, sticky="nsew")
+            sidebar.grid_propagate(False)
+            root.grid_columnconfigure(0, weight=1)
+            root.grid_rowconfigure(0, weight=1)
+            content = ctk.CTkFrame(root, fg_color="transparent")
+            content.grid(row=0, column=0, sticky="nsew", padx=30, pady=30)
+
+            widget = BrokerageCompaniesPage(content, app=FakeApp())
+            widget.pack(fill="both", expand=True)
+            widget.reader = reader
+            root.update_idletasks()
+            root.update()
+            _search(widget, "1001")
+            root.update_idletasks()
+            root.update()
+            yield widget
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+class TestTheTableFitsTheWindow:
+    def test_the_results_area_is_a_plain_frame_so_the_table_gets_the_real_width(self, shown_page):
+        # الصفحة اللي بتسكرول كانت بتاخد عرض الجدول الطبيعي، فالجدول كان بيطلع
+        # برّه الشاشة ويتقص منه عمود اسم الشركة.
+        assert not isinstance(shown_page.results_scroll, ctk.CTkScrollableFrame)
+
+    def test_the_screen_uses_the_wrapped_header_and_the_fitting_widths(self, shown_page):
+        table = shown_page.companies_table
+
+        assert table.wrap_headers is True
+        assert table.fit_width is True
+        assert table.header is not None
+
+    def test_all_nine_columns_fit_without_a_horizontal_scrollbar(self, shown_page):
+        table = shown_page.companies_table
+
+        assert table.hscroll.winfo_ismapped() == 0
+        assert sum(table._widths) <= table.tree.winfo_width()
+
+    def test_the_company_name_is_the_widest_column(self, shown_page):
+        table = shown_page.companies_table
+        widths = dict(zip([col.key for col in table.display_columns], table._widths))
+
+        assert widths["company_name"] == max(widths.values())
+
+    def test_every_header_word_is_drawn(self, shown_page):
+        table = shown_page.companies_table
+        drawn = " ".join(
+            table.header.itemcget(item, "text")
+            for item in table.header.find_all()
+            if table.header.type(item) == "text"
+        )
+
+        for col in table.columns:
+            for word in col.label.split():
+                assert word in drawn
+
+    def test_every_company_name_is_shown_in_full(self, shown_page):
+        """
+        العمود اللي بيعرّف الصف ما يقصّش ولا حرف: عرضه لازم يسع أطول اسم
+        بالخط اللي بيترسم بيه فعلاً، مش تقدير على ويندوز.
+        """
+        table = shown_page.companies_table
+        widths = dict(zip([col.key for col in table.display_columns], table._widths))
+        name_width = widths["company_name"]
+
+        for row in table.rows:
+            needed = table._body_font.measure(row["company_name"])
+            assert needed <= name_width, row["company_name"]
+            assert name_width - needed >= 8
+
+    def test_the_rows_are_taller_than_the_default_table(self, shown_page):
+        import tkinter.ttk as ttk
+
+        height = ttk.Style().lookup(shown_page.companies_table.style_name, "rowheight")
+
+        assert int(height) == 36
+
+
+@pytest.fixture()
+def narrow_page(monkeypatch, reader):
+    """نفس الشاشة على أصغر حجم مسموح للنافذة (1024×640)."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(BrokerageCompaniesPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.geometry("1024x640")
+            sidebar = ctk.CTkFrame(root, width=244, corner_radius=0, fg_color="#FFFFFF")
+            sidebar.grid(row=0, column=1, sticky="nsew")
+            sidebar.grid_propagate(False)
+            root.grid_columnconfigure(0, weight=1)
+            root.grid_rowconfigure(0, weight=1)
+            content = ctk.CTkFrame(root, fg_color="transparent")
+            content.grid(row=0, column=0, sticky="nsew", padx=30, pady=30)
+
+            widget = BrokerageCompaniesPage(content, app=FakeApp())
+            widget.pack(fill="both", expand=True)
+            widget.reader = reader
+            root.update_idletasks()
+            root.update()
+            _search(widget, "1001")
+            root.update_idletasks()
+            root.update()
+            yield widget
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+class TestTheSmallestWindowDegradesGracefully:
+    def test_all_columns_stay_reachable_by_scrolling(self, narrow_page):
+        table = narrow_page.companies_table
+
+        assert table.hscroll.winfo_ismapped() == 1
+        assert sum(table._widths) > table.tree.winfo_width()
+
+    def test_no_column_goes_below_its_content(self, narrow_page):
+        table = narrow_page.companies_table
+        widths = dict(zip([col.key for col in table.display_columns], table._widths))
+
+        for row in table.rows:
+            assert table._body_font.measure(row["company_name"]) <= widths["company_name"]
+            assert table._body_font.measure(row["price_date"]) + 8 <= widths["price_date"]
+
+    def test_the_header_tracks_the_columns_when_the_table_scrolls(self, narrow_page):
+        table = narrow_page.companies_table
+        table.tree.xview_moveto(1.0)
+        narrow_page.update_idletasks()
+
+        tree_first = table.tree.xview()[0]
+        header_first = table.header.xview()[0]
+        assert tree_first > 0
+        assert abs(tree_first - header_first) < 0.02
