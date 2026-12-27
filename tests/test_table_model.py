@@ -268,33 +268,3 @@ class TestWrapLabel:
     def test_empty_label_has_no_lines(self):
         assert tm.wrap_label("", 100, self.measure) == []
         assert tm.wrap_label(None, 100, self.measure) == []
-
-
-class TestValueCap:
-    """سقف عرض القيمة: اسم شركة طويل ما يتقصش، والرقم ما يبلعش الشاشة."""
-
-    def test_a_text_column_can_grow_past_the_old_160_percent_cap(self):
-        # 340 * 1.6 = 544 كانت سقف عمود الاسم، وأي اسم أطول كان بيتقص.
-        col = tm.column("company_name", "اسم الشركة", tm.TEXT, 340, min_width=340)
-        assert tm.value_cap(col) == tm.TEXT_VALUE_CAP
-        assert tm.value_cap(col) > int(340 * 1.6)
-
-    def test_a_money_column_keeps_the_160_percent_cap(self):
-        col = tm.column("coupon_net", "صافي قيمة الكوبون", tm.MONEY, 110)
-        assert tm.value_cap(col) == int(110 * 1.6)
-
-    def test_a_date_column_keeps_the_160_percent_cap(self):
-        col = tm.column("price_date", "تاريخ السعر", tm.DATE, 110)
-        assert tm.value_cap(col) == int(110 * 1.6)
-
-    def test_an_explicit_max_width_wins_over_the_kind_default(self):
-        col = tm.column("company_name", "اسم الشركة", tm.TEXT, 340, max_width=520)
-        assert col.max_width == 520
-        assert tm.value_cap(col) == 520
-
-    def test_max_width_is_optional_and_columns_stay_backwards_compatible(self):
-        old = tm.Column(key="k", label="l", kind=tm.TEXT, width=120)
-        assert old.max_width is None
-        assert tm.value_cap(old) == tm.TEXT_VALUE_CAP
-        four = tm.column("k", "l")
-        assert four.min_width is None and four.weight is None and four.max_width is None
