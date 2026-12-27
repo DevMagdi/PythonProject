@@ -122,6 +122,9 @@ CURRENCY_TABLE = "tbl_currency"
 # والباراميترات بعددها.
 CLIENT_NUMBER_SLOTS = 4
 BRANCH_NUMBER_SLOTS = 3
+# كود الشركة في شاشة شركات الأوراق المالية: نفس عدد احتمالات رقم العميل،
+# لأن نفس الداتابيز بتخزن الأكواد بأطوال مختلفة.
+COMPANY_CODE_SLOTS = 4
 
 
 def currencies():
@@ -284,3 +287,40 @@ def load_returned_cheques(read_sql, branch_code, cust_no, clean_name=None):
     cheque_sql, cheque_params = returned_cheques_rows(branch_code, cust_str, cust_int_str)
     cheques = read_sql(cheque_sql, cheque_params)
     return fetched_name, cheques
+
+
+# اسم جدول شاشة «تسجيل شركات الأوراق المالية» — في مكان واحد، والاسم زي ما
+# العميل كتبه بالظبط. أي خلاف في الاسم بيتصلّح من السطر ده لوحده.
+BROKERAGE_COMPANIES_TABLE = "tbl_brokerageCompanies"
+
+# الأعمدة اللي شاشة شركات الأوراق المالية بتعرضها، بترتيب عرضها. الاستعلام
+# بيختار الأعمدة دي بس — مفيش SELECT *، والسكربت اللي في deploy/sql بيحطها
+# INCLUDE في الفهرس، فالقراءة تبقى من الفهرس نفسه.
+BROKERAGE_COMPANY_COLUMNS = (
+    "cname", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P", "CDAT", "CNO", "CDATL", "CAMT",
+)
+
+
+def brokerage_company_rows(company_code):
+    """
+    كل سجلات شركة أوراق مالية بكودها.
+
+    الكود (ccom) مش فريد: الشركة الواحدة ليها أكتر من سجل بأسماء مختلفة، فالفلترة
+    على الكود لوحده وكل الصفوف بترجع — مفيش TOP 1 ومفيش اختيار صف واحد.
+
+    الكود بيتطابق بكل أشكاله المتخزنة زي أرقام العملاء والفروع في نفس الداتابيز
+    (1001 و001001 و0001001 نفس الشركة)، والاحتمالات كلها باراميترات مربوطة مش
+    محطوطة في نص الاستعلام. الترتيب بأعمدة معروضة عشان الصفوف تطلع بنفس الترتيب
+    كل مرة.
+
+    بيرجع (sql, params).
+    """
+    sql = f"""
+        SELECT {", ".join(BROKERAGE_COMPANY_COLUMNS)}
+        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        WHERE ccom IN (:company_0, :company_1, :company_2, :company_3)
+        ORDER BY cname, CNO, CDAT
+    """
+    params = _variant_params(
+        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
+    return sql, params
