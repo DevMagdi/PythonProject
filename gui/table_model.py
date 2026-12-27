@@ -22,30 +22,13 @@ MONEY = "money"
 NUMBER = "number"
 DATE = "date"
 
-Column = namedtuple("Column", "key label kind width min_width weight max_width")
+Column = namedtuple("Column", "key label kind width min_width weight")
 Column.__doc__ = (
     "عمود واحد: المفتاح، العنوان، النوع، العرض المطلوب بالبكسل، أقل عرض مسموح، "
-    "ووزن التمدد لما الشاشة تتوسّع، وأقصى عرض تقدر القيمة الطويلة توصله."
+    "ووزن التمدد لما الشاشة تتوسّع."
 )
-# min_width و weight و max_width اختياريين: أي عمود قديم بيتبني بأربعة قيم زي ما هو
-Column.__new__.__defaults__ = (None, None, None)
-
-# سقف عرض القيمة: أوسع قيمة في العمود بتوسّعه لحد السقف ده، والسقف موجود عشان
-# قيمة واحدة شاذة (اسم شركة طويل أوي) ما تبلعش الشاشة كلها.
-# النصوص ليها سقف واسع (800px) عشان أطول اسم شركة يبان كامل — القص في العمود
-# اللي بيعرّف الصف أخطر من أي حاجة تانية. الأرقام والتواريخ مش محتاجة أكتر من
-# 160% من عرضها المعلن.
-TEXT_VALUE_CAP = 800
-VALUE_CAP_RATIO = 1.6
-
-
-def value_cap(col):
-    """أقصى عرض العمود يقدر يوصله عشان أوسع قيمة فيه تبان كاملة."""
-    if col.max_width is not None:
-        return int(col.max_width)
-    if col.kind == TEXT:
-        return TEXT_VALUE_CAP
-    return int(int(col.width) * VALUE_CAP_RATIO)
+# min_width و weight اختياريين: أي عمود قديم بيتبني بأربعة قيم زي ما هو
+Column.__new__.__defaults__ = (None, None)
 
 # أقصى عرض للنص في الخلية قبل النسخ/القياس — مش بيأثر على البيانات
 _MONEY_FMT = "{:,.2f}"
@@ -54,17 +37,13 @@ _DIACRITICS = re.compile(r"[\u064B-\u0652\u0670\u0640]")
 _AR_NORMAL = str.maketrans({"أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ة": "ه", "ى": "ي", "ؤ": "و", "ئ": "ي"})
 
 
-def column(key, label, kind=TEXT, width=120, min_width=None, weight=None,
-           max_width=None):
+def column(key, label, kind=TEXT, width=120, min_width=None, weight=None):
     """
     يبني عمود بعد التحقق من النوع.
 
     ``min_width`` أقل عرض يقدر العمود ينزل له لما الشاشة تضيق، و``weight``
     نصيبه من المساحة الزايدة لما الشاشة تتوسّع. لو مش محددين، بيتحسبوا من
     العرض المطلوب — فالشاشات القديمة بتفضل زي ما هي.
-
-    ``max_width`` أقصى عرض يقدر العمود يوصله بسبب قيمة طويلة. لو مش محدد،
-    بياخد سقف نوعه من :func:`value_cap` — النصوص 800px والبقية 160% من العرض.
     """
     if kind not in (TEXT, MONEY, NUMBER, DATE):
         raise ValueError(f"نوع عمود غير معروف: {kind}")
@@ -72,7 +51,6 @@ def column(key, label, kind=TEXT, width=120, min_width=None, weight=None,
         key=key, label=label, kind=kind, width=int(width),
         min_width=None if min_width is None else int(min_width),
         weight=None if weight is None else int(weight),
-        max_width=None if max_width is None else int(max_width),
     )
 
 
