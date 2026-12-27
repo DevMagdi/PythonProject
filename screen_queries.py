@@ -109,6 +109,98 @@ def returned_cheques_rows(branch_code, cust_str, cust_int_str):
     }
 
 
+# أسماء جداول شاشة الشيكات والكمبيالات — كل اسم في مكان واحد.
+# الاسم المعتمد عند العميل بحروف صغيرة وtbl_ في الأول. الكود القديم (gui.py)
+# بيكتب الجدول الأول TBL_Cheques_and_promissoryNotes؛ أي خلاف مع قاعدة البيانات
+# بيتصلّح من السطر بتاعه لوحده.
+CHEQUES_AND_PROMISSORY_TABLE = "tbl_cheques_and_promissory_notes"
+CLIENT_NAMES_TABLE = "tbl_asher"
+CURRENCY_TABLE = "tbl_currency"
+
+# عدد احتمالات رقم العميل (زي ما اتكتب، من غير أصفار، 6 خانات، 7 خانات) وكود
+# الفرع (زي ما اتكتب، من غير أصفار، 3 خانات) — ثابت، فنص الاستعلام ثابت
+# والباراميترات بعددها.
+CLIENT_NUMBER_SLOTS = 4
+BRANCH_NUMBER_SLOTS = 3
+
+
+def currencies():
+    """
+    قائمة العملات (الكود والاسم) لشاشة الشيكات والكمبيالات.
+
+    الصفوف اللي كودها أو اسمها فاضي بتتشال على السيرفر، والشاشة بتحوّل الاسم
+    المختار لكوده من نفس القايمة — فمفيش استعلام تاني وقت البحث.
+    """
+    sql = f"""
+        SELECT FCUR, CNM
+        FROM {safe_table(CURRENCY_TABLE)}
+        WHERE FCUR IS NOT NULL
+          AND CNM IS NOT NULL
+          AND LTRIM(RTRIM(CAST(CNM AS NVARCHAR(200)))) <> ''
+        ORDER BY FCUR
+    """
+    return sql, {}
+
+
+def _variant_params(prefix, values, slots):
+    """
+    باراميترات الاحتمالات بعدد ثابت.
+
+    الأرقام في النظام القديم متخزنة بأطوال مختلفة (10 و000010 و0000010 نفس
+    العميل)، ولو ربطنا الشكل اللي اتكتب بس، العميل اللي بيتكتب 10 بيرجع فاضي
+    وصفوفه قاعدة تحت 000010. بنكرر آخر احتمال لو الاحتمالات أقل من عدد
+    الخانات، فنص الاستعلام ثابت والباراميترات دايمًا موجودة.
+    """
+    clean = [str(value).strip() for value in (values or []) if str(value).strip()]
+    if not clean:
+        clean = [""]
+    while len(clean) < slots:
+        clean.append(clean[-1])
+    return {f"{prefix}_{index}": value for index, value in enumerate(clean[:slots])}
+
+
+def cheques_and_promissory_rows(branch_code, client_no, currency_code):
+    """
+    شيكات وكمبيالات عميل في فرع وعملة واحدة.
+
+    التلات مفاتيح (الفرع CBR، العميل CCLNT، العملة CCUR) كلهم في WHERE، وكل
+    احتمال لأرقام الفرع والعميل باراميتر مربوط — عشان الاستعلام يمشي على
+    الفهرس بدل ما يقرا شيكات العميل في كل فروعه وعملاته. الأعمدة اللي بترجع
+    هي اللي الشاشة بتعرضها بس (كود العملة واسمها مش محتاجين: الشاشة بتعرض اسم
+    العملة اللي المستخدم اختارها).
+
+    الاسم المعروض بيجي من المسار المشترك المقيّد بالفرع
+    (``statement_balance.client_display_name``). ``tbl_asher`` (BNAME) هو نفس
+    مصدر الكود القديم، وبيتستخدم احتياطي لما المسار المشترك مايلاقيش الاسم —
+    وربطه بـOUTER APPLY مع MAX (صف واحد دايمًا) مش LEFT JOIN: رقم العميل المتكرر في
+    ``tbl_asher`` كان هيضاعف الصفوف، والإجمالي اللي فوق بيجمع صفوف النتيجة،
+    فكان هيطلع مضاعف. مفيش عمود فرع متأكد في الجدول ده، فمفيش شرط فرع هنا؛
+    لو الـDBA أكد وجوده، يتضاف جوه الـAPPLY.
+    """
+    sql = f"""
+        SELECT cp.CCHNO, cp.CCOD1, cp.CCLIENT, cp.CGl AS CGL, cp.CSUB,
+               cp.CDAT1, cp.CDAT4, cp.CAMT1, cp.CCOD5, cp.CSEQ, cp.CYYY,
+               a.BNAME
+        FROM {safe_table(CHEQUES_AND_PROMISSORY_TABLE)} AS cp
+        OUTER APPLY (
+            SELECT MAX(n.BNAME) AS BNAME
+            FROM {safe_table(CLIENT_NAMES_TABLE)} AS n
+            WHERE n.BCLNT = cp.CCLNT
+        ) AS a
+        WHERE cp.CBR IN (:branch_0, :branch_1, :branch_2)
+          AND cp.CCLNT IN (:client_0, :client_1, :client_2, :client_3)
+          AND cp.CCUR = :currency
+        ORDER BY cp.CDAT4, cp.CSEQ
+    """
+    params = {}
+    params.update(_variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code), BRANCH_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "client", statement_balance.client_number_variants(client_no), CLIENT_NUMBER_SLOTS))
+    params["currency"] = _text(currency_code)
+    return sql, params
+
+
 def local_recruitment_rows(cust_str, cust_int_str):
     """بيانات التوظيف المحلي لعميل."""
     sql = """
