@@ -164,20 +164,22 @@ def page(monkeypatch, reader):
     monkeypatch.setattr(query_cap, "read_sql", reader)
     monkeypatch.setattr(ChequesAndPromissoryPage, "run_async", _run_now)
 
-    root = ctk.CTk()
-    root.withdraw()
+    root = None
     try:
         with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
             widget = ChequesAndPromissoryPage(root, app=FakeApp())
             widget.on_show()          # الشاشة بتحمّل العملات عند أول عرض
             root.update()
             widget.reader = reader
             yield widget
     finally:
-        try:
-            root.destroy()
-        except Exception:
-            pass
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
 
 
 def _search(page, account="10", branch="الفرع الرئيسي", currency="جنيه مصري"):
@@ -321,10 +323,11 @@ def test_a_currency_load_failure_is_shown_as_an_error(monkeypatch):
     monkeypatch.setattr(query_cap, "read_sql", FakeReader(fail_currency=True))
     monkeypatch.setattr(ChequesAndPromissoryPage, "run_async", _run_now)
 
-    root = ctk.CTk()
-    root.withdraw()
+    root = None
     try:
         with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
             widget = ChequesAndPromissoryPage(root, app=FakeApp())
             widget.on_show()
             root.update()
@@ -333,7 +336,8 @@ def test_a_currency_load_failure_is_shown_as_an_error(monkeypatch):
             assert widget.currency_combo.get() == "جاري التحميل..."
             assert widget.results_scroll.winfo_children(), "مفيش رسالة خطأ ظاهرة"
     finally:
-        try:
-            root.destroy()
-        except Exception:
-            pass
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
