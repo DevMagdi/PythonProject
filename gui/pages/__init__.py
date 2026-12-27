@@ -20,6 +20,8 @@ PAGE_REGISTRY = {
     "stopped_cheques": "gui.pages.stopped_cheques:StoppedChequesPage",
     "rejected_cheques": "gui.pages.rejected_cheques:RejectedChequesPage",
     "cheques_and_promissory": "gui.pages.cheques_and_promissory:ChequesAndPromissoryPage",
+    # 📈 الأوراق المالية
+    "brokerage_companies": "gui.pages.brokerage_companies:BrokerageCompaniesPage",
     # 📄 التوظيف
     "local_recruitment": "gui.pages.local_recruitment:LocalRecruitmentPage",
     "returned_cheques": "gui.pages.returned_cheques:ReturnedChequesPage",
