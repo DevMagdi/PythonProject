@@ -47,6 +47,23 @@ jobs:
       - name: إصدارات الحزم
         run: python -m pip freeze
 
+      # شاشة runner ويندوز 1024x768، وTk بيقصّر أي نافذة أكبر من مقاس الشاشة.
+      # الاختبارات بتقيس النافذة الافتراضية 1440x880، وكانت بتتقصّر عند 1024
+      # فيبان سكرول أفقي على شاشة ضيقة. بنكبّر الشاشة قبل التشغيل عشان الاختبار
+      # يقيس المقاس الحقيقي؛ ولو الأمر مش متاح على الصورة، الاختبار بيقيس عرض
+      # الجدول الفعلي وما بيكسرش.
+      - name: تكبير شاشة ويندوز لمقاس البرنامج الافتراضي
+        if: runner.os == 'Windows'
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          try {
+            Set-DisplayResolution -Width 1920 -Height 1080 -Force
+            Write-Host "الشاشة بقت 1920x1080"
+          } catch {
+            Write-Host "مش متاح على الصورة دي: $_"
+          }
+
       - name: تشغيل الاختبارات
         # -W default: التحذيرات تبان في اللوج (اتشالت filterwarnings("ignore") من الكود)
         # xvfb-run على لينكس: tests/test_screens_construct.py وtest_pages_smoke.py

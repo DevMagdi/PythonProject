@@ -36,6 +36,27 @@ from gui.pages.brokerage_companies import BrokerageCompaniesPage  # noqa: E402
 
 COLUMNS = ["cname", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P", "CDAT", "CNO", "CDATL", "CAMT"]
 
+# النافذة الافتراضية 1440x880: قائمة جانبية 244 وحواف 30 من الناحيتين، والباقي
+# للجدول. الأرقام دي متكررة في الـfixture عشان ما تتفرّقش من بعض.
+DEFAULT_WINDOW = (1440, 880)
+SIDEBAR_WIDTH = 244
+PAGE_PADDING = 2 * 30
+DEFAULT_TABLE_WIDTH = DEFAULT_WINDOW[0] - SIDEBAR_WIDTH - PAGE_PADDING
+
+
+def layout_report(table):
+    """أرقام التوزيع — بتتحط في رسالة الفشل عشان السبب يبان من غير تخمين."""
+    return {
+        "screen": (table.winfo_screenwidth(), table.winfo_screenheight()),
+        "window": table.winfo_toplevel().winfo_width(),
+        "table": table._grid.winfo_width(),
+        "tree": table.tree.winfo_width(),
+        "total": sum(table._widths),
+        "minimums": table._minimum_widths(),
+        "widths": list(table._widths),
+        "hscroll": table.hscroll.winfo_ismapped(),
+    }
+
 # كود واحد (1001) بتلات سجلات بأسماء مختلفة — لازم يظهروا كلهم. وسجل بكود تاني
 # (2002) لازم يتشال.
 RECORDS = pd.DataFrame([
@@ -257,8 +278,8 @@ def shown_page(monkeypatch, reader):
     try:
         with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
             root = ctk.CTk()
-            root.geometry("1440x880")
-            sidebar = ctk.CTkFrame(root, width=244, corner_radius=0, fg_color="#FFFFFF")
+            root.geometry(f"{DEFAULT_WINDOW[0]}x{DEFAULT_WINDOW[1]}")
+            sidebar = ctk.CTkFrame(root, width=SIDEBAR_WIDTH, corner_radius=0, fg_color="#FFFFFF")
             sidebar.grid(row=0, column=1, sticky="nsew")
             sidebar.grid_propagate(False)
             root.grid_columnconfigure(0, weight=1)
@@ -297,10 +318,27 @@ class TestTheTableFitsTheWindow:
         assert table.header is not None
 
     def test_all_nine_columns_fit_without_a_horizontal_scrollbar(self, shown_page):
+        # مقاس الشاشة مش مضمون: شاشة runner ويندوز 1024x768، وTk بيقصّر أي
+        # نافذة أكبر من مقاس الشاشة، فالجدول وقتها بيبقى أضيق من الافتراضي.
+        # المعيار الثابت: السكرول الأفقي ما يظهرش غير لما الأعمدة فعلاً مش داخلة
+        # في عرض الجدول الحالي.
         table = shown_page.companies_table
+        tree_width = table.tree.winfo_width()
+        total = sum(table._widths)
 
-        assert table.hscroll.winfo_ismapped() == 0
-        assert sum(table._widths) <= table.tree.winfo_width()
+        assert total <= tree_width or table.hscroll.winfo_ismapped() == 1, layout_report(table)
+        assert table.hscroll.winfo_ismapped() == (1 if total > tree_width else 0), \
+            layout_report(table)
+
+    def test_the_nine_columns_need_no_more_than_the_default_window_gives(self, shown_page):
+        # ده المتطلب نفسه: على النافذة الافتراضية 1440x880 التسعة أعمدة بيدخلوا
+        # من غير سكرول أفقي. أقل عرض لكل عمود = أوسع قيمة فيه (مش تقدير)،
+        # فالمقارنة بعرض الجدول الافتراضي مش بمقاس شاشة جهاز البناء.
+        table = shown_page.companies_table
+        needed = sum(table._minimum_widths())
+
+        assert needed <= DEFAULT_TABLE_WIDTH, \
+            dict(layout_report(table), needed=needed, default_table=DEFAULT_TABLE_WIDTH)
 
     def test_the_company_name_is_the_widest_column(self, shown_page):
         table = shown_page.companies_table

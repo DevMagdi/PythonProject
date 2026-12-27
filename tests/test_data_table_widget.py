@@ -99,6 +99,20 @@ def header_texts(table):
             if table.header.type(item) == "text"]
 
 
+def layout_report(table):
+    """أرقام التوزيع — بتتحط في رسالة الفشل عشان السبب يبان من غير تخمين."""
+    return {
+        "screen": (table.winfo_screenwidth(), table.winfo_screenheight()),
+        "window": table.winfo_toplevel().winfo_width(),
+        "table": table._grid.winfo_width(),
+        "tree": table.tree.winfo_width(),
+        "total": sum(table._widths),
+        "minimums": table._minimum_widths(),
+        "widths": list(table._widths),
+        "hscroll": table.hscroll.winfo_ismapped(),
+    }
+
+
 class TestDefaultTableIsUnchanged:
     def test_plain_table_keeps_the_ttk_headings(self, root):
         table = make_table(root)
@@ -159,11 +173,30 @@ class TestWrappedHeaders:
 
 class TestWidthsFitTheWindow:
     def test_widths_fill_the_table_and_leave_no_horizontal_scroll(self, root):
+        # مقاس الشاشة مش مضمون: شاشة runner ويندوز 1024x768، وTk بيقصّر أي
+        # نافذة أكبر من مقاس الشاشة، فالجدول وقتها بيبقى أضيق من 1400.
+        # المعيار الثابت: الأعمدة تملأ عرض الجدول لما تدخل فيه، والسكرول
+        # الأفقي ما يظهرش غير لما الأعمدة فعلاً مش داخلة.
         table = make_table(root, width=1400, height=880, wrap_headers=True, fit_width=True)
+        report = layout_report(table)
+        tree_width = table.tree.winfo_width()
+        total = sum(table._widths)
 
-        assert table.hscroll.winfo_ismapped() == 0
-        assert sum(table._widths) <= table.tree.winfo_width()
-        assert abs(sum(table._widths) - table.tree.winfo_width()) <= 20
+        assert total <= tree_width or table.hscroll.winfo_ismapped() == 1, report
+        assert table.hscroll.winfo_ismapped() == (1 if total > tree_width else 0), report
+        if total <= tree_width:
+            assert tree_width - total <= 20, report
+
+    def test_no_horizontal_scrollbar_when_the_width_is_enough_for_every_column(self, root):
+        # العرض اللي بيكفي بالظبط = مجموع أقل عرض لكل عمود (أوسع قيمة فيه).
+        # ده المتطلب نفسه من غير أي رقم بكسل ثابت في الاختبار.
+        table = make_table(root, width=1400, height=880, wrap_headers=True, fit_width=True)
+        enough = sum(table._minimum_widths())
+
+        table._apply_widths(enough)
+
+        assert table.hscroll.winfo_ismapped() == 0, layout_report(table)
+        assert sum(table._widths) == enough, layout_report(table)
 
     def test_the_company_name_column_is_the_widest(self, root):
         table = make_table(root, width=1400, height=880, wrap_headers=True, fit_width=True)

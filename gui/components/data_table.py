@@ -275,11 +275,22 @@ class DataTable(ctk.CTkFrame):
         self._layout(event.width)
 
     def _layout(self, available):
-        """يحسب عروض الأعمدة من العرض المتاح، ويظهر السكرول الأفقي عند الحاجة."""
+        """يحسب المساحة المتاحة من عرض الجدول، ويوزّع العروض عليها."""
         if available <= 1:
             return
         scroll_width = self.scroll.winfo_reqwidth() if self.scroll.winfo_ismapped() else 16
         usable = max(120, int(available) - int(scroll_width) - 2)
+        self._apply_widths(usable)
+
+    def _apply_widths(self, usable):
+        """
+        يوزّع عروض الأعمدة على ``usable`` بكسل، ويظهر السكرول الأفقي عند الحاجة.
+
+        مفصولة عن قياس الشاشة عشان الاختبارات تتحقق من التوزيع على عرض معروف
+        من غير ما تعتمد على مقاس شاشة جهاز البناء (شاشة runner ويندوز 1024x768،
+        فأي نافذة أكبر بتتقصّر عند مقاس الشاشة).
+        """
+        usable = max(120, int(usable))
 
         if self.fit_width:
             if not self._value_floors and self._rows:
@@ -324,6 +335,19 @@ class DataTable(ctk.CTkFrame):
         value_floor = self._value_floors.get(col.key, 0)
         return max(int(declared), int(value_floor), min(int(floor), int(col.width)))
 
+    def _minimum_widths(self):
+        """
+        أقل عرض لكل عمود: الحد المعلن في الشاشة، أو أوسع قيمة في العمود.
+
+        العنوان مش داخل الحساب: بيلف وبيكبر، والقيمة (اسم الشركة، الرقم،
+        التاريخ) هي اللي لازم تبان كاملة.
+        """
+        return [
+            max(int(col.min_width or int(round(int(col.width) * 0.6))),
+                int(self._value_floors.get(col.key, 0)))
+            for col in self.display_columns
+        ]
+
     def _fit_columns(self, usable):
         """
         الأقل عرض المسموح لكل عمود: أوسع قيمة فيه، أو الحد المعلن في الشاشة.
@@ -335,10 +359,7 @@ class DataTable(ctk.CTkFrame):
         if not self.wrap_headers:
             return self.display_columns
 
-        floors = []
-        for col in self.display_columns:
-            declared = col.min_width or int(round(int(col.width) * 0.6))
-            floors.append(max(int(declared), int(self._value_floors.get(col.key, 0))))
+        floors = self._minimum_widths()
         out = [col._replace(min_width=floor)
                for col, floor in zip(self.display_columns, floors)]
         return out
