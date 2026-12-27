@@ -100,7 +100,7 @@ def returned_cheques_rows(branch_code, cust_str, cust_int_str):
         SELECT ccur, camt1, camt9, camt7, camt8, cchno, cdat1, csub, cgl
         FROM [dbo].[tbl_refferedcheques]
         WHERE cbr = :branch
-          AND (cclnt_indexed = :cust OR cclnt_indexed = :cust_int)
+          AND (cclnt = :cust OR cclnt = :cust_int)
     """
     return sql, {
         "branch": _text(branch_code),
