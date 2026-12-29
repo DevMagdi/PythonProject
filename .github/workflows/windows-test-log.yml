@@ -3,6 +3,8 @@ name: windows-test-log
 # Opt-in only: runs the brokerage page tests on Windows and keeps the full log.
 on:
   workflow_dispatch:
+  push:
+    branches: [window-icon-proof]
 
 jobs:
   test-log:
@@ -15,7 +17,7 @@ jobs:
 
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.10"
 
       - name: Install dependencies
         run: |
