@@ -25,8 +25,6 @@ import datetime
 import decimal
 import os
 
-import tkinter
-
 import customtkinter as ctk
 
 import screen_queries
@@ -198,7 +196,6 @@ class CompanyForm(ctk.CTkToplevel):
         title = ADD_TITLE if mode == "add" else EDIT_TITLE
 
         self.title(title)
-        self._set_window_icon()
         self.geometry(f"{FORM_WIDTH}x480")
         self.minsize(400, 320)
         self.configure(fg_color=FORM_BG)
@@ -333,26 +330,6 @@ class CompanyForm(ctk.CTkToplevel):
                                           text_color=ERROR_RED, justify="right",
                                           wraplength=wrap - 200, anchor="e", height=11)
         self.message_label.pack(fill="x")
-
-    def _set_window_icon(self):
-        """أيقونة النافذة = لوجو بنك فيصل (بدل مربع Tk الأزرق الافتراضي)."""
-        try:
-            from gui.constants import resource_path
-
-            ico = resource_path("logo.ico")
-            if ico and os.path.exists(ico):
-                self.iconbitmap(ico)
-        except Exception:
-            pass
-        try:
-            from gui.constants import resource_path
-
-            png = resource_path("logo.png")
-            if png and os.path.exists(png):
-                self._icon_photo = tkinter.PhotoImage(file=png)
-                self.iconphoto(True, self._icon_photo)
-        except Exception:
-            pass
 
     def _build_logo(self, master):
         """لوجو بنك فيصل في الهيدر — نفس ملف التطبيق، بنسبة أبعاده زي ما هي."""
