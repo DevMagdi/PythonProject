@@ -1202,3 +1202,40 @@ def test_a_float_branch_code_still_finds_its_table_and_its_client(monkeypatch, r
             except Exception:
                 pass
 
+
+def test_the_ambiguity_reason_reaches_the_employee_with_the_numbers(monkeypatch, reader):
+    """
+    الاسم مطابق لأكتر من عميل: الرسالة اللي فيها الأرقام بتظهر للموظف تحت
+    الكارت، مش تتسجل في السجل وتتخبّى ورا «مفيش حركة».
+    """
+    ui_display.require_display()
+    reader.ambiguous_name = True
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget, account="محمد مجدي")
+            root.update()
+
+            shown = " ".join(str(child.cget("text"))
+                             for child in widget.results_scroll.winfo_children()
+                             if isinstance(child, ctk.CTkLabel))
+            assert "أكتر من عميل" in shown
+            assert "1001" in shown and "2002" in shown
+            assert widget._client_no == ""
+            assert widget.reader.movement_calls() == []
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+

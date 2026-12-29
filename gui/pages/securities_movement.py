@@ -154,6 +154,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._more = False
         self._duplicated_days = set()
         self._key_context = None
+        self._client_error = ""
         self._log_lines = []
         self._build_movement_bar()
         self._show_start_hint()
@@ -401,12 +402,16 @@ class SecuritiesMovementPage(BaseInquiryPage):
             )
 
             # خانة «اسم الحساب» ممكن تكون رقم أو اسم: الاسم بيتحوّل لرقم الأول
+            client_error = ""
             try:
                 client_no = self._resolve_account(engine, account, branch_code)
                 self._log_step("رقم العميل", f"اتحدد={client_no}")
             except ValueError as resolve_error:
+                # السبب بيتقال للموظف زي ما هو (اسم مطابق لأكتر من عميل، أو
+                # مفيش عميل بالاسم) — السجل لوحده مش كفاية.
                 client_no = ""
-                self._log_step("رقم العميل", f"مش موجود: {resolve_error}")
+                client_error = str(resolve_error)
+                self._log_step("رقم العميل", f"مرفوض: {client_error}")
 
             client_name = self.CLIENT_MISSING
             if client_no:
@@ -452,7 +457,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
                     f"عدد الصفوف={0 if df is None else len(df)} فيه_أكتر={more} "
                     f"أيام_متكررة={len(duplicated_days)}",
                 )
-            return client_no, client_name, company_name, duplicated_days, df, more
+            return (client_no, client_name, company_name, duplicated_days, df, more,
+                    client_error)
 
 
         self.run_async(work, self._on_data_loaded)
@@ -748,7 +754,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
     def _on_data_loaded(self, result):
         (client_no, client_name, company_name,
-         duplicated_days, self._current_df, self._more) = result
+         duplicated_days, self._current_df, self._more, self._client_error) = result
         self._client_no = client_no
         self._client_name = client_name
         self._company_name = company_name
@@ -775,7 +781,9 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._set_movement_buttons(enabled=bool(self._key_context))
 
         if self._current_df.empty:
-            self._notice(self.EMPTY_MESSAGE)
+            # سبب فشل تحديد رقم العميل أهم من «مفيش حركة»: الموظف محتاج يعرف
+            # إن الاسم مطابق لأكتر من عميل، أو إن مفيش عميل بالاسم ده.
+            self._notice(getattr(self, "_client_error", "") or self.EMPTY_MESSAGE)
             return
 
         duplicated_days = self._duplicated_days
