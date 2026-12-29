@@ -1,0 +1,23 @@
+============================= test session starts =============================
+platform win32 -- Python 3.10.11, pytest-9.2.0, pluggy-1.7.0 -- C:\hostedtoolcache\windows\Python\3.10.11\x64\python.exe
+rootdir: D:\a\PythonProject\PythonProject
+configfile: pytest.ini
+plugins: xdist-3.9.0
+collecting ... collected 13 items
+
+tests/test_brokerage_companies_page.py::test_the_screen_opens_on_the_two_buttons_he_asked_for PASSED [  7%]
+tests/test_brokerage_companies_page.py::test_the_add_form_has_the_ten_fields_he_listed PASSED [ 15%]
+tests/test_brokerage_companies_page.py::test_adding_a_company_writes_a_new_row_in_the_saved_table PASSED [ 23%]
+tests/test_brokerage_companies_page.py::test_adding_a_company_that_already_exists_writes_nothing PASSED [ 30%]
+tests/test_brokerage_companies_page.py::test_the_code_check_brings_the_name_from_the_company_table PASSED [ 38%]
+tests/test_brokerage_companies_page.py::test_an_unknown_code_is_reported_as_new PASSED [ 46%]
+tests/test_brokerage_companies_page.py::test_editing_loads_the_newest_record PASSED [ 53%]
+tests/test_brokerage_companies_page.py::test_editing_inserts_a_new_row_and_never_updates PASSED [ 61%]
+tests/test_brokerage_companies_page.py::test_the_screen_never_updates_or_deletes PASSED [ 69%]
+tests/test_brokerage_companies_page.py::test_an_unknown_code_opens_no_form PASSED [ 76%]
+tests/test_brokerage_companies_page.py::test_a_missing_column_is_reported_in_arabic_before_any_write PASSED [ 84%]
+tests/test_brokerage_companies_page.py::test_letters_in_an_amount_block_the_save PASSED [ 92%]
+tests/test_brokerage_companies_page.py::test_more_than_four_decimals_block_the_save PASSED [100%]
+
+============================= 13 passed in 9.86s ==============================
+exit_code=0
