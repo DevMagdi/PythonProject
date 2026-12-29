@@ -18,12 +18,14 @@
 (منطق نقي ومختبر من غير شاشة)، والفورم بيعرض رسايله تحت الخانات.
 
 الشكل: نفس لغة باقي الشاشات — أخضر البنك والذهبي، حواف دائرية، حقول RTL،
-وقسم لكل مجموعة حقول في كارت فاتح. الفورم مضغوط عمدًا (480 عرض) عشان يبان
+وقسم لكل مجموعة حقول في كارت فاتح. الفورم مضغوط عمدًا (510 عرض) عشان يبان
 نافذة صغيرة مرتبة في نص الشاشة على شاشة Citrix العادية (1024×768).
 """
 import datetime
 import decimal
 import os
+
+import tkinter
 
 import customtkinter as ctk
 
@@ -47,16 +49,16 @@ NOTE_BG = "#F6F8FB"         # شريط «السجل اللي اتحمّل» — 
 PLACEHOLDER = "#94A3B8"
 
 # مقاسات الفورم: نافذة صغيرة في نص الشاشة (Citrix 1024×768 برضه)
-FORM_WIDTH = 480
+FORM_WIDTH = 510
 FORM_MIN_HEIGHT = 360
-FORM_MAX_HEIGHT = 640
-PAD_OUTER = 13
-GAP_X = 10
-ENTRY_HEIGHT = 26
-LABEL_SIZE = 9
-FIELD_SIZE = 10
-NAME_SIZE = 10
-ERROR_SIZE = 8
+FORM_MAX_HEIGHT = 700
+PAD_OUTER = 12
+GAP_X = 9
+ENTRY_HEIGHT = 28
+LABEL_SIZE = 10
+FIELD_SIZE = 11
+NAME_SIZE = 11
+ERROR_SIZE = 9
 LOGO_HEIGHT = 40            # لوجو بنك فيصل في الهيدر — بنسبة أبعاده زي ما هي
 
 # عرض الخانة في الشبكة (اتنين في السطر) — للرسايل اللي بتتلغي على سطرين
@@ -196,6 +198,7 @@ class CompanyForm(ctk.CTkToplevel):
         title = ADD_TITLE if mode == "add" else EDIT_TITLE
 
         self.title(title)
+        self._set_window_icon()
         self.geometry(f"{FORM_WIDTH}x480")
         self.minsize(400, 320)
         self.configure(fg_color=FORM_BG)
@@ -297,7 +300,10 @@ class CompanyForm(ctk.CTkToplevel):
             fill="x", padx=PAD_OUTER, pady=(4, 0))
 
         actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(fill="x", padx=PAD_OUTER, pady=(5, 8))
+        actions.pack(fill="x", padx=PAD_OUTER, pady=(5, 10))
+
+        # شريط سفلي بنفس لون الشريط العلوي — الفورم بيخلص بشكل مقفول تحت الزراير
+        ctk.CTkFrame(self, fg_color=self._accent, height=3, corner_radius=0).pack(fill="x")
 
         self.save_button = ctk.CTkButton(
             actions, text="حفظ", font=_font(11, "bold"),
@@ -327,6 +333,26 @@ class CompanyForm(ctk.CTkToplevel):
                                           text_color=ERROR_RED, justify="right",
                                           wraplength=wrap - 200, anchor="e", height=11)
         self.message_label.pack(fill="x")
+
+    def _set_window_icon(self):
+        """أيقونة النافذة = لوجو بنك فيصل (بدل مربع Tk الأزرق الافتراضي)."""
+        try:
+            from gui.constants import resource_path
+
+            ico = resource_path("logo.ico")
+            if ico and os.path.exists(ico):
+                self.iconbitmap(ico)
+        except Exception:
+            pass
+        try:
+            from gui.constants import resource_path
+
+            png = resource_path("logo.png")
+            if png and os.path.exists(png):
+                self._icon_photo = tkinter.PhotoImage(file=png)
+                self.iconphoto(True, self._icon_photo)
+        except Exception:
+            pass
 
     def _build_logo(self, master):
         """لوجو بنك فيصل في الهيدر — نفس ملف التطبيق، بنسبة أبعاده زي ما هي."""
