@@ -11,6 +11,9 @@
 - تاريخ ووقت الحركة، بيتعرضوا محدّثين لحد لحظة الحفظ.
 - كود الموظف اللي سجل الحركة، بيتقرا من سيتركس (``identity.current_identity``)
   وبيبان على طول لما الموظف يفتح الفورم.
+
+الشكل: عنوان واضح، ومربع واحد كبير لعدد الأسهم (هو اللي الموظف جاي يكتبه)،
+وبعده سطرين معلومات هادين، وزرار أساسي واحد وزرار إلغاء. مفيش زينة زيادة.
 """
 import datetime
 
@@ -19,7 +22,19 @@ import customtkinter as ctk
 import identity
 import screen_queries
 
-from gui.constants import FIB_GREEN, TEXT_DARK
+from gui.constants import (
+    CARD_BG, FIB_GOLD, FIB_GOLD_TEXT, FIB_GREEN, FIB_GREEN_DARK, TEXT_DARK, TEXT_MUTED,
+)
+
+RADIUS_CARD = 14
+RADIUS_FIELD = 10
+BORDER_SOFT = "#E2E8F0"
+BORDER_FIELD = "#CBD5E1"
+META_BG = "#F8FAFC"
+
+
+def _font(size, weight="normal"):
+    return ("Segoe UI", size, weight)
 
 
 class MovementRejected(Exception):
@@ -36,54 +51,92 @@ class MovementForm(ctk.CTkToplevel):
         self._employee = employee
         self._tick_job = None
 
+        self._accent = FIB_GREEN if kind == screen_queries.SECURITIES_ADD else FIB_GOLD
+        self._accent_text = "#FFFFFF" if kind == screen_queries.SECURITIES_ADD else FIB_GOLD_TEXT
+
         title = "إضافة أسهم" if kind == screen_queries.SECURITIES_ADD else "خصم أسهم"
         self.title(title)
-        self.geometry("460x360")
+        self.geometry("520x400")
         self.resizable(False, False)
+        self.configure(fg_color=CARD_BG)
         try:
             self.transient(master)
             self.grab_set()
         except Exception:  # مش نافذة حقيقية (اختبار) — مفيش مشكلة
             pass
 
-        header = ctk.CTkLabel(self, text=title, font=("Segoe UI", 20, "bold"),
-                              text_color=FIB_GREEN)
-        header.pack(pady=(18, 6))
-
-        body = ctk.CTkFrame(self, fg_color="transparent")
-        body.pack(fill="x", padx=24, pady=6)
-
-        self.shares_entry = ctk.CTkEntry(body, font=("Segoe UI", 15, "bold"),
-                                         justify="center", width=200, height=40,
-                                         placeholder_text="عدد الأسهم...",
-                                         border_color="#CBD5E1")
-        self.shares_entry.pack(pady=(0, 10))
-        ctk.CTkLabel(body, text="عدد الأسهم:", font=("Segoe UI", 14, "bold"),
-                     text_color=TEXT_DARK).pack()
-
-        self.moment_label = ctk.CTkLabel(body, text=self._moment_text(),
-                                         font=("Segoe UI", 14, "bold"), text_color=TEXT_DARK)
-        self.moment_label.pack(pady=(12, 0))
-        ctk.CTkLabel(body, text="تاريخ ووقت الحركة:", font=("Segoe UI", 12, "bold"),
-                     text_color="#64748B").pack()
-
-        self.employee_label = ctk.CTkLabel(body, text=employee or "—",
-                                           font=("Segoe UI", 14, "bold"), text_color=TEXT_DARK)
-        self.employee_label.pack(pady=(12, 0))
-        ctk.CTkLabel(body, text="كود الموظف اللي سجل الحركة:", font=("Segoe UI", 12, "bold"),
-                     text_color="#64748B").pack()
-
-        actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(pady=14)
-        ctk.CTkButton(actions, text="حفظ", font=("Segoe UI", 15, "bold"),
-                      fg_color=FIB_GREEN, hover_color="#004426", text_color="#FFFFFF",
-                      width=130, height=40, command=self._save).pack(side="left", padx=8)
-        ctk.CTkButton(actions, text="إلغاء", font=("Segoe UI", 15, "bold"),
-                      fg_color="#94A3B8", hover_color="#64748B", text_color="#FFFFFF",
-                      width=130, height=40, command=self.destroy).pack(side="left", padx=8)
+        self._build(title)
 
         self._tick()
 
+    # =========================================================
+    # 🎨 البناء
+    # =========================================================
+    def _build(self, title):
+        # شريط لون رفيع فوق: أخضر للإضافة وذهبي للخصم — إشارة واحدة للنوع
+        ctk.CTkFrame(self, fg_color=self._accent, height=4, corner_radius=0).pack(fill="x")
+
+        head = ctk.CTkFrame(self, fg_color="transparent")
+        head.pack(fill="x", padx=26, pady=(18, 4))
+
+        ctk.CTkLabel(head, text=title, font=_font(20, "bold"),
+                     text_color=TEXT_DARK).pack(side="right")
+
+        badge = "إضافة" if self._kind == screen_queries.SECURITIES_ADD else "خصم"
+        ctk.CTkLabel(head, text=badge, font=_font(11, "bold"),
+                     fg_color=self._accent, text_color=self._accent_text,
+                     corner_radius=999).pack(side="right", padx=(10, 0), ipadx=10, ipady=3)
+
+        ctk.CTkLabel(self, text="عدد الأسهم", font=_font(11, "bold"),
+                     text_color=TEXT_MUTED).pack(anchor="e", padx=26, pady=(10, 4))
+
+        self.shares_entry = ctk.CTkEntry(
+            self, font=_font(20, "bold"), justify="center", width=468, height=56,
+            corner_radius=RADIUS_FIELD, border_color=BORDER_FIELD,
+            placeholder_text="اكتب عدد الأسهم...",
+        )
+        self.shares_entry.pack(padx=26)
+
+        meta = ctk.CTkFrame(self, fg_color=META_BG, corner_radius=RADIUS_CARD,
+                            border_width=1, border_color=BORDER_SOFT)
+        meta.pack(fill="x", padx=26, pady=(18, 0))
+
+        moment_row = ctk.CTkFrame(meta, fg_color="transparent")
+        moment_row.pack(fill="x", padx=16, pady=(12, 4))
+        self.moment_label = ctk.CTkLabel(moment_row, text=self._moment_text(),
+                                         font=_font(14, "bold"), text_color=TEXT_DARK)
+        self.moment_label.pack(side="left")
+        ctk.CTkLabel(moment_row, text="تاريخ ووقت الحركة", font=_font(11, "bold"),
+                     text_color=TEXT_MUTED).pack(side="right")
+
+        ctk.CTkFrame(meta, fg_color=BORDER_SOFT, height=1, corner_radius=0).pack(
+            fill="x", padx=16)
+
+        employee_row = ctk.CTkFrame(meta, fg_color="transparent")
+        employee_row.pack(fill="x", padx=16, pady=(8, 12))
+        self.employee_label = ctk.CTkLabel(employee_row, text=self._employee or "—",
+                                           font=_font(14, "bold"), text_color=TEXT_DARK)
+        self.employee_label.pack(side="left")
+        ctk.CTkLabel(employee_row, text="كود الموظف اللي سجل الحركة", font=_font(11, "bold"),
+                     text_color=TEXT_MUTED).pack(side="right")
+
+        actions = ctk.CTkFrame(self, fg_color="transparent")
+        actions.pack(fill="x", padx=26, pady=(20, 18))
+
+        ctk.CTkButton(actions, text="حفظ", font=_font(15, "bold"),
+                      fg_color=FIB_GREEN, hover_color=FIB_GREEN_DARK, text_color="#FFFFFF",
+                      width=150, height=46, corner_radius=RADIUS_FIELD,
+                      command=self._save).pack(side="right")
+
+        ctk.CTkButton(actions, text="إلغاء", font=_font(14, "bold"),
+                      fg_color=CARD_BG, hover_color="#F1F5F9", text_color=TEXT_MUTED,
+                      border_width=1, border_color=BORDER_FIELD,
+                      width=120, height=46, corner_radius=RADIUS_FIELD,
+                      command=self.destroy).pack(side="right", padx=(0, 10))
+
+    # =========================================================
+    # ⏱️ الوقت والموظف
+    # =========================================================
     @staticmethod
     def _moment_text():
         return datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")

@@ -39,11 +39,33 @@ from utils import safe_table
 from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
-from gui.constants import CARD_BG, DB_UNAVAILABLE_MESSAGE, FIB_GOLD, FIB_GREEN, TEXT_DARK
+from gui.constants import (
+    CARD_BG, DB_UNAVAILABLE_MESSAGE, ERROR_RED, FIB_GOLD, FIB_GOLD_TEXT, FIB_GREEN,
+    FIB_GREEN_DARK, TEXT_DARK, TEXT_MUTED,
+)
 from gui.table_model import DATE, TEXT, column
 
 
 logger = logging.getLogger(__name__)
+
+# =========================================================
+# 🎨 مقياس التصميم: نص ومسافات وحواف — أرقام قليلة ومستخدمة في كل حتة
+# =========================================================
+RADIUS_CARD = 16
+RADIUS_FIELD = 10
+BORDER_SOFT = "#E2E8F0"
+BORDER_FIELD = "#CBD5E1"
+ZEBRA_ROW = "#F8FAFC"
+PAGE_PAD = 20
+TEXT_FAINT = "#94A3B8"
+DANGER_BG = "#FEF2F2"
+
+
+def _font(size, weight="normal"):
+    """خط واحد لكل الشاشة: Segoe UI اللي بييجي مع ويندوز."""
+    return ("Segoe UI", size, weight)
+
+
 
 # مستوى العزل اللي الحفظ بيثبّته على الاتصال بنفسه، مش بيورثه من السيرفر.
 # تلميحات القفل (UPDLOCK, HOLDLOCK) في ``securities_balance_row`` و
@@ -96,6 +118,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
     SEARCH_LABEL = "رقم الملف:"
     EMPTY_MESSAGE = "🔍 لا توجد حركة أوراق مالية بالبيانات المحددة"
     LOADING_TEXT = "جاري البحث في قاعدة البيانات…"
+    START_HINT = ("اكتب رقم الملف واسم الحساب وكود الشركة، واختار العملة والفرع، "
+                  "وبعدين اضغط بحث")
 
     # =========================================================
     # 🧩 البناء
@@ -115,35 +139,104 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._duplicated_days = set()
         self._key_context = None
         self._build_movement_bar()
+        self._show_start_hint()
         # الاسم -> الكود، من نفس القائمة اللي في القائمة: مفيش استعلام وقت البحث
         self._currency_by_name = {}
         self._currencies_loaded = False
 
-    def build_search_fields(self, parent):
+    # =========================================================
+    # 🎨 الهيدر: أخضر المؤسسة + خط ذهبي رفيع + العنوان على اليمين
+    # =========================================================
+    def _build_header(self):
         """
-        الحقول التلاتة الزيادة جنب رقم الملف: كود الشركة، اسم الحساب، العملة.
+        نفس هوية باقي الشاشات، بمقاس أريح: 72 بكسل و22 نقطة للعنوان.
 
-        الترتيب على الشاشة من اليمين: الفرع (بيضيفه الكلاس الأساسي بعده)،
-        العملة، اسم الحساب، كود الشركة، رقم الملف، وزر البحث على الشمال.
+        الخط الذهبي هو الأكسنت الوحيد في الصفحة، فمش بيتكرر في أي مكان تاني.
         """
-        self.company_entry = self._add_text_field(parent, "كود الشركة:", "كود الشركة...", 140)
-        self.account_entry = self._add_text_field(parent, "اسم الحساب:", "اسم الحساب...", 180)
+        header = ctk.CTkFrame(self.main_container, fg_color=FIB_GREEN, height=64,
+                              corner_radius=0)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        ctk.CTkFrame(self.main_container, fg_color=FIB_GOLD, height=3,
+                     corner_radius=0).pack(fill="x")
+        ctk.CTkLabel(header, text=self.TITLE, font=_font(20, "bold"),
+                     text_color=CARD_BG).pack(side="right", padx=28, pady=14)
 
-        self.currency_box, self.currency_combo = self._create_currency_combo(parent)
-        self.currency_box.pack(side="left", padx=10)
-        ctk.CTkLabel(parent, text="العملة:", font=("Segoe UI", 14, "bold"),
-                     text_color=TEXT_DARK).pack(side="left", padx=(10, 2))
+    # =========================================================
+    # 🔍 كارت البحث
+    # =========================================================
+    def _build_search_area(self):
+        """
+        كارت واحد أبيض: عنوان صغير، وتحته الحقول بعناوينها فوقها.
 
-    def _add_text_field(self, parent, label, placeholder, width):
-        """حقل نص + عنوانه على يمينه، ونفس سلوك Enter بتاع حقل البحث الأساسي."""
-        entry = ctk.CTkEntry(parent, font=("Segoe UI", 15, "bold"), justify="center",
-                             placeholder_text=placeholder, width=width, height=40,
-                             border_color="#CBD5E1")
-        entry.pack(side="left", padx=10)
-        entry.bind("<Return>", lambda _event: self.on_search())
-        ctk.CTkLabel(parent, text=label, font=("Segoe UI", 14, "bold"),
-                     text_color=TEXT_DARK).pack(side="left", padx=(10, 2))
-        return entry
+        الترتيب من اليمين: الفرع، العملة، اسم الحساب، كود الشركة، رقم الملف،
+        وزر البحث الأساسي على الشمال. التخطيط بـ``grid`` مش ``pack`` عشان
+        الأعمدة تفضل في مكانها على أي عرض شاشة.
+        """
+        card = ctk.CTkFrame(self.main_container, fg_color=CARD_BG, corner_radius=RADIUS_CARD,
+                            border_width=1, border_color=BORDER_SOFT)
+        card.pack(fill="x", padx=PAGE_PAD, pady=(14, 10))
+
+        ctk.CTkLabel(card, text="بيانات البحث", font=_font(11, "bold"),
+                     text_color=TEXT_MUTED).pack(anchor="e", padx=22, pady=(10, 0))
+
+        row = ctk.CTkFrame(card, fg_color="transparent")
+        row.pack(fill="x", padx=16, pady=(2, 10))
+
+        groups = []
+        if self.SHOW_BRANCH:
+            group = self._new_group(row, "الفرع")
+            self.branch_box, self.branch_combo = self._create_branch_combo(group)
+            self.branch_box.pack()
+            groups.append(group)
+            self._schedule_branch_load()
+
+        group = self._new_group(row, "العملة")
+        self.currency_box, self.currency_combo = self._create_currency_combo(group)
+        self.currency_box.pack()
+        groups.append(group)
+
+        group = self._new_group(row, "اسم الحساب")
+        self.account_entry = self._entry(group, "اسم الحساب...", 170)
+        self.account_entry.pack()
+        groups.append(group)
+
+        group = self._new_group(row, "كود الشركة")
+        self.company_entry = self._entry(group, "كود الشركة...", 130)
+        self.company_entry.pack()
+        groups.append(group)
+
+        group = self._new_group(row, "رقم الملف")
+        self.search_entry = self._entry(group, self.SEARCH_PLACEHOLDER, 150)
+        self.search_entry.pack()
+        self.search_entry.bind("<Return>", lambda _event: self.on_search())
+        groups.append(group)
+
+        self.btn_search = ctk.CTkButton(
+            row, text="بحث", font=_font(14, "bold"),
+            fg_color=FIB_GREEN, hover_color=FIB_GREEN_DARK, text_color="#FFFFFF",
+            width=110, height=44, corner_radius=RADIUS_FIELD, command=self.on_search,
+        )
+
+        for index, group in enumerate(groups):
+            group.grid(row=0, column=len(groups) - index, sticky="e", padx=6)
+        self.btn_search.grid(row=0, column=0, sticky="w", padx=(2, 6), pady=(18, 0))
+        # العمود الأول بيتوسّع: الزر يفضل على الشمال، والحقول على اليمين،
+        # والمساحة الزايدة تقع بينهم مش بعد آخر حقل.
+        row.grid_columnconfigure(0, weight=1)
+
+    def _entry(self, parent, placeholder, width):
+        """مربع إدخال بحد رفيع — العنوان بيتحط فوقه في ``_group``."""
+        return ctk.CTkEntry(parent, font=_font(14, "bold"), justify="center",
+                            placeholder_text=placeholder, width=width, height=44,
+                            corner_radius=RADIUS_FIELD, border_color=BORDER_FIELD)
+
+    def _new_group(self, parent, label):
+        """عمود واحد: عنوان صغير فوق، والويدجت بيتحط جواه في السطر اللي بعده."""
+        group = ctk.CTkFrame(parent, fg_color="transparent")
+        ctk.CTkLabel(group, text=label, font=_font(11, "bold"),
+                     text_color=TEXT_MUTED).pack(anchor="e", pady=(0, 4))
+        return group
 
     def _create_currency_combo(self, parent):
         """قائمة العملات بالـ Premium Select لو متاح، وإلا CTkComboBox."""
@@ -152,9 +245,9 @@ class SecuritiesMovementPage(BaseInquiryPage):
             return app._create_premium_select(
                 parent, values=["جاري التحميل..."], default="جاري التحميل...", title="اختر العملة"
             )
-        combo = ctk.CTkComboBox(parent, font=("Segoe UI", 14, "bold"), justify="right",
-                                width=200, height=40, border_color="#CBD5E1",
-                                values=["جاري التحميل..."])
+        combo = ctk.CTkComboBox(parent, font=_font(13, "bold"), justify="right",
+                                width=180, height=44, corner_radius=RADIUS_FIELD,
+                                border_color=BORDER_FIELD, values=["جاري التحميل..."])
         return combo, combo
 
     def _build_results_area(self):
@@ -162,11 +255,10 @@ class SecuritiesMovementPage(BaseInquiryPage):
         منطقة النتائج إطار عادي مش صفحة بتسكرول.
 
         الجدول نفسه هو اللي بيسكرول رأسيًا، فلو حطيناه جوّا صفحة بتسكرول بياخد
-        عرضه الطبيعي (مجموع عروض الأعمدة) وبيطلع برّه الشاشة — نفس السبب اللي
-        في شاشة شركات الأوراق المالية.
+        عرضه الطبيعي (مجموع عروض الأعمدة) وبيطلع برّه الشاشة.
         """
         self.results_scroll = ctk.CTkFrame(self.main_container, fg_color="transparent")
-        self.results_scroll.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.results_scroll.pack(fill="both", expand=True, padx=PAGE_PAD, pady=(0, 8))
 
     def on_show(self):
         """
@@ -345,34 +437,39 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
     def _build_movement_bar(self):
         """
-        شريط تحت خالص فيه زرارين واضحين جنب بعض: «إضافة» و«خصم».
+        شريط الحركة تحت خالص: «إضافة» أساسي أخضر، و«خصم» تانوي بحد ذهبي.
 
-        الزرارين مايشتغلوش قبل بحث ناجح، لأن الحركة محتاجة المفتاح الخمسة اللي
-        اتجاب من البحث (فرع، حساب، ملف، شركة، عملة).
+        بيتحجز مكانه **قبل** منطقة النتائج (``before=``) عشان مايتقصّش: منطقة
+        النتائج بتتمدد، ولو اتحجزت الأول كانت هتاخد المساحة كلها وتسيب الشريط
+        برّه الشاشة.
+
+        الزرارين مايشتغلوش قبل بحث ناجح، لأن الحركة محتاجة المفتاح الخمسة.
         """
-        bar = ctk.CTkFrame(self.main_container, fg_color=CARD_BG, corner_radius=12,
-                           border_width=1, border_color="#CBD5E1")
-        bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
+        bar = ctk.CTkFrame(self.main_container, fg_color=CARD_BG, corner_radius=0, height=64)
+        bar.pack(side="bottom", fill="x", before=self.results_scroll)
+        bar.pack_propagate(False)
+        ctk.CTkFrame(bar, fg_color=BORDER_SOFT, height=1, corner_radius=0).pack(side="top", fill="x")
         self._movement_bar = bar
 
         buttons = ctk.CTkFrame(bar, fg_color="transparent")
-        buttons.pack(pady=10)
+        buttons.pack(side="right", padx=22, pady=10)
 
         self.add_button = ctk.CTkButton(
-            buttons, text="إضافة", font=("Segoe UI", 16, "bold"),
-            fg_color=FIB_GREEN, hover_color="#004426", text_color="#FFFFFF",
-            width=170, height=44, corner_radius=8,
+            buttons, text="إضافة", font=_font(15, "bold"),
+            fg_color=FIB_GREEN, hover_color=FIB_GREEN_DARK, text_color="#FFFFFF",
+            width=150, height=44, corner_radius=RADIUS_FIELD,
             command=lambda: self.open_movement_form(screen_queries.SECURITIES_ADD),
         )
-        self.add_button.pack(side="left", padx=12)
+        self.add_button.pack(side="right")
 
         self.deduct_button = ctk.CTkButton(
-            buttons, text="خصم", font=("Segoe UI", 16, "bold"),
-            fg_color="#B45309", hover_color="#8A3F07", text_color="#FFFFFF",
-            width=170, height=44, corner_radius=8,
+            buttons, text="خصم", font=_font(15, "bold"),
+            fg_color=CARD_BG, hover_color="#FDF6E9", text_color=FIB_GOLD_TEXT,
+            border_width=1, border_color=FIB_GOLD,
+            width=150, height=44, corner_radius=RADIUS_FIELD,
             command=lambda: self.open_movement_form(screen_queries.SECURITIES_DEDUCT),
         )
-        self.deduct_button.pack(side="left", padx=12)
+        self.deduct_button.pack(side="right", padx=(0, 10))
 
         self._set_movement_buttons(enabled=False)
 
@@ -660,8 +757,17 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 ),
             })
 
+        card = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=RADIUS_CARD,
+                            border_width=1, border_color=BORDER_SOFT)
+        card.pack(fill="both", expand=True, pady=(0, 2))
+
+        title_row = ctk.CTkFrame(card, fg_color="transparent", height=24)
+        title_row.pack(fill="x", padx=18, pady=(10, 0))
+        ctk.CTkLabel(title_row, text="الحركات", font=_font(13, "bold"),
+                     text_color=TEXT_DARK).pack(side="right")
+
         self.movement_table = DataTable(
-            self.results_scroll,
+            card,
             [
                 column("op_type", "نوع العملية", TEXT, 110),
                 column("serial", "رقم الحركة", TEXT, 110),
@@ -675,50 +781,101 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 # الملاحظات هي العمود اللي بيثبّت الصف: أوسع عمود وأكبر وزن تمدد
                 column("note", "ملاحظات", TEXT, 300, min_width=240, weight=2),
             ],
-            height=14,
+            height=7,
             # مفيش مبالغ في الشاشة، فصف الإجماليات مالوش معنى هنا
             show_totals=False,
             empty_text=self.EMPTY_MESSAGE,
             wrap_headers=True,
             fit_width=True,
-            row_height=36,
-            stripe="#F6F8FB",
+            row_height=38,
+            stripe=ZEBRA_ROW,
             header_bg=FIB_GREEN,
             header_fg="#FFFFFF",
             header_accent=FIB_GOLD,
+            header_font_size=11,
         )
-        self.movement_table.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.movement_table.pack(fill="both", expand=True, padx=12, pady=(6, 10))
         self.movement_table.set_rows(rows, more=self._more)
+        self._timing_rows = len(rows)
         self._timing_rows = len(rows)
 
     def _render_header(self):
-        """سطر البحث: الفرع والحساب والملف واسمه والشركة والعملة."""
-        header = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=10,
-                              border_width=1, border_color="#CBD5E1")
-        header.pack(fill="x", padx=10, pady=(0, 8))
+        """
+        كارت المفتاح اللي الحركة بتتسجل عليه.
 
-        ctk.CTkLabel(header, text="حركة أوراق مالية للعميل",
-                     font=("Segoe UI", 15, "bold"),
-                     text_color=FIB_GREEN).pack(anchor="e", padx=15, pady=(10, 0))
+        سطر واحد قوي (اسم العميل، وجنبه اسم الملف واسم الشركة)، وخط رفيع،
+        وتحته الأرقام الستة بحجم أصغر. العنوان نفسه في الهيدر الأخضر فوق، فمفيش
+        عنوان تاني مكرر هنا.
+        """
+        card = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=RADIUS_CARD,
+                            border_width=1, border_color=BORDER_SOFT)
+        card.pack(fill="x", pady=(0, 12))
 
-        grid = ctk.CTkFrame(header, fg_color="transparent")
-        grid.pack(fill="x", padx=10, pady=(6, 10))
-        for col in range(9):
-            grid.grid_columnconfigure(col, weight=1)
+        hero = ctk.CTkFrame(card, fg_color="transparent", height=30)
+        hero.pack(fill="x", padx=22, pady=(12, 8))
+        ctk.CTkLabel(hero, text=self._client_name, font=_font(19, "bold"),
+                     text_color=TEXT_DARK).pack(side="right")
+        ctk.CTkLabel(hero, text=self._file_name, font=_font(14, "bold"),
+                     text_color=FIB_GREEN).pack(side="right", padx=(14, 0))
+        ctk.CTkLabel(hero, text=self._company_name, font=_font(12),
+                     text_color=TEXT_MUTED).pack(side="right", padx=(14, 0))
 
+        ctk.CTkFrame(card, fg_color=BORDER_SOFT, height=1, corner_radius=0).pack(
+            fill="x", padx=22)
+
+        facts = ctk.CTkFrame(card, fg_color="transparent", height=42)
+        facts.pack(fill="x", padx=16, pady=(6, 10))
         boxes = (
-            ("العملة", self._currency_name, TEXT_DARK),
-            ("كود الشركة", self._company, TEXT_DARK),
-            ("اسم الشركة", self._company_name, FIB_GREEN),
-            ("اسم الملف", self._file_name, FIB_GREEN),
-            ("رقم الملف", self._file_no, TEXT_DARK),
-            ("اسم العميل", self._client_name, FIB_GREEN),
-            ("رقم العميل", self._client_no, TEXT_DARK),
-            ("اسم الحساب", self._account, TEXT_DARK),
-            ("الفرع", self._branch_label, TEXT_DARK),
+            ("الفرع", self._branch_label),
+            ("رقم الحساب", self._account),
+            ("رقم العميل", self._client_no),
+            ("رقم الملف", self._file_no),
+            ("كود الشركة", self._company),
+            ("العملة", self._currency_name),
         )
-        for index, (title, value, color) in enumerate(boxes):
-            self.create_info_box(grid, 0, index, title, value, val_color=color)
+        # ``pack`` مش ``grid``: إطار CTk بارتفاع افتراضي 200 ما بيصغرش مع
+        # ``grid``، فكارت المفتاح كان بياخد مساحة الجدول من غير ما يبان فيه حاجة.
+        for title, value in boxes:
+            cell = ctk.CTkFrame(facts, fg_color="transparent")
+            cell.pack(side="right", expand=True, fill="x", padx=6)
+            ctk.CTkLabel(cell, text=title, font=_font(11, "bold"),
+                         text_color=TEXT_MUTED).pack(anchor="e")
+            ctk.CTkLabel(cell, text=value, font=_font(14, "bold"),
+                         text_color=TEXT_DARK).pack(anchor="e")
+
+    # =========================================================
+    # ⏳ حالات الشاشة: تحميل، مفيش نتيجة، خطأ
+    # =========================================================
+    def _show_start_hint(self):
+        """قبل أول بحث: سطر واحد هادي يقول للموظف يبدأ منين، مش شاشة فاضية."""
+        self.clear_results()
+        ctk.CTkLabel(self.results_scroll, text=self.START_HINT, font=_font(13, "bold"),
+                     text_color=TEXT_MUTED, justify="right", fg_color=CARD_BG,
+                     corner_radius=RADIUS_CARD).pack(fill="x", ipadx=20, ipady=24, pady=36)
+
+    def show_loading(self, text=None):
+        """رسالة تحميل في كارت هادي، بنفس النص القديم."""
+        self.clear_results()
+        ctk.CTkLabel(self.results_scroll, text=text or self.LOADING_TEXT,
+                     font=_font(14, "bold"), text_color=TEXT_MUTED, justify="right",
+                     fg_color=CARD_BG, corner_radius=RADIUS_CARD).pack(
+            fill="x", ipadx=20, ipady=22, pady=36)
+
+    def show_empty(self, message=None):
+        """مفيش حركة: الرسالة في كارت فاضي، واضحة ومش في وش الجدول."""
+        self.clear_results()
+        ctk.CTkLabel(self.results_scroll, text=message or self.EMPTY_MESSAGE,
+                     font=_font(14, "bold"), text_color=TEXT_MUTED, justify="right",
+                     fg_color=CARD_BG, corner_radius=RADIUS_CARD).pack(
+            fill="x", ipadx=20, ipady=26, pady=40)
+
+    def show_error(self, error):
+        """الخطأ بلون واحد هادي (أحمر التطبيق) على خلفية فاتحة، مش نص عريض في الفراغ."""
+        self.clear_results()
+        ctk.CTkLabel(self.results_scroll, text=f"{self.ERROR_TITLE}{error}",
+                     font=_font(13, "bold"), text_color=ERROR_RED, justify="right",
+                     fg_color=DANGER_BG, corner_radius=RADIUS_CARD).pack(
+            fill="x", ipadx=20, ipady=20, pady=36)
 
     # =========================================================
     # 🔢 أدوات القيم
