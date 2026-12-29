@@ -200,7 +200,9 @@ def test_the_screen_is_registered_and_has_its_own_menu_group():
         "gui.pages.brokerage_companies:BrokerageCompaniesPage"
 
     groups = {group: [key for _label, key in items] for group, items in main_window.MENU_STRUCTURE}
-    assert groups["الأوراق المالية"] == ["brokerage_companies"]
+    # المجموعة دي مشتركة بين شاشتين: تسجيل الشركات الأول، وبعده حركة أوراق
+    # مالية — الترتيب هو اللي المستخدم بيشوفه في السايد بار.
+    assert groups["الأوراق المالية"] == ["brokerage_companies", "securities_movement"]
 
     labels = {key: label for _group, items in main_window.MENU_STRUCTURE for label, key in items}
     assert labels["brokerage_companies"] == "تسجيل شركات الأوراق المالية"

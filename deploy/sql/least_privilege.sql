@@ -197,6 +197,20 @@ IF OBJECT_ID(N'dbo.tbl_companiestransactionUpdate') IS NOT NULL
 ELSE
     PRINT N'تحذير: جدول tbl_companiestransactionUpdate مش موجود — راجع اسمه مع العميل قبل الشاشة.';
 GO
+/* جدول شركات الأوراق المالية: قراءة الاسم بس، والكود ccom. */
+IF OBJECT_ID(N'dbo.tbl_companiesBrokerage') IS NOT NULL
+    GRANT SELECT ON dbo.tbl_companiesBrokerage TO FGS_RUNTIME;
+ELSE
+    PRINT N'تحذير: جدول tbl_companiesBrokerage مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+GO
+
+/* قائمة العملات: من غيرها البحث مابيبدأش أصلاً (العملة جزء من المفتاح). */
+IF OBJECT_ID(N'dbo.TBL_Currency') IS NOT NULL
+    GRANT SELECT ON dbo.TBL_Currency TO FGS_RUNTIME;
+ELSE
+    PRINT N'تحذير: جدول TBL_Currency مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+GO
+
 IF OBJECT_ID(N'dbo.tbl_companiestransactionsHistory') IS NOT NULL
     GRANT SELECT, INSERT ON dbo.tbl_companiestransactionsHistory TO FGS_RUNTIME;
 ELSE

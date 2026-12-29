@@ -503,7 +503,7 @@ def securities_duplicate_day_query(file_no, branch_code):
     الفرع شرط أساسي:
     - رقم الملف في البرنامج مربوط بالفرع (زي رقم العميل)، ومفيش داعي نعدّ تكرار
       ملف فرع تاني — نفس عيب ١٦ ديسمبر اللي طلع عميل فرع تاني في الكشف.
-    - ``IX_SecuritiesMovement`` بيبدأ بـNBR، فشرط على الملف لوحده مش seek: بيبقى
+    - ``IX_SecuritiesHistory_Key`` بيبدأ بـNBR، فشرط على الملف لوحده مش seek: بيبقى
       مسح لجدول الحركة كل مرة. مع NBR الأول بيبقى seek صغير.
 
     الشركة والعملة والحساب مش في الشرط عن قصد: التكرار بتاع الملف مش بتاع حد
@@ -650,6 +650,40 @@ SECURITIES_HISTORY_DEDUCT = "4"
 SECURITIES_HISTORY_CANCEL_CODE = "0"
 
 SECURITIES_WRITE_SLOTS = CLIENT_NUMBER_SLOTS
+
+
+def securities_balance_read(branch_code, account, file_no, company_code, currency_code):
+    """
+    رصيد الأسهم (FSHR) للعرض على الشاشة بعد البحث — قراءة عادية بدون أقفال.
+
+    النسخة المقفولة (``securities_balance_row``) للحفظ بس: بتاخد UPDLOCK,
+    HOLDLOCK وبتفضل ماسكة لحد الكوميت. العرض مالوش دعوة يقفل صف الرصيد على
+    الموظفين التانيين.
+
+    بيرجع (sql, params). مفيش صف = مفيش رصيد مسجل للمفتاح، والشاشة بتقول كده.
+    """
+    balance = SECURITIES_BALANCE_COLUMNS
+    sql = f"""
+        SELECT {quote_identifier(balance["shares"])} AS shares
+        FROM {safe_table(SECURITIES_BALANCE_TABLE)}
+        WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(balance["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(balance["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+    """
+    params = {}
+    params.update(_variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code), BRANCH_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "account", statement_balance.client_number_variants(account), CLIENT_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS))
+    params.update(_variant_params(
+        "currency", statement_balance.client_number_variants(currency_code), CLIENT_NUMBER_SLOTS))
+    return sql, params
 
 
 def securities_balance_row(branch_code, account, file_no, company_code, currency_code):

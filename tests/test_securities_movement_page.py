@@ -76,13 +76,14 @@ class FakeReader:
 
     def __init__(self, cancelled_name=False, fail_file_lookup=False,
                  duplicate_days=("20261201",), ambiguous_name=False,
-                 fail_company_lookup=False):
+                 fail_company_lookup=False, balance=1250):
         self.calls = []
         self.cancelled_name = cancelled_name
         self.fail_file_lookup = fail_file_lookup
         self.duplicate_days = tuple(duplicate_days)
         self.ambiguous_name = ambiguous_name
         self.fail_company_lookup = fail_company_lookup
+        self.balance = balance
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
         statement = str(sql)
@@ -127,6 +128,11 @@ class FakeReader:
             codes = {params.get(f"company_{index}") for index in range(4)}
             rows = COMPANIES[COMPANIES["company_code"].isin(codes)]
             return rows.reset_index(drop=True)
+
+        if "companiestransactionupdate" in low:
+            if self.balance is None:
+                return pd.DataFrame(columns=["shares"])
+            return pd.DataFrame({"shares": [self.balance]})
 
         assert "companiestransactionshistory" in low, statement
         # العلامات لازم تكون في نص الاستعلام نفسه، وإلا الفلترة بتبقى على قيم
@@ -1042,3 +1048,46 @@ def test_an_ordinary_error_is_not_retried(movement_page):
 
     assert boom.calls == 1
 
+
+def test_the_balance_is_shown_before_any_movement(page):
+    """
+    الرصيد (FSHR) بيظهر في كارت المفتاح بعد البحث — الموظف لازم يشوفه قبل ما
+    يخصم، وأعمدة التحديث اللي كانت في الجدول اتشالت.
+    """
+    _search(page)
+
+    assert page._balance == "1,250"
+    balance_calls = [statement for statement, _p in page.reader.calls
+                     if "companiestransactionupdate" in statement.lower()]
+    assert len(balance_calls) == 1
+    # قراءة عرض من غير أقفال: القفل بتاع الحفظ بس
+    assert "UPDLOCK" not in balance_calls[0].upper()
+    assert "HOLDLOCK" not in balance_calls[0].upper()
+
+
+def test_a_key_without_a_balance_row_says_so_and_still_shows_the_movements(monkeypatch, reader):
+    """مفيش صف رصيد: الشاشة بتقول «مش موجود» وتكمل تعرض الحركة."""
+    ui_display.require_display()
+    reader.balance = None
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget)
+            root.update()
+            assert widget._balance == "مش موجود"
+            assert widget.movement_table.rows
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass

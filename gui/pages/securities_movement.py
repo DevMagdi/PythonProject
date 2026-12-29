@@ -9,15 +9,14 @@
 كود الشركة، كود العملة (قائمة).
 
 قواعد الشاشة:
-- رقم الملف بيتحقق منه في ``FSPCOMPM`` واسمه بيظهر فوق الجدول؛ لو الكود مش
-  مسجل، الشاشة بتقول «غير مسجل» وبتكمل تعرض الحركة (الحركة مش مربوطة بنجاح
-  التحقق).
-- اسم العميل بيتجاب من جدول الفرع اللي المستخدم اختاره (البيانات الأساسية)،
-  ولو مش موجود فيه بيرجع للبيانات الأساسية الملغاة بنفس مسار باقي الشاشات
-  (``statement_balance.client_display_name``) والاسم بيطلع معلّم «حساب ملغي».
-- الحركة من ``FSPFTRPT`` والتحديث من ``FSPFIWPM`` عن طريق رقم الحركة
-  (``NSHR`` = ``FSHR``). الحركة اللي ملهاش تحديث بتظهر بملاحظة صريحة، مش
-  بتتشال من النتيجة.
+- الجداول تلاتة بس: سجل الحركات (القائمة)، الرصيد (FSHR)، وشركات الأوراق
+  المالية (الاسم). مفيش جدول حركة مستورد ولا جدول ملفات.
+- الحركة من ``tbl_companiestransactionsHistory`` على المفتاح الخمسة
+  (NBR، NCLNT، NDOC، NCOM، NCUR)، والرصيد من ``tbl_companiestransactionUpdate``
+  بنفس المفتاح — والرصيد بيتعرض في كارت المفتاح قبل أي إضافة أو خصم.
+- اسم العميل من المسار المشترك (``statement_balance.client_display_name`` ←
+  ``load_client_identity``): البيانات الأساسية بالفرع، وبعدها الملغاة بعلامتها.
+- اسم الشركة من ``tbl_companiesBrokerage`` بكود الشركة (ccom ← cname).
 - نوع العملية بيتقري زي ما المستخدم كاتبه: (٢) إضافة، (٤) خصم.
 - الملف اللي اتسجل أكتر من مرة في نفس اليوم بيتعلّم في خانة الملاحظات.
 - أسماء الجداول والأعمدة كلها في ``screen_queries`` — مفيش اسم جدول هنا.
@@ -411,7 +410,10 @@ class SecuritiesMovementPage(BaseInquiryPage):
             # علامة «فيه أكتر» بتتقرأ بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
             more = query_cap.LAST_RESULT_MORE["more"]
             company_name = self._company_name_of(engine, company_code)
-            return client_no, client_name, company_name, duplicated_days, df, more
+            balance = self._balance_of(engine, branch_code, client_no, file_no,
+                                       company_code, currency_code)
+            return (client_no, client_name, company_name, duplicated_days, df, more,
+                    balance)
 
 
         self.run_async(work, self._on_data_loaded)
@@ -664,6 +666,30 @@ class SecuritiesMovementPage(BaseInquiryPage):
             return set()
         return {screen_queries.securities_day_key(value) for value in frame["day_key"].tolist()} - {""}
 
+    def _balance_of(self, engine, branch_code, client_no, file_no,
+                    company_code, currency_code):
+        """
+        رصيد الأسهم (FSHR) للمفتاح — بيتعرض في كارت المفتاح قبل أي إضافة أو خصم.
+
+        قراءة عادية (من غير UPDLOCK): القفل بتاع الحفظ بس. أي فشل هنا مايوقفش
+        البحث — الرصيد يبقى «تعذر قراءة الرصيد» والحركة تتعرض عادي.
+        """
+        try:
+            sql, params = screen_queries.securities_balance_read(
+                branch_code, client_no, file_no, company_code, currency_code
+            )
+            frame = query_cap.read_sql(text(sql), engine, params=params)
+        except Exception as exc:  # noqa: BLE001 - الرصيد مش شرط لعرض الحركة
+            logging.warning("تعذر قراءة رصيد الأسهم: %s", exc)
+            return "تعذر قراءة الرصيد"
+        if frame is None or frame.empty:
+            return "مش موجود"
+        value = frame["shares"].iloc[0]
+        try:
+            return f"{int(float(value)):,}"
+        except (TypeError, ValueError):
+            return "—"
+
     def _company_name_of(self, engine, company_code):
         """
         اسم شركة الأوراق المالية من كود الشركة — نفس جدول شاشة «تسجيل شركات
@@ -693,7 +719,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
     def _on_data_loaded(self, result):
         (client_no, client_name, company_name,
-         duplicated_days, self._current_df, self._more) = result
+         duplicated_days, self._current_df, self._more, self._balance) = result
         self._client_no = client_no
         self._client_name = client_name
         self._company_name = company_name
@@ -789,6 +815,14 @@ class SecuritiesMovementPage(BaseInquiryPage):
                      text_color=TEXT_DARK).pack(side="right")
         ctk.CTkLabel(hero, text=self._company_name, font=_font(12),
                      text_color=TEXT_MUTED).pack(side="right", padx=(14, 0))
+
+        balance_row = ctk.CTkFrame(card, fg_color="transparent", height=26)
+        balance_row.pack(fill="x", padx=22, pady=(0, 8))
+        ctk.CTkLabel(balance_row, text="رصيد الأسهم", font=_font(11, "bold"),
+                     text_color=TEXT_MUTED).pack(side="right")
+        ctk.CTkLabel(balance_row, text=getattr(self, "_balance", "—"),
+                     font=_font(18, "bold"), text_color=FIB_GREEN).pack(
+            side="right", padx=(12, 0))
 
         ctk.CTkFrame(card, fg_color=BORDER_SOFT, height=1, corner_radius=0).pack(
             fill="x", padx=22)

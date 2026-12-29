@@ -412,6 +412,26 @@ def test_the_history_index_leads_with_the_branch_then_the_file():
     assert "N'NBR, NCLNT, NDOC, NCOM, NCUR'" in script
 
 
+def test_the_securities_grants_cover_the_company_and_currency_tables():
+    """
+    الصلاحيات اللي الشاشة محتاجاها فعلًا: قراءة جدول الشركات وقائمة العملات،
+    والكتابة على جدولَي الرصيد والسجل. كل منحة جوه OBJECT_ID guard برسالة
+    تحذير لو الجدول مش موجود.
+    """
+    script = _text("deploy/sql/least_privilege.sql")
+
+    assert "GRANT SELECT ON dbo.tbl_companiesBrokerage TO FGS_RUNTIME" in script
+    assert "GRANT SELECT ON dbo.TBL_Currency TO FGS_RUNTIME" in script
+    assert "GRANT SELECT, UPDATE ON dbo.tbl_companiestransactionUpdate TO FGS_RUNTIME" in script
+    assert "GRANT SELECT, INSERT ON dbo.tbl_companiestransactionsHistory TO FGS_RUNTIME" in script
+
+    for table in ("tbl_companiesBrokerage", "TBL_Currency",
+                  "tbl_companiestransactionUpdate", "tbl_companiestransactionsHistory"):
+        guard = "IF OBJECT_ID(N'dbo.%s') IS NOT NULL" % table
+        assert guard in script, table
+        assert "تحذير: جدول %s مش موجود" % table in script, table
+
+
 def test_the_history_index_keeps_the_max_plus_one_lock_narrow():
     """
     فهرس جدول السجل: الخمسة مفاتيح + NDATE + NSEQ، بنفس ترتيب شرط الحفظ، عشان
