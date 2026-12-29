@@ -18,11 +18,12 @@
 (منطق نقي ومختبر من غير شاشة)، والفورم بيعرض رسايله تحت الخانات.
 
 الشكل: نفس لغة باقي الشاشات — أخضر البنك والذهبي، حواف دائرية، حقول RTL،
-وقسم لكل مجموعة حقول في كارت فاتح. الفورم مضغوط عمدًا (720 عرض) عشان يبان
-مرتب على شاشة Citrix العادية (1024×768) من غير ما يحتاج تكبير.
+وقسم لكل مجموعة حقول في كارت فاتح. الفورم مضغوط عمدًا (480 عرض) عشان يبان
+نافذة صغيرة مرتبة في نص الشاشة على شاشة Citrix العادية (1024×768).
 """
 import datetime
 import decimal
+import os
 
 import customtkinter as ctk
 
@@ -34,30 +35,37 @@ from gui.constants import (
 )
 
 RADIUS_CARD = 12
-RADIUS_FIELD = 8
+RADIUS_FIELD = 7
 BORDER_SOFT = "#E2E8F0"
-BORDER_FIELD = "#CBD5E1"
+BORDER_FIELD = "#E2E8F0"
+CARD_BORDER = "#E7ECF3"
+FOOTER_LINE = "#EEF2F7"
 FIELD_BG = "#FFFFFF"
-SECTION_BG = "#F8FAFC"
+FORM_BG = "#FFFFFF"          # خلفية الفورم بيضا — الفصل بالخطوط الرشيقة بس
+SECTION_BG = "#FFFFFF"
+NOTE_BG = "#F6F8FB"         # شريط «السجل اللي اتحمّل» — أفتح درجة من الأبيض
 PLACEHOLDER = "#94A3B8"
 
-# مقاسات الفورم: مضبوطة على شاشة Citrix العادية (1024×768) — صغير ومرتب
-FORM_WIDTH = 720
-FORM_MIN_HEIGHT = 480
-FORM_MAX_HEIGHT = 710
-PAD_OUTER = 16
-CARD_PAD = 12
-GAP_X = 12
-ENTRY_HEIGHT = 30
-LABEL_SIZE = 10
-FIELD_SIZE = 12
-NAME_SIZE = 11
-ERROR_SIZE = 9
+# مقاسات الفورم: نافذة صغيرة في نص الشاشة (Citrix 1024×768 برضه)
+FORM_WIDTH = 480
+FORM_MIN_HEIGHT = 360
+FORM_MAX_HEIGHT = 640
+PAD_OUTER = 13
+GAP_X = 10
+ENTRY_HEIGHT = 26
+LABEL_SIZE = 9
+FIELD_SIZE = 10
+NAME_SIZE = 10
+ERROR_SIZE = 8
+LOGO_HEIGHT = 40            # لوجو بنك فيصل في الهيدر — بنسبة أبعاده زي ما هي
+
+# عرض الخانة في الشبكة (اتنين في السطر) — للرسايل اللي بتتلغي على سطرين
+CELL_WIDTH = (FORM_WIDTH - 2 * PAD_OUTER - GAP_X) // 2
 
 # اسم الشركة في سطر لوحده بالعرض الكامل — الأسماء الطويلة تبان كلها
 FULL_WIDTH_FIELDS = {"company_name"}
 # خانة قصيرة بعرض ثابت (كود الشركة) — مابتتمدش على عرض القسم
-NARROW_FIELDS = {"company_code": 190}
+NARROW_FIELDS = {"company_code": 170}
 
 # (المفتاح، العنوان زي ما محمد كتبه، النوع، مثال تحت الخانة)
 FIELD_SPECS = (
@@ -188,9 +196,9 @@ class CompanyForm(ctk.CTkToplevel):
         title = ADD_TITLE if mode == "add" else EDIT_TITLE
 
         self.title(title)
-        self.geometry(f"{FORM_WIDTH}x560")
-        self.minsize(640, FORM_MIN_HEIGHT)
-        self.configure(fg_color=CARD_BG)
+        self.geometry(f"{FORM_WIDTH}x480")
+        self.minsize(400, 320)
+        self.configure(fg_color=FORM_BG)
         try:
             self.transient(master)
             self.grab_set()
@@ -202,6 +210,7 @@ class CompanyForm(ctk.CTkToplevel):
         self._error_fields = set()
         self._build(title, dict(values or {}), note)
         self._fit_height()
+        self._center(master)
         self._focus_first()
 
     def _fit_height(self):
@@ -217,113 +226,176 @@ class CompanyForm(ctk.CTkToplevel):
         except Exception:
             pass
 
+    def _center(self, master):
+        """الفورم في نص الشاشة (أو نص نافذة البرنامج لو كانت مفتوحة)."""
+        try:
+            self.update_idletasks()
+            width = FORM_WIDTH
+            height = int(self.winfo_height() or self.winfo_reqheight())
+        except Exception:
+            return
+        try:
+            top = master.winfo_toplevel() if master is not None else None
+            if (top is not None and top is not self and top.winfo_viewable()
+                    and top.winfo_width() > 240 and top.winfo_height() > 240):
+                left = top.winfo_rootx() + max(0, (top.winfo_width() - width) // 2)
+                top_edge = top.winfo_rooty() + max(0, (top.winfo_height() - height) // 2)
+                self.geometry(f"{width}x{height}+{left}+{top_edge}")
+                return
+        except Exception:
+            pass
+        try:
+            left = max(0, (self.winfo_screenwidth() - width) // 2)
+            top_edge = max(0, (self.winfo_screenheight() - height) // 2)
+            self.geometry(f"{width}x{height}+{left}+{top_edge}")
+        except Exception:
+            pass
+
     # =========================================================
     # 🎨 البناء
     # =========================================================
     def _build(self, title, values, note):
-        ctk.CTkFrame(self, fg_color=self._accent, height=4, corner_radius=0).pack(fill="x")
+        ctk.CTkFrame(self, fg_color=self._accent, height=3, corner_radius=0).pack(fill="x")
 
         head = ctk.CTkFrame(self, fg_color="transparent")
-        head.pack(fill="x", padx=PAD_OUTER, pady=(10, 0))
-        head.grid_columnconfigure(0, weight=1)
+        head.pack(fill="x", padx=PAD_OUTER, pady=(7, 0))
 
-        # العنوان على اليمين، والشارة على شماله — شبكة مش pack عشان مايتداخلوش
-        ctk.CTkLabel(head, text=title, font=_font(16, "bold"),
-                     text_color=TEXT_DARK).grid(row=0, column=1, sticky="e")
+        # اللوجو على الشمال، والعنوان والشارة على اليمين — سطر واحد بنفس الارتفاع
+        self._build_logo(head)
+
+        ctk.CTkLabel(head, text=title, font=_font(15, "bold"),
+                     text_color=TEXT_DARK).pack(side="right")
 
         badge = "جديدة" if self.mode == "add" else "تعديل"
-        ctk.CTkLabel(head, text=badge, font=_font(10, "bold"),
+        ctk.CTkLabel(head, text=badge, font=_font(8, "bold"),
                      fg_color=self._accent, text_color=self._accent_text,
-                     corner_radius=999).grid(row=0, column=0, sticky="w",
-                                             ipadx=10, ipady=3)
+                     corner_radius=999).pack(side="right", padx=(0, 8), ipadx=7, ipady=2)
 
-        wrap = FORM_WIDTH - 2 * PAD_OUTER
+        wrap = FORM_WIDTH - 2 * PAD_OUTER - 14
         if note:
-            ctk.CTkLabel(self, text=f"السجل اللي اتحمّل: {note}", font=_font(10, "bold"),
-                         text_color=TEXT_MUTED, justify="right", wraplength=wrap - 20,
-                         anchor="e", fg_color=SECTION_BG, corner_radius=6
-                         ).pack(fill="x", padx=PAD_OUTER, pady=(6, 0), ipadx=10, ipady=4)
+            # ارتفاع الشريط محسوب على عدد سطور النص، عشان مايقصّش أول سطر
+            note_text = f"السجل اللي اتحمّل: {note}"
+            per_line = max(20, int(wrap / 4.6))
+            note_lines = max(1, min(4, -(-len(note_text) // per_line)))
+            ctk.CTkLabel(self, text=note_text, font=_font(9, "bold"),
+                         text_color=TEXT_MUTED, justify="right", wraplength=wrap,
+                         anchor="e", fg_color=NOTE_BG, corner_radius=7,
+                         height=note_lines * 16 + 10,
+                         ).pack(fill="x", padx=PAD_OUTER, pady=(5, 0), ipadx=8)
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
-        self.body.pack(fill="both", expand=True, padx=PAD_OUTER, pady=(6, 0))
+        self.body.pack(fill="both", expand=True, padx=PAD_OUTER, pady=(2, 0))
         self.body.grid_columnconfigure(0, weight=1)
 
         row = 0
         for section_title, fields in SECTIONS:
-            self._build_section(row, section_title, fields, values)
-            row += 1
+            row = self._build_section(row, section_title, fields, values)
 
         self.code_status_label = ctk.CTkLabel(self, text="", font=_font(LABEL_SIZE, "bold"),
                                               text_color=TEXT_MUTED, justify="right",
-                                              wraplength=wrap, anchor="e", height=12)
+                                              wraplength=wrap, anchor="e", height=11)
         self.code_status_label.pack(fill="x", padx=PAD_OUTER, pady=(2, 0))
 
-        self.message_label = ctk.CTkLabel(self, text="", font=_font(11, "bold"),
+        self.message_label = ctk.CTkLabel(self, text="", font=_font(ERROR_SIZE + 1, "bold"),
                                           text_color=ERROR_RED, justify="right",
-                                          wraplength=wrap, anchor="e", height=12)
+                                          wraplength=wrap, anchor="e", height=11)
         self.message_label.pack(fill="x", padx=PAD_OUTER, pady=(2, 0))
 
-        # خط فاصل رفيع قبل الزراير — الزراير بتبقى سطر لوحده مش جزء من الحقول
-        ctk.CTkFrame(self, fg_color=BORDER_SOFT, height=1).pack(
-            fill="x", padx=PAD_OUTER, pady=(6, 0))
+        # خط فاصل رفيع قبل الزراير — الزراير سطر لوحدها
+        ctk.CTkFrame(self, fg_color=FOOTER_LINE, height=1).pack(
+            fill="x", padx=PAD_OUTER, pady=(5, 0))
 
         actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(fill="x", padx=PAD_OUTER, pady=(7, 10))
+        actions.pack(fill="x", padx=PAD_OUTER, pady=(6, 9))
 
         self.save_button = ctk.CTkButton(
-            actions, text="حفظ", font=_font(12, "bold"),
+            actions, text="حفظ", font=_font(11, "bold"),
             fg_color=FIB_GREEN, hover_color=FIB_GREEN_DARK, text_color="#FFFFFF",
-            width=118, height=36, corner_radius=RADIUS_FIELD, command=self._save,
+            width=104, height=30, corner_radius=RADIUS_FIELD, command=self._save,
         )
         self.save_button.pack(side="right")
 
         self.cancel_button = ctk.CTkButton(
-            actions, text="إلغاء", font=_font(11, "bold"),
+            actions, text="إلغاء", font=_font(10, "bold"),
             fg_color=CARD_BG, hover_color="#F1F5F9", text_color=TEXT_MUTED,
             border_width=1, border_color=BORDER_FIELD,
-            width=88, height=36, corner_radius=RADIUS_FIELD, command=self.destroy,
+            width=78, height=30, corner_radius=RADIUS_FIELD, command=self.destroy,
         )
-        self.cancel_button.pack(side="right", padx=(0, 8))
+        self.cancel_button.pack(side="right", padx=(0, 7))
+
+    def _build_logo(self, master):
+        """لوجو بنك فيصل في الهيدر — نفس ملف التطبيق، بنسبة أبعاده زي ما هي."""
+        try:
+            from PIL import Image
+
+            from gui.constants import resource_path
+
+            path = resource_path("logo.png")
+            if not path or not os.path.exists(path):
+                return
+            image = Image.open(path)
+            ratio = image.width / float(image.height or 1)
+            width = max(1, int(round(LOGO_HEIGHT * ratio)))
+            self._logo_image = ctk.CTkImage(light_image=image, dark_image=image,
+                                            size=(width, LOGO_HEIGHT))
+            ctk.CTkLabel(master, text="", image=self._logo_image).pack(side="left")
+        except Exception:  # مفيش صورة أو مفيش Pillow — الفورم بيفتح عادي من غير لوجو
+            return
 
     def _build_section(self, row, title, fields, values):
-        """قسم: كارت فاتح بعنوان صغير على اليمين، وتحته حقوله اتنين في السطر."""
-        card = ctk.CTkFrame(self.body, fg_color=SECTION_BG, corner_radius=RADIUS_CARD,
-                            border_width=1, border_color=BORDER_SOFT)
-        card.grid(row=row, column=0, sticky="ew", pady=(0, 5))
+        """قسم: عنوان صغير على اليمين وخط رشيق على الشمال، وتحته حقوله اتنين في السطر."""
+        head = ctk.CTkFrame(self.body, fg_color="transparent")
+        head.grid(row=row, column=0, sticky="ew", pady=(6 if row else 2, 1))
 
-        header = ctk.CTkFrame(card, fg_color="transparent")
-        header.pack(fill="x", padx=CARD_PAD, pady=(6, 1))
-        # الشريط الصغير أول حاجة على اليمين، بعده العنوان، وبعده خط رفيع
-        ctk.CTkFrame(header, fg_color=self._accent, width=3, height=10,
-                     corner_radius=2).pack(side="right")
-        ctk.CTkLabel(header, text=title, font=_font(11, "bold"),
-                     text_color=FIB_GREEN).pack(side="right", padx=(6, 0))
-        ctk.CTkFrame(header, fg_color=BORDER_SOFT, height=1).pack(
-            side="right", fill="x", expand=True, padx=(8, 0), pady=5)
+        ctk.CTkFrame(head, fg_color=FOOTER_LINE, height=1).pack(
+            side="left", fill="x", expand=True, padx=(0, 8), pady=(6, 0))
+        ctk.CTkLabel(head, text=title, font=_font(LABEL_SIZE, "bold"),
+                     text_color=FIB_GREEN).pack(side="right", padx=(5, 0))
+        ctk.CTkFrame(head, fg_color=self._accent, width=3, height=9,
+                     corner_radius=1).pack(side="right")
 
-        grid = ctk.CTkFrame(card, fg_color="transparent")
-        grid.pack(fill="x", padx=CARD_PAD, pady=(0, 6))
+        grid = ctk.CTkFrame(self.body, fg_color="transparent")
+        grid.grid(row=row + 1, column=0, sticky="ew")
 
         columns = 2 if len(fields) > 1 else 1
         for index in range(columns):
             grid.grid_columnconfigure(index, weight=1, uniform="fields")
 
-        # RTL: أول حقل في القسم على اليمين، والحقل العريض (اسم الشركة) بياخد سطر لوحده
-        line = 0
-        column = columns - 1
+        # RTL: أول حقل في السطر على اليمين، واسم الشركة بياخد سطر لوحده بالعرض الكامل
+        rows = []
+        current = []
         for field in fields:
             if field in FULL_WIDTH_FIELDS and columns > 1:
-                if column != columns - 1:
-                    line += 1
-                self._build_field(grid, line, 0, field, values.get(field, ""), span=columns)
-                line += 1
-                column = columns - 1
+                if current:
+                    rows.append(current)
+                    current = []
+                rows.append([field])
                 continue
-            self._build_field(grid, line, column, field, values.get(field, ""))
-            column -= 1
-            if column < 0:
-                column = columns - 1
-                line += 1
+            current.append(field)
+            if len(current) == columns:
+                rows.append(current)
+                current = []
+        if current:
+            rows.append(current)
+
+        for index, row_fields in enumerate(rows):
+            top = index * 2
+            if len(row_fields) == 1 and row_fields[0] in FULL_WIDTH_FIELDS:
+                self._build_field(grid, top, 0, row_fields[0],
+                                  values.get(row_fields[0], ""), span=columns)
+            else:
+                for position, field in enumerate(row_fields):
+                    self._build_field(grid, top, columns - 1 - position, field,
+                                      values.get(field, ""))
+
+            # سطر واحد لرسالة الخطأ تحت السطر كله: بياخد العرض كامل، مكانه محجوز
+            error = ctk.CTkLabel(grid, text="", font=_font(ERROR_SIZE, "bold"), height=10,
+                                 wraplength=FORM_WIDTH - 2 * PAD_OUTER - 6,
+                                 text_color=ERROR_RED, anchor="ne", justify="right")
+            error.grid(row=top + 1, column=0, columnspan=columns, sticky="ew", pady=(0, 1))
+            for field in row_fields:
+                self.error_labels[field] = error
+        return row + 2
 
     def _build_field(self, grid, row, column, field, value, span=1):
         label = FIELD_LABELS[field]
@@ -337,9 +409,9 @@ class CompanyForm(ctk.CTkToplevel):
 
         cell = ctk.CTkFrame(grid, fg_color="transparent")
         cell.grid(row=row, column=column, columnspan=span, sticky="ew",
-                  pady=(3, 0), padx=padx)
+                  pady=(2, 0), padx=padx)
 
-        ctk.CTkLabel(cell, text=label, font=_font(LABEL_SIZE, "bold"), height=14,
+        ctk.CTkLabel(cell, text=label, font=_font(LABEL_SIZE, "bold"), height=12,
                      text_color=TEXT_MUTED, anchor="e").pack(fill="x")
 
         size = NAME_SIZE if field in FULL_WIDTH_FIELDS else FIELD_SIZE
@@ -362,11 +434,6 @@ class CompanyForm(ctk.CTkToplevel):
         if field == "company_code" and self.mode == "add":
             entry.bind("<FocusOut>", lambda _event: self._check_code())
         self.entries[field] = entry
-
-        error = ctk.CTkLabel(cell, text="", font=_font(ERROR_SIZE, "bold"), height=11,
-                             text_color=ERROR_RED, anchor="e")
-        error.pack(fill="x")
-        self.error_labels[field] = error
         self._field_kinds = getattr(self, "_field_kinds", {})
         self._field_kinds[field] = kind
 
@@ -460,14 +527,16 @@ class CompanyForm(ctk.CTkToplevel):
                 if field in self.entries and self.entries[field].get() == value}
 
     def show_errors(self, errors):
-        """رسالة تحت كل خانة غلط، وحدود الخانة حمراء."""
+        """رسالة تحت كل سطر، وحدود الخانات الغلط حمراء — من غير ما الشكل يتزحزح."""
         self._error_fields = set(errors)
+        grouped = {}
         for field, label in self.error_labels.items():
+            grouped.setdefault(label, []).append(errors.get(field, ""))
+        for label, messages in grouped.items():
+            label.configure(text="  ·  ".join(message for message in messages if message))
+        for field, entry in self.entries.items():
             message = errors.get(field, "")
-            label.configure(text=message)
-            entry = self.entries.get(field)
-            if entry is not None:
-                entry.configure(border_color=ERROR_RED if message else BORDER_FIELD)
+            entry.configure(border_color=ERROR_RED if message else BORDER_FIELD)
         if errors:
             first = next(iter(errors))
             entry = self.entries.get(first)
