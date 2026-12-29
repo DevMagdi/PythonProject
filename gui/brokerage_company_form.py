@@ -134,23 +134,6 @@ def _window_alive(window):
         return False
 
 
-def _root_viewable(window):
-    """نافذة البرنامج ظاهرة؟ في الاختبارات بتبقى مخفية — ساعتها مابنلمسش الأيقونة خالص."""
-    try:
-        root = window._root()
-    except Exception:
-        try:
-            root = window.winfo_toplevel()
-        except Exception:
-            return False
-    if root is None:
-        return False
-    try:
-        return bool(root.winfo_exists()) and bool(root.winfo_viewable())
-    except Exception:
-        return False
-
-
 def icon_photos(window):
     """
     صور أيقونة النافذة (32 و16) من ``logo.png`` عن طريق PIL.
@@ -198,7 +181,7 @@ def apply_window_icon(window, as_default=False):
     النداء بيتم على نافذة موجودة وظاهرة بس — أي نداء على نافذة اتقفلت أو
     لسه ماظهرتش بيرمي في نص الهدم.
     """
-    if not _window_alive(window) or not _root_viewable(window):
+    if not _window_alive(window):
         return
     photos = icon_photos(window)
     if not photos:
@@ -465,10 +448,12 @@ class CompanyForm(ctk.CTkToplevel):
             except Exception:
                 pass
 
-    def _on_window_map(self, _event=None):
+    def _on_window_map(self, event=None):
         """أول ما النافذة تبان: الأيقونة، وبعد تمريرة CTk مرة كمان."""
-        if not _root_viewable(self):
-            return  # نافذة البرنامج مخفية (اختبار) — مفيش أي لمس للأيقونة
+        if event is not None and getattr(event, "widget", None) is not self:
+            return  # <Map> بيوصل كمان من كل ويدجت جوه النافذة — بناخد النافذة بس
+        if not _window_alive(self):
+            return  # النافذة نفسها لسه مش ظاهرة (اختبار) — مفيش أي لمس للأيقونة
         self._apply_window_icon()
         if self._icon_reapplied:
             return
@@ -768,7 +753,7 @@ class CompanyLookup(ctk.CTkToplevel):
 
         self.title(EDIT_TITLE)
         try:
-            self.bind("<Map>", lambda _event: apply_window_icon(self, as_default=True), add="+")
+            self.bind("<Map>", self._on_lookup_map, add="+")
         except Exception:
             pass
         self.geometry("520x330")
@@ -785,6 +770,12 @@ class CompanyLookup(ctk.CTkToplevel):
             self.code_entry.focus_set()
         except Exception:
             pass
+
+    def _on_lookup_map(self, event=None):
+        """أيقونة نافذة البحث أول ما تبان — من غير ما ناخد <Map> بتاع الويدجتس جواها."""
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        apply_window_icon(self)
 
     def _build(self):
         ctk.CTkFrame(self, fg_color=FIB_GOLD, height=5, corner_radius=0).pack(fill="x")
