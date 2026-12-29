@@ -8,7 +8,7 @@
      بـLEFT JOIN على NSHR، وأعمدة العرض INCLUDE.
   3. FSPCOMPM — ملف الملفات: مفتاح على كود الملف (PCODE) واسمه INCLUDE، عشان
      التحقق من كود الملف واسمه يبقى seek صغير.
-  4. tbl_companiesTransactionsHistory — جدول السجل اللي الحفظ بيكتب فيه: مفتاح
+  4. tbl_companiestransactionsHistory — جدول السجل اللي الحفظ بيكتب فيه: مفتاح
      على الخمسة مفاتيح + NDATE + NSEQ، عشان قفل MAX+1 وقت الحفظ يبقى على مدى
      صغير بدل ما يبقى على الجدول كله (القسم 4 تحت).
 
@@ -226,7 +226,7 @@ DEALLOCATE plan_cursor;
 
 
 /* ------------------------------------------------------------------
-   4) جدول السجل tbl_companiesTransactionsHistory: فهرس مسار الحفظ
+   4) جدول السجل tbl_companiestransactionsHistory: فهرس مسار الحفظ
 
    الحفظ بياخد رقم النمارة بـ MAX(NSEQ) + 1 لنفس المفتاح ونفس اليوم، والقفل
    (UPDLOCK, HOLDLOCK في screen_queries.securities_next_serial_query) بيغطي
@@ -246,7 +246,7 @@ DEALLOCATE plan_cursor;
    نفس الحرّاس بتوع القسم اللي فوق: الأعمدة لازم تكون موجودة، ومش نوع max،
    ومجموع طول المفتاح في حدود 900 بايت.
 ------------------------------------------------------------------ */
-DECLARE @hist_table sysname = N'tbl_companiesTransactionsHistory';
+DECLARE @hist_table sysname = N'tbl_companiestransactionsHistory';
 DECLARE @hist_index sysname = N'IX_SecuritiesHistory_Key_Date_Serial';
 DECLARE @hist_keys nvarchar(300) = N'NBR, NCLNT, NDOC, NCOM, NCUR, NDATE, NSEQ';
 DECLARE @hist_object_id int = OBJECT_ID(N'dbo.' + @hist_table);

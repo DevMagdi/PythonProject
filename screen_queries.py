@@ -698,11 +698,12 @@ def securities_client_numbers_by_name(name, branch_code):
 # =========================================================
 # ✍️ تسجيل حركة (إضافة / خصم) — رصيد الأسهم وسجل الحركات
 # =========================================================
-# أسماء الجدولين زي ما محمد كتبهم في النص التاني (الشكل المصحّح: «comapnies» في
-# الأول كانت غلطة كتابة). الجدولين دول بتاعين البرنامج مش مستوردين، فمفيش بادئة
-# TBL_ — زي tbl_brokerageCompanies.
-SECURITIES_BALANCE_TABLE = "tbl_companiesTransactionsUpdate"
-SECURITIES_HISTORY_TABLE = "tbl_companiesTransactionsHistory"
+# أسماء الجدولين زي ما محمد كتبهم بالحرف في آخر تصحيح (٢٩ ديسمبر)، بما فيها
+# حرف الـt الصغير في «transaction» و«transactions»: tbl_companiestransactionUpdate
+# وtbl_companiestransactionsHistory. الجدولين دول بتاعين البرنامج مش مستوردين،
+# فمفيش بادئة TBL_.
+SECURITIES_BALANCE_TABLE = "tbl_companiestransactionUpdate"
+SECURITIES_HISTORY_TABLE = "tbl_companiestransactionsHistory"
 
 # أعمدة جدول الرصيد. اللي محمد سمّاه بالنص: FSHR (رصيد الأسهم). مفاتيح الفلترة
 # اللي قال عليها (الفرع والحساب والملف والشركة والعملة) بنفس أسماء جدول الحركة،

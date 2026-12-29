@@ -192,15 +192,15 @@ GO
    وINSERT على جدول السجل، من غير DELETE ومن غير DDL. الأسماء زي
    screen_queries.SECURITIES_BALANCE_TABLE وSECURITIES_HISTORY_TABLE.
 */
-IF OBJECT_ID(N'dbo.tbl_companiesTransactionsUpdate') IS NOT NULL
-    GRANT SELECT, UPDATE ON dbo.tbl_companiesTransactionsUpdate TO FGS_RUNTIME;
+IF OBJECT_ID(N'dbo.tbl_companiestransactionUpdate') IS NOT NULL
+    GRANT SELECT, UPDATE ON dbo.tbl_companiestransactionUpdate TO FGS_RUNTIME;
 ELSE
-    PRINT N'تحذير: جدول tbl_companiesTransactionsUpdate مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+    PRINT N'تحذير: جدول tbl_companiestransactionUpdate مش موجود — راجع اسمه مع العميل قبل الشاشة.';
 GO
-IF OBJECT_ID(N'dbo.tbl_companiesTransactionsHistory') IS NOT NULL
-    GRANT SELECT, INSERT ON dbo.tbl_companiesTransactionsHistory TO FGS_RUNTIME;
+IF OBJECT_ID(N'dbo.tbl_companiestransactionsHistory') IS NOT NULL
+    GRANT SELECT, INSERT ON dbo.tbl_companiestransactionsHistory TO FGS_RUNTIME;
 ELSE
-    PRINT N'تحذير: جدول tbl_companiesTransactionsHistory مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+    PRINT N'تحذير: جدول tbl_companiestransactionsHistory مش موجود — راجع اسمه مع العميل قبل الشاشة.';
 GO
 
 /* ---------------------------------------------------------------
