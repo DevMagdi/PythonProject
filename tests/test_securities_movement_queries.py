@@ -252,22 +252,32 @@ def test_the_duplicate_day_query_counts_the_file_alone_and_outside_the_cap():
     التكرار بيتحسب باستعلام لوحده على الملف، مش من صفوف الشاشة المسقّفة ولا من
     الفلتر الحالي على الحساب والشركة والعملة.
     """
-    sql, params = screen_queries.securities_duplicate_day_query("55")
+    sql, params = screen_queries.securities_duplicate_day_query("55", "001")
     upper = sql.upper()
 
     assert "GROUP BY" in upper and "HAVING COUNT(*) > 1" in upper
     assert "[NFILE] IN (:FILE_0, :FILE_1, :FILE_2, :FILE_3)" in upper
     assert "TOP (" not in upper and " TOP " not in upper
+    # الفرع شرط أساسي: رقم الملف مربوط بالفرع، والفهرس بيبدأ بـNBR
+    assert "[NBR] IN (:BRANCH_0, :BRANCH_1, :BRANCH_2)" in upper
     # مفيش فلتر حساب/شركة/عملة جوه عدّ التكرار
-    for column in ("NCLNT", "NCOMP", "NCUR", "NBR"):
+    for column in ("NCLNT", "NCOMP", "NCUR"):
         assert column not in upper, column
     assert params["file_0"] == "55"
+    assert params["branch_0"] == "001"
 
 
 def test_the_duplicate_day_query_binds_the_file_code():
-    sql, params = screen_queries.securities_duplicate_day_query(PAYLOAD)
+    sql, params = screen_queries.securities_duplicate_day_query(PAYLOAD, PAYLOAD)
     assert PAYLOAD not in sql
     assert PAYLOAD in params.values()
+
+
+def test_the_duplicate_day_query_degrades_instead_of_failing_on_a_bad_date():
+    """TRY_CAST مش CAST: تاريخ مش قابل للتحويل مايوقّعش البحث كله."""
+    sql, _params = screen_queries.securities_duplicate_day_query("55", "001")
+    assert "TRY_CAST" in sql.upper()
+    assert " CAST(" not in sql.upper().replace("TRY_CAST(", "")
 
 
 def test_the_duplicate_day_key_reads_the_day_not_the_whole_value():
@@ -344,18 +354,29 @@ def test_a_typed_value_counts_as_a_number_only_when_it_is_one(typed, expected):
 
 def test_a_typed_name_is_resolved_through_the_customer_search_path():
     """
-    الاسم بيتحوّل لرقم من TBL_Search_Names زي شاشة «بحث عن عميل»، ومقيّد بالفرع.
+    الاسم بيتحوّل لأرقام من TBL_Search_Names زي شاشة «بحث عن عميل»، ومقيّد
+    بالفرع، وبيرجّع كل المطابقين (مش أول واحد) عشان الشاشة توقف لو أكتر من واحد.
     """
-    sql, params = screen_queries.securities_client_number_by_name("محمد مجدي", "001")
+    sql, params = screen_queries.securities_client_numbers_by_name("محمد مجدي", "001")
     upper = sql.upper()
 
     assert "TBL_SEARCH_NAMES" in upper and "TBL_CLIENT_NAME" in upper
     assert "BNAME_SHRINK LIKE :NAME_SHRUNK" in upper
     assert "ORIG.BBR IN (:BRANCH_0, :BRANCH_1, :BRANCH_2)" in upper
-    assert "TOP 1" in upper
+    assert "SELECT DISTINCT" in upper
+    assert "TOP 1 " not in upper
     assert params["name_shrunk"].startswith("محمد")
     assert params["name_spaced"].startswith("%")
     assert params["branch_0"] == "001"
+
+
+def test_the_like_wildcards_in_the_typed_name_are_escaped():
+    """اللي بيكتب % أو _ في الاسم مش بيوسّع البحث ولا بيلغيه."""
+    _sql, params = screen_queries.securities_client_numbers_by_name("محمد % _", "001")
+
+    assert "\\%" in params["name_shrunk"]
+    assert "\\_" in params["name_shrunk"]
+    assert "ESCAPE" in screen_queries.securities_client_numbers_by_name("x", "001")[0].upper()
 
 
 def test_the_name_patterns_normalize_the_letters_like_the_customer_screen():
@@ -366,7 +387,7 @@ def test_the_name_patterns_normalize_the_letters_like_the_customer_screen():
 
 
 def test_the_name_is_bound_and_never_pasted_into_the_sql():
-    sql, params = screen_queries.securities_client_number_by_name(PAYLOAD, "001")
+    sql, params = screen_queries.securities_client_numbers_by_name(PAYLOAD, "001")
     assert PAYLOAD not in sql
     assert "OR 1=1" not in sql
     # الاسم بيتقص منه المسافات قبل ما يتحوّل لصيغة البحث، فبنقارن بالشكل الملزوق

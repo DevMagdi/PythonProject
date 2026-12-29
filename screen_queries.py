@@ -548,30 +548,53 @@ def securities_row_note(has_update, duplicated):
     return " · ".join(notes) or "—"
 
 
-def securities_duplicate_day_query(file_no):
+def securities_duplicate_day_query(file_no, branch_code):
     """
-    أيام الملف اللي اتسجلت فيها حركة أكتر من مرة — للملف اللي المستخدم كتبه.
+    أيام الملف اللي اتسجلت فيها حركة أكتر من مرة — للملف في الفرع اللي اتختار.
 
     الاستعلام ده مستقل عن استعلام الحركة: الحركة نفسها مسقّفة (أول 5000 صف)
     وفيها فلتر على الشركة والعملة والحساب، فالتكرار اللي بره الفلتر أو بعد
     السقف كان هيضيع. هنا التجميع على يوم الحركة للملف لوحده، والنتيجة صفوف
     قليلة (يوم لكل تكرار) مش محتاجة سقف.
 
-    ``CAST AS date`` بتخلّي التجميع على اليوم سواء العمود تاريخ أو فيه وقت،
-    و``CONVERT(..., 112)`` بيرجّعه YYYYMMDD زي ``securities_day_key``.
+    الفرع شرط أساسي:
+    - رقم الملف في البرنامج مربوط بالفرع (زي رقم العميل)، ومفيش داعي نعدّ تكرار
+      ملف فرع تاني — نفس عيب ١٦ ديسمبر اللي طلع عميل فرع تاني في الكشف.
+    - ``IX_SecuritiesMovement`` بيبدأ بـNBR، فشرط على الملف لوحده مش seek: بيبقى
+      مسح لجدول الحركة كل مرة. مع NBR الأول بيبقى seek صغير.
+
+    الشركة والعملة والحساب مش في الشرط عن قصد: التكرار بتاع الملف مش بتاع حد
+    فيهم. و``TRY_CAST`` بدل ``CAST`` عشان لو NDATE مش قابل للتحويل في لغة
+    الجلسة، الاستعلام يرجع فاضي بدل ما يوقّع البحث كله.
     """
     movement = SECURITIES_MOVEMENT_COLUMNS
-    day_expression = f"CONVERT(char(8), CAST({quote_identifier(movement['date'])} AS date), 112)"
+    day_expression = (
+        f"CONVERT(char(8), TRY_CAST({quote_identifier(movement['date'])} AS date), 112)"
+    )
     sql = f"""
         SELECT {day_expression} AS day_key, COUNT(*) AS movements
         FROM {safe_table(SECURITIES_MOVEMENT_TABLE)}
-        WHERE {quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+        WHERE {quote_identifier(movement["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
         GROUP BY {day_expression}
         HAVING COUNT(*) > 1
     """
-    params = _variant_params(
-        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS)
+    params = {}
+    params.update(_variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code), BRANCH_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS))
     return sql, params
+
+
+def _escape_like(text):
+    r"""
+    تحويل محارف LIKE الخاصة لمعنى حرفي.
+
+    اللي بيكتب اسم فيه % أو _ كان بيغيّر شكل البحث (% = أي حاجة)، فبيتكتب
+    قبلها \ والاستعلام بيقول ESCAPE '\'.
+    """
+    return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def name_search_patterns(name):
@@ -580,13 +603,14 @@ def name_search_patterns(name):
 
     المستخدم بيكتب الاسم بمسافات أو ملزوق، والهمزات والياء والتاء المربوطة
     بتتكتب بأشكال مختلفة في الداتابيز، فبندوّر بصيغة ملزوقة (BNAME_SHRINK) وصيغة
-    بالكلمات المتباعدة، وكل حرف بيتكتب بـ[] على أشكاله.
+    بالكلمات المتباعدة، وكل حرف بيتكتب بـ[] على أشكاله. محارف LIKE الخاصة
+    (% و_) بتتهرّب الأول عشان تتعامل كحروف مش كأوامر بحث.
     """
     clean = " ".join(str(name or "").split())
     if not clean:
         return None, None
-    spaced = clean.replace(" ", "%")
-    shrunk = clean.replace(" ", "")
+    spaced = "%".join(_escape_like(word) for word in clean.split(" "))
+    shrunk = _escape_like(clean.replace(" ", ""))
 
     def normalize(text):
         for pattern, replacement in (
@@ -602,24 +626,27 @@ def name_search_patterns(name):
     return normalize(shrunk), normalize(spaced)
 
 
-def securities_client_number_by_name(name, branch_code):
+def securities_client_numbers_by_name(name, branch_code):
     """
-    رقم العميل من الاسم — نفس مسار شاشة «بحث عن عميل».
+    أرقام العملاء المطابقة للاسم — نفس مسار شاشة «بحث عن عميل».
 
     المدخل في خانة «اسم الحساب» ممكن يكون رقم (بيتبعت زي ما هو) أو اسم. الاسم
-    بيتحوّل لرقم من ``TBL_Search_Names`` (العمود الملزوق اللي الشاشة بتدور فيه)
-    مربوط بـ``TBL_client_name``، ومقيّد بالفرع اللي المستخدم اختاره — عشان اسم
-    متكرر في فرعين مايجيبش عميل فرع تاني.
+    بيتحوّل لأرقام من ``TBL_Search_Names`` (العمود الملزوق اللي الشاشة بتدور
+    فيه) مربوط بـ``TBL_client_name``، ومقيّد بالفرع اللي المستخدم اختاره — عشان
+    اسم متكرر في فرعين مايجيبش عميل فرع تاني.
 
-    بيرجع (sql, params)؛ الشاشة بتاخد أول صف (TOP 1) وبتعرض الرقم اللي اتحل له.
+    بيرجّع كل الأرقام المطابقة مش أول واحد بس: الشاشة لو لقيت أكتر من عميل
+    بتوقف وتقول الأرقام بدل ما تختار واحد من دماغها. ``DISTINCT`` عشان العميل
+    الواحد ممكن يكون له أكتر من صف في جدول البحث.
     """
     shrunk, spaced = name_search_patterns(name)
     sql = f"""
-        SELECT TOP 1 orig.BCLNT AS client_no, orig.BNAME AS client_name
+        SELECT DISTINCT TOP 20 orig.BCLNT AS client_no
         FROM [dbo].[TBL_Search_Names] AS search
         INNER JOIN [dbo].[TBL_client_name] AS orig
             ON search.BCLNT = orig.BCLNT
-        WHERE (search.BNAME_SHRINK LIKE :name_shrunk OR search.BNAME_SHRINK LIKE :name_spaced)
+        WHERE (search.BNAME_SHRINK LIKE :name_shrunk ESCAPE '\\'
+               OR search.BNAME_SHRINK LIKE :name_spaced ESCAPE '\\')
           AND orig.BBR IN (:branch_0, :branch_1, :branch_2)
         ORDER BY orig.BCLNT
     """

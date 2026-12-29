@@ -245,7 +245,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 client_name = statement_balance.CLIENT_UNKNOWN
 
             file_name = self._file_name_of(engine, file_no)
-            duplicated_days = self._duplicate_days(engine, file_no)
+            duplicated_days = self._duplicate_days(engine, file_no, branch_code)
 
             sql, params = screen_queries.securities_movement_rows(
                 branch_code, client_no, file_no, company_code, currency_code
@@ -270,22 +270,32 @@ class SecuritiesMovementPage(BaseInquiryPage):
         if digits:
             return digits
 
-        sql, params = screen_queries.securities_client_number_by_name(account, branch_code)
+        sql, params = screen_queries.securities_client_numbers_by_name(account, branch_code)
         frame = query_cap.read_sql(text(sql), engine, params=params)
-        if frame is None or frame.empty:
+        numbers = []
+        if frame is not None and not frame.empty:
+            for value in frame["client_no"].tolist():
+                number = screen_queries.normalize_number_text(value) or str(value).strip()
+                if number and number not in numbers:
+                    numbers.append(number)
+        if not numbers:
             raise ValueError(
                 "مفيش عميل بالاسم ده في الفرع المحدد — اكتب رقم الحساب أو راجع الفرع"
             )
-        return screen_queries.normalize_number_text(frame["client_no"].tolist()[0]) or str(
-            frame["client_no"].tolist()[0]).strip()
+        if len(numbers) > 1:
+            # مفيش اختيار من دماغنا: الاسم المطابق لأكتر من عميل بيرجع للموظف
+            raise ValueError(
+                "الاسم مطابق لأكتر من عميل: " + "، ".join(numbers) + " — اكتب رقم الحساب"
+            )
+        return numbers[0]
 
-    def _duplicate_days(self, engine, file_no):
+    def _duplicate_days(self, engine, file_no, branch_code):
         """
         أيام الملف اللي اتسجلت فيها حركة أكتر من مرة — استعلام صغير على الملف
-        لوحده، مش محسوب من الصفحة المسقّفة ولا من صفوف الفلتر الحالي.
+        في الفرع لوحده، مش محسوب من الصفحة المسقّفة ولا من صفوف الفلتر الحالي.
         """
         try:
-            sql, params = screen_queries.securities_duplicate_day_query(file_no)
+            sql, params = screen_queries.securities_duplicate_day_query(file_no, branch_code)
             frame = query_cap.read_sql(text(sql), engine, params=params)
         except Exception as exc:  # noqa: BLE001 - العلامة مش شرط لعرض الحركة
             logging.warning("تعذر حساب تكرار الملف %s: %s", file_no, exc)

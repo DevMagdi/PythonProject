@@ -82,11 +82,13 @@ CANCELLED = pd.DataFrame([{"EBNAME": "ورثة أحمد سمير", "EBADRS1": No
 class FakeReader:
     """بديل query_cap.read_sql: بيرد على العملات والبيانات الأساسية والملف والحركة."""
 
-    def __init__(self, cancelled_name=False, fail_file_lookup=False, duplicate_days=("20261201",)):
+    def __init__(self, cancelled_name=False, fail_file_lookup=False,
+                 duplicate_days=("20261201",), ambiguous_name=False):
         self.calls = []
         self.cancelled_name = cancelled_name
         self.fail_file_lookup = fail_file_lookup
         self.duplicate_days = tuple(duplicate_days)
+        self.ambiguous_name = ambiguous_name
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
         statement = str(sql)
@@ -102,10 +104,10 @@ class FakeReader:
         if "tbl_search_names" in low:
             wanted = str(params.get("name_shrunk") or "")
             if not wanted.startswith("محمد"):
-                return CLIENTS.iloc[0:0].rename(
-                    columns={"BCLNT": "client_no", "BNAME": "client_name"})
-            return CLIENTS.rename(
-                columns={"BCLNT": "client_no", "BNAME": "client_name"}).reset_index(drop=True)
+                return pd.DataFrame({"client_no": []})
+            if self.ambiguous_name:
+                return pd.DataFrame({"client_no": ["1001", "2002"]})
+            return CLIENTS.rename(columns={"BCLNT": "client_no"}).reset_index(drop=True)
 
         # المسار المشترك للأسماء: المركزي، بعدين جدول الفرع، بعدين الملغاة
         if "tbl_client_name" in low:
@@ -365,6 +367,8 @@ def test_the_duplicate_flag_comes_from_its_own_query_not_from_the_shown_rows(pag
     assert len(calls) == 1
     _statement, params = calls[0]
     assert params["file_0"] == "55"
+    # والفرع شرط في عدّ التكرار كمان: رقم الملف مربوط بالفرع
+    assert params["branch_0"] == "001"
     assert "20261201" in page._duplicated_days
     assert "تكرر" in page.movement_table.rows[0]["note"]
 
@@ -441,6 +445,41 @@ def test_a_failed_file_lookup_is_not_reported_as_not_registered(monkeypatch, rea
             assert widget._file_name == "تعذر جلب اسم الملف"
             # والحركة نفسها بتتعرض برضه
             assert widget.movement_table.rows
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_a_name_matching_more_than_one_client_stops_and_lists_the_numbers(monkeypatch, reader):
+    """مفيش اختيار أول عميل من دماغنا: الشاشة بتوقف وتقول الأرقام."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+    reader.ambiguous_name = True
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget, account="محمد مجدي")
+            root.update()
+
+            assert widget.reader.movement_calls() == []
+            assert widget._client_no == "—"
+            shown = " ".join(
+                str(child.cget("text")) for child in widget.results_scroll.winfo_children()
+                if hasattr(child, "cget")
+            )
+            assert "أكتر من عميل" in shown
+            assert "1001" in shown and "2002" in shown
     finally:
         if root is not None:
             try:
