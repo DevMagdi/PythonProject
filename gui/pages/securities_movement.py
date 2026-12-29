@@ -120,6 +120,10 @@ class SecuritiesMovementPage(BaseInquiryPage):
     LOADING_TEXT = "جاري البحث في قاعدة البيانات…"
     START_HINT = ("اكتب رقم الملف واسم الحساب وكود الشركة، واختار العملة والفرع، "
                   "وبعدين اضغط بحث")
+    CLIENT_MISSING = "مش موجود في البيانات الأساسية"
+    CLIENT_FAILED = "تعذر الجلب"
+    COMPANY_MISSING = "مش موجودة في جدول الشركات"
+    COMPANY_FAILED = "تعذر الجلب"
     # أعمدة الجدول في مكان واحد: الجدول بيتبني بيها، والـDataFrame الفاضي وقت
     # الانتظار بيتعمل بنفس المفاتيح، فمفيش قايمة أعمدة تانية تتفرّع عنها.
     MOVEMENT_COLUMNS = (
@@ -150,6 +154,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._more = False
         self._duplicated_days = set()
         self._key_context = None
+        self._log_lines = []
         self._build_movement_bar()
         self._show_start_hint()
         # الاسم -> الكود، من نفس القائمة اللي في القائمة: مفيش استعلام وقت البحث
@@ -357,8 +362,13 @@ class SecuritiesMovementPage(BaseInquiryPage):
             messagebox.showerror("خطأ", "برجاء اختيار عملة صحيحة")
             return
 
-        # جدول الفرع اللي فيه البيانات الأساسية للعملاء — زي باقي الشاشات
-        table_name = getattr(self.app, "branch_table_mapping", {}).get(str(branch_code).strip())
+        # جدول الفرع اللي فيه البيانات الأساسية للعملاء — زي باقي الشاشات.
+        # كود الفرع جاي من قائمة الفروع كنص، ولو العمود رقمي فيه NULL بيكوّن
+        # float في باندس فيطلع «32.0» بدل «32»؛ التطبيع ده بيرجّعه «32» عشان
+        # شرط BBR يطابق صف العميل بدل ما البحث يرجع فاضي من غير أي خطأ.
+        branch_code = self._normalize_branch_code(branch_code)
+        mapping = getattr(self.app, "branch_table_mapping", {}) or {}
+        table_name = mapping.get(str(branch_code).strip())
         if not table_name:
             messagebox.showerror("خطأ", f"لا يوجد جدول مربوط بالفرع (BranchCode={branch_code})")
             return
@@ -382,39 +392,84 @@ class SecuritiesMovementPage(BaseInquiryPage):
             if not engine:
                 raise Exception(DB_UNAVAILABLE_MESSAGE)
 
-            # خانة «اسم الحساب» ممكن تكون رقم أو اسم: الاسم بيتحوّل لرقم الأول
-            client_no = self._resolve_account(engine, account, branch_code)
-
-            def read_named(sql_text, params):
-                return query_cap.read_sql(text(sql_text), engine, params=params)
-
-            # اسم العميل: البيانات الأساسية بالفرع، وبعدها الملغاة بعلامتها —
-            # نفس المسار المشترك اللي كل الشاشات بتستخدمه.
-            try:
-                client_name = statement_balance.client_display_name(
-                    read_named, table_name, client_no, str(branch_code).strip(),
-                    fix=self.fix_arabic_name,
-                    client_variants=statement_balance.client_number_variants(client_no),
-                    branch_variants=statement_balance.branch_number_variants(branch_code),
-                )
-            except Exception as cl_err:
-                logging.warning("تعذر جلب اسم العميل: %s", cl_err)
-                client_name = statement_balance.CLIENT_UNKNOWN
-
-            # القائمة من سجل الحركات، والتكرار من نفس الجدول: مفيش جدول
-            # حركة مستورد ولا جدول ملفات في قاعدة البنك.
-            duplicated_days = self._duplicate_days(engine, file_no, branch_code)
-            sql, params = screen_queries.securities_movement_rows(
-                branch_code, client_no, file_no, company_code, currency_code
+            # كل خطوة بتتسجل بقيمها ونتيجتها: ده اللي بيتقرا في
+            # FIB_ETL_logs_<user>.log لما العميل يقول «مفيش حاجة ظاهرة».
+            self._log_step(
+                "بداية البحث",
+                f"فرع={branch_code} جدول الفرع={table_name} حساب={account} "
+                f"ملف={file_no} شركة={company_code} عملة={currency_code}",
             )
-            df = query_cap.read_sql(text(sql), engine, params=params)
-            # علامة «فيه أكتر» بتتقرأ بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
-            more = query_cap.LAST_RESULT_MORE["more"]
+
+            # خانة «اسم الحساب» ممكن تكون رقم أو اسم: الاسم بيتحوّل لرقم الأول
+            try:
+                client_no = self._resolve_account(engine, account, branch_code)
+                self._log_step("رقم العميل", f"اتحدد={client_no}")
+            except ValueError as resolve_error:
+                client_no = ""
+                self._log_step("رقم العميل", f"مش موجود: {resolve_error}")
+
+            client_name = self.CLIENT_MISSING
+            if client_no:
+                def read_named(sql_text, params):
+                    return query_cap.read_sql(text(sql_text), engine, params=params)
+
+                # اسم العميل: البيانات الأساسية بالفرع، وبعدها الملغاة بعلامتها —
+                # نفس المسار المشترك اللي كل الشاشات بتستخدمه.
+                try:
+                    found = statement_balance.client_display_name(
+                        read_named, table_name, client_no, str(branch_code).strip(),
+                        fix=self.fix_arabic_name,
+                        client_variants=statement_balance.client_number_variants(client_no),
+                        branch_variants=statement_balance.branch_number_variants(branch_code),
+                    )
+                except Exception as cl_err:
+                    logging.warning("تعذر جلب اسم العميل: %s", cl_err)
+                    found = self.CLIENT_FAILED
+                if found in ("", None, statement_balance.CLIENT_UNKNOWN):
+                    client_name = self.CLIENT_MISSING
+                elif found == statement_balance.CLIENT_NAME_TIMEOUT:
+                    client_name = self.CLIENT_FAILED
+                else:
+                    client_name = found
+                self._log_step("اسم العميل", f"النتيجة={client_name}")
+
             company_name = self._company_name_of(engine, company_code)
+            self._log_step("اسم الشركة", f"كود={company_code} النتيجة={company_name}")
+
+            duplicated_days = set()
+            df = pd.DataFrame(columns=[col.key for col in self.MOVEMENT_COLUMNS])
+            more = False
+            if client_no:
+                duplicated_days = self._duplicate_days(engine, file_no, branch_code)
+                sql, params = screen_queries.securities_movement_rows(
+                    branch_code, client_no, file_no, company_code, currency_code
+                )
+                df = query_cap.read_sql(text(sql), engine, params=params)
+                # علامة «فيه أكتر» بتتقرأ بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
+                more = query_cap.LAST_RESULT_MORE["more"]
+                self._log_step(
+                    "حركات الملف",
+                    f"عدد الصفوف={0 if df is None else len(df)} فيه_أكتر={more} "
+                    f"أيام_متكررة={len(duplicated_days)}",
+                )
             return client_no, client_name, company_name, duplicated_days, df, more
 
 
         self.run_async(work, self._on_data_loaded)
+
+    @staticmethod
+    def _normalize_branch_code(branch_code):
+        """
+        كود الفرع زي ما هو في TBL_Branches: نص من غير كسور عشرية.
+
+        القائمة بتبني الأكواد بـ``fillna("").astype(str)``، ولو العمود رقمي وفيه
+        NULL واحد بيكوّن float فيطلع «32.0»؛ و«32.0» مايطابقش BBR = 32 في أي
+        استعلام، فالنتيجة تبقى فاضية من غير رسالة. التطبيع هنا بيرجّعه «32».
+        """
+        text = "" if branch_code is None else str(branch_code).strip()
+        if text.endswith(".0"):
+            text = text[:-2]
+        return text
 
     def _resolve_account(self, engine, account, branch_code):
         """
@@ -678,10 +733,10 @@ class SecuritiesMovementPage(BaseInquiryPage):
             frame = query_cap.read_sql(text(sql), engine, params=params)
         except Exception as exc:  # noqa: BLE001 - الاسم مش شرط لعرض الحركة
             logging.warning("تعذر جلب اسم الشركة %s: %s", company_code, exc)
-            return "تعذر جلب اسم الشركة"
+            return self.COMPANY_FAILED
 
         if frame is None or frame.empty:
-            return "غير مسجلة"
+            return self.COMPANY_MISSING
 
         for value in frame["company_name"].tolist():
             if pd.isna(value):
@@ -689,7 +744,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
             name = str(value).strip()
             if name:
                 return self.fix_arabic_name(name)
-        return "غير مسجلة"
+        return self.COMPANY_MISSING
 
     def _on_data_loaded(self, result):
         (client_no, client_name, company_name,
@@ -714,14 +769,14 @@ class SecuritiesMovementPage(BaseInquiryPage):
     def _render_page(self):
         self.clear_results()
 
-        if self._current_df.empty:
-            self.show_empty()
-            self._set_movement_buttons(enabled=bool(self._key_context))
-            return
-
+        # الكارت بيتعرض في كل الأحوال: اسم العميل والشركة مشروعين على البحث
+        # نفسه، وفشل قائمة الحركة مايخبّيهمش.
         self._render_header()
+        self._set_movement_buttons(enabled=bool(self._key_context))
 
-        self._set_movement_buttons(enabled=True)
+        if self._current_df.empty:
+            self._notice(self.EMPTY_MESSAGE)
+            return
 
         duplicated_days = self._duplicated_days
 
@@ -816,6 +871,27 @@ class SecuritiesMovementPage(BaseInquiryPage):
     # =========================================================
     # ⏳ حالات الشاشة: تحميل، مفيش نتيجة، خطأ
     # =========================================================
+    def _notice(self, text):
+        """رسالة تحت كارت المفتاح من غير ما تمسحه (مفيش حركة، أو تعذر حاجة)."""
+        ctk.CTkLabel(self.results_scroll, text=text, font=_font(13, "bold"),
+                     text_color=TEXT_MUTED, justify="right", fg_color=CARD_BG,
+                     corner_radius=RADIUS_CARD).pack(fill="x", ipadx=20, ipady=18, pady=(0, 8))
+
+    def _log_step(self, description, detail=""):
+        """
+        سطر في سجل البرنامج: ``audit_log`` بيكتب في FIB_ETL_logs_<user>.log،
+        و``logging`` بيكتب في سجل بايثون — الاتنين بنفس النص.
+        """
+        message = f"أوراق مالية: {description} — {detail}"
+        logging.info(message)
+        self._log_lines.append(message)
+        try:
+            from audit_log import get_step_logger
+            get_step_logger().step(screen=type(self).__name__, step="securities_search",
+                                   description=description, detail=detail)
+        except Exception as log_error:  # السجل مش شرط لعرض الشاشة
+            logging.debug("تعذر الكتابة في سجل الخطوات: %s", log_error)
+
     def _show_start_hint(self):
         """قبل أول بحث: سطر واحد هادي يقول للموظف يبدأ منين، مش شاشة فاضية."""
         self.clear_results()

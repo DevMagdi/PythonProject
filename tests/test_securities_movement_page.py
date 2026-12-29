@@ -350,7 +350,7 @@ def test_the_company_name_comes_from_the_brokerage_table_he_named(page):
 
 
 def test_an_unregistered_company_code_is_said_plainly(monkeypatch, reader):
-    """كود شركة مالوش صف: «غير مسجلة» صريح، والحركة بتتعرض زي ما هي."""
+    """كود شركة مالوش صف: «مش موجودة في جدول الشركات» صريح، والحركة بتتعرض."""
     ui_display.require_display()
     monkeypatch.setattr(query_cap, "read_sql", reader)
     monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
@@ -366,7 +366,7 @@ def test_an_unregistered_company_code_is_said_plainly(monkeypatch, reader):
             widget.reader = reader
             _search(widget, company="99")
             root.update()
-            assert widget._company_name == "غير مسجلة"
+            assert widget._company_name == SecuritiesMovementPage.COMPANY_MISSING
             assert widget.movement_table.rows
     finally:
         if root is not None:
@@ -393,7 +393,7 @@ def test_a_failed_company_lookup_is_not_reported_as_unregistered(monkeypatch, re
             widget.reader = reader
             _search(widget)
             root.update()
-            assert widget._company_name == "تعذر جلب اسم الشركة"
+            assert widget._company_name == SecuritiesMovementPage.COMPANY_FAILED
             assert widget.movement_table.rows
     finally:
         if root is not None:
@@ -498,11 +498,16 @@ def test_a_number_is_never_sent_to_the_name_search(page):
     assert page.reader.name_calls() == []
 
 
-def test_a_name_with_no_client_stops_the_search_with_a_message(page):
+def test_a_name_with_no_client_still_shows_the_card_with_its_state(page):
+    """
+    اسم مش موجود: مفيش استعلام حركة (مفيش رقم عميل)، والكارت بيظهر بحالته
+    الصريحة — مش شاشة فاضية ولا رسالة خطأ.
+    """
     _search(page, account="اسم مش موجود")
 
     assert page.reader.movement_calls() == []
-    assert page._client_no == "—"
+    assert page._client_no == ""
+    assert page._client_name == SecuritiesMovementPage.CLIENT_MISSING
 
 
 def test_the_screen_never_asks_for_a_file_master_table(monkeypatch, reader):
@@ -1088,3 +1093,112 @@ def test_a_failed_balance_read_never_affects_the_search(monkeypatch, reader):
                 root.destroy()
             except Exception:
                 pass
+
+
+def test_the_client_and_company_card_shows_even_with_no_movements(monkeypatch, reader):
+    """
+    الحالة اللي العميل شافها: عميل وشركة موجودين، ومفيش حركة. الكارت بيتعرض
+    باسم العميل واسم الشركة، والرسالة «مفيش حركة» تحته — مش شاشة فاضية.
+    """
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget, file_no="999")  # مفيش حركة للملف ده
+            root.update()
+
+            assert widget._current_df.empty
+            assert widget._client_name and widget._client_name != widget.CLIENT_MISSING
+            assert widget._company_name == "شركة النيل للأوراق المالية"
+            assert not hasattr(widget, "movement_table")
+            shown = " ".join(str(child.cget("text"))
+                             for child in widget.results_scroll.winfo_children()
+                             if isinstance(child, ctk.CTkLabel))
+            assert widget.EMPTY_MESSAGE in shown
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_every_search_step_is_logged(page):
+    """كل خطوة في البحث ليها سطر في السجل: القيم اللي دخلت والنتيجة اللي طلعت."""
+    _search(page)
+
+    assert page._log_lines
+    joined = " | ".join(page._log_lines)
+    for expected in ("بداية البحث", "رقم العميل", "اسم العميل", "اسم الشركة", "حركات الملف"):
+        assert expected in joined, expected
+    assert "عدد الصفوف=" in joined
+
+
+def test_a_branch_code_from_a_float_column_still_matches():
+    """
+    كود الفرع من القائمة ممكن يطلع «32.0» لو العمود رقمي وفيه NULL، و«32.0»
+    مايطابقش BBR = 32: التطبيع بيرجّعه «32» قبل أي استعلام.
+    """
+    assert SecuritiesMovementPage._normalize_branch_code("32.0") == "32"
+    assert SecuritiesMovementPage._normalize_branch_code("32") == "32"
+    assert SecuritiesMovementPage._normalize_branch_code(32) == "32"
+    assert SecuritiesMovementPage._normalize_branch_code("032") == "032"
+    assert SecuritiesMovementPage._normalize_branch_code(None) == ""
+
+
+def test_a_float_branch_code_still_finds_its_table_and_its_client(monkeypatch, reader):
+    """
+    القائمة بتبعت «32.0» والجدول مسجّل باسم «32»: الشاشة بتطابق الفرع الصح
+    وتقرا جدول الفرع الصح، مش تروح لجدول غلط وترجع فاضية.
+    """
+    ui_display.require_display()
+    statement_balance.clear_client_header_cache()
+    # المركزي فاضي عشان الشاشة تنزل لجدول الفرع فعلًا
+    reader.cancelled_name = True
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    class FloatBranchApp(FakeApp):
+        def __init__(self):
+            super().__init__()
+            self.branch_mapping = {"العاشر": "32.0"}
+            self.branch_table_mapping = {"32": "TBL_asher"}
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FloatBranchApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            widget.branch_combo.set("العاشر")
+            _search(widget)
+            root.update()
+
+            statements = " ".join(statement.lower() for statement, _p in widget.reader.calls)
+            assert "tbl_asher" in statements
+            assert ":branch_0" in statements
+            # الفرع اللي اتبعت للاستعلام «32» مش «32.0»
+            branch_values = {params.get("branch_0")
+                             for _statement, params in widget.reader.calls
+                             if "branch_0" in params}
+            assert branch_values == {"32"}
+            assert widget._log_lines
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
