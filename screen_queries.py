@@ -336,20 +336,19 @@ def brokerage_company_rows(company_code):
 # مصدر الأسماء: ورقة محمد اليدوية عن جداول كود الملف (الحركة والتحديث). الأسماء
 # اللي هو كتبها بالنص: الجداول FSPCOMPM / FXXBSCPM / FCSBSCPM / FSPFTRPT /
 # FSPFIWPM، وحقول الحركة NCOD / NSHR / NDATE / NTIM / NCOD2، وحقول التحديث
-# FSHR / FDATE / FCOD2 / FMODE. الحقول اللي هو ماسمّاهاش (مفاتيح الفرع والحساب
+# FSHR / FDATE / FCOD2، والموظف FMCOD (كان FMODE واتصلح بعد لوج التشغيل
+# عند البنك). الحقول اللي هو ماسمّاهاش (مفاتيح الفرع والحساب
 # والملف والشركة والعملة في جدول الحركة، وكود واسم الملف في FSPCOMPM) مكتوبة
 # على نفس نمط الحقول اللي سمّاها، وكل واحدة سطر لوحده: لو اسم العمود عند البنك
 # مختلف، بيتغيّر من السطر بتاعه هنا بس، والاستعلام والاختبارات بيمشوا عليه.
-# أسماء الجداول في SQL Server = "TBL_" + اسم فولدر الاستيراد (etl.py سطر 307-308:
-# `folder_clean = re.sub(r'[^\w]+', '_', os.path.basename(self.root_folder))` بعدها
-# `f"TBL_{folder_clean}"`)، وكل جدول البرنامج بيقراه كده (TBL_client_name،
-# TBL_Branches، tbl_cheques_and_promissory_notes، tbl_brokerageCompanies...).
-# أسماء الورقة (FSPFTRPT / FSPFIWPM / FSPCOMPM) هي أسماء ملفات AS/400، فالاسم في
-# SQL Server هو نفس الاسم ببادئة TBL_. اسم الفولدر نفسه هو اللي لسه محتاج تأكيد
-# (لو الفولدر عند العميل اسمه مختلف، البادئة هي اللي بتتغيّر هنا وبس).
-SECURITIES_MOVEMENT_TABLE = "TBL_FSPFTRPT"
-SECURITIES_UPDATE_TABLE = "TBL_FSPFIWPM"
-SECURITIES_FILE_TABLE = "TBL_FSPCOMPM"
+# أسماء الجداول التلاتة دي **زي ما هي في قاعدة البنك بالظبط**: FSPFTRPT /
+# FSPFIWPM / FSPCOMPM، من غير أي بادئة. محمد أكدها من لوج تشغيل على السيرفر
+# (٢٩ ديسمبر): البادئة TBL_ بتتضاف بس للجداول اللي بيستوردها الـETL من فولدر
+# (etl.py سطر 307-308: `f"TBL_{folder_clean}"`)، والجداول دي مش مستوردة بالطريقة
+# دي، فاسمها في SQL Server هو نفس اسم ملف AS/400 من غير بادئة.
+SECURITIES_MOVEMENT_TABLE = "FSPFTRPT"
+SECURITIES_UPDATE_TABLE = "FSPFIWPM"
+SECURITIES_FILE_TABLE = "FSPCOMPM"
 
 SECURITIES_MOVEMENT_COLUMNS = {
     "branch": "NBR",
@@ -368,13 +367,19 @@ SECURITIES_UPDATE_COLUMNS = {
     "serial": "FSHR",
     "date": "FDATE",
     "code2": "FCOD2",
-    "employee": "FMODE",
+    "employee": "FMCOD",
 }
 
 SECURITIES_FILE_COLUMNS = {
     "code": "PCODE",
     "name": "PNAME",
 }
+
+# شركة الأوراق المالية لهذه الشاشة: اسم الجدول اللي محمد كتبه بنفسه
+# (``tbl_companiesBrokerage``)، مش جدول شاشة «تسجيل شركات الأوراق المالية»
+# (``BROKERAGE_COMPANIES_TABLE`` = tbl_brokerageCompanies). الاتنين موجودين،
+# وكل شاشة بتقرا من جدولها.
+SECURITIES_COMPANY_TABLE = "tbl_companiesBrokerage"
 
 # شركة الأوراق المالية: نفس جدول وأعمدة شاشة «تسجيل شركات الأوراق المالية»
 # (``BROKERAGE_COMPANIES_TABLE`` و``brokerage_company_rows``) — الكود ccom والاسم
@@ -492,8 +497,8 @@ def securities_file_row(file_no):
 
 def securities_company_row(company_code):
     """
-    اسم شركة الأوراق المالية من كود الشركة — نفس جدول شاشة «تسجيل شركات الأوراق
-    المالية» (``BROKERAGE_COMPANIES_TABLE``، الاسم في الريبو `tbl_brokerageCompanies`).
+    اسم شركة الأوراق المالية من كود الشركة، من جدول ``SECURITIES_COMPANY_TABLE``
+    (``tbl_companiesBrokerage``) اللي محمد سمّاه بنفسه.
 
     الكود مش فريد في الجدول ده (الشركة الواحدة ليها أكتر من سجل بأسماء مختلفة)،
     والورقة بتقول إن ده طبيعي: بناخد صف واحد بس — الأول بالاسم عشان الاختيار
@@ -505,7 +510,7 @@ def securities_company_row(company_code):
     sql = f"""
         SELECT {quote_identifier(company["code"])} AS company_code,
                {quote_identifier(company["name"])} AS company_name
-        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        FROM {safe_table(SECURITIES_COMPANY_TABLE)}
         WHERE {quote_identifier(company["code"])} IN (:company_0, :company_1, :company_2, :company_3)
         ORDER BY {quote_identifier(company["name"])}
     """

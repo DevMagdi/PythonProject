@@ -12,9 +12,10 @@
      على الخمسة مفاتيح + NDATE + NSEQ، عشان قفل MAX+1 وقت الحفظ يبقى على مدى
      صغير بدل ما يبقى على الجدول كله (القسم 4 تحت).
 
-  أسماء الجداول هنا = "TBL_" + اسم فولدر الاستيراد (etl.py: table_name =
-  f"TBL_{folder_clean}")، والورقة سمّت ملفات AS/400 (FSPFTRPT / FSPFIWPM /
-  FSPCOMPM) فالاسم في SQL Server هو نفس الاسم ببادئة TBL_.
+  أسماء الجداول هنا زي ما هي في قاعدة البنك بالظبط: FSPFTRPT / FSPFIWPM /
+  FSPCOMPM، من غير بادئة. البادئة TBL_ بتتضاف بس للجداول اللي بيستوردها
+  الـETL من فولدر (etl.py: f"TBL_{folder_clean}")، والجداول دي مش منهم (محمد
+  أكدها من لوج تشغيل على السيرفر، ٢٩ ديسمبر).
 
   أسماء الجداول والأعمدة هنا هي نفسها اللي في screen_queries
   (SECURITIES_MOVEMENT_TABLE / SECURITIES_UPDATE_TABLE / SECURITIES_FILE_TABLE
@@ -70,13 +71,13 @@ DECLARE @dry_run bit = 1;          /* 0 = نفّذ فعلاً */
 DECLARE @keys TABLE (tbl sysname NOT NULL, ordinal int NOT NULL, name sysname NOT NULL,
                      PRIMARY KEY (tbl, ordinal));
 INSERT INTO @keys (tbl, ordinal, name) VALUES
-    (N'TBL_FSPFTRPT', 1, N'NBR'),
-    (N'TBL_FSPFTRPT', 2, N'NFILE'),
-    (N'TBL_FSPFTRPT', 3, N'NCLNT'),
-    (N'TBL_FSPFTRPT', 4, N'NCOMP'),
-    (N'TBL_FSPFTRPT', 5, N'NCUR'),
-    (N'TBL_FSPFIWPM', 1, N'FSHR'),
-    (N'TBL_FSPCOMPM', 1, N'PCODE');
+    (N'FSPFTRPT', 1, N'NBR'),
+    (N'FSPFTRPT', 2, N'NFILE'),
+    (N'FSPFTRPT', 3, N'NCLNT'),
+    (N'FSPFTRPT', 4, N'NCOMP'),
+    (N'FSPFTRPT', 5, N'NCUR'),
+    (N'FSPFIWPM', 1, N'FSHR'),
+    (N'FSPCOMPM', 1, N'PCODE');
 
 /* أعمدة العرض اللي هتروح INCLUDE، صف لكل عمود.
    قايمة في جدول متغير مش STRING_SPLIT: STRING_SPLIT محتاج SQL Server 2016+
@@ -85,10 +86,10 @@ INSERT INTO @keys (tbl, ordinal, name) VALUES
 DECLARE @includes TABLE (tbl sysname NOT NULL, name sysname NOT NULL,
                          PRIMARY KEY (tbl, name));
 INSERT INTO @includes (tbl, name) VALUES
-    (N'TBL_FSPFTRPT', N'NCOD'), (N'TBL_FSPFTRPT', N'NSHR'), (N'TBL_FSPFTRPT', N'NDATE'),
-    (N'TBL_FSPFTRPT', N'NTIM'), (N'TBL_FSPFTRPT', N'NCOD2'),
-    (N'TBL_FSPFIWPM', N'FDATE'), (N'TBL_FSPFIWPM', N'FCOD2'), (N'TBL_FSPFIWPM', N'FMODE'),
-    (N'TBL_FSPCOMPM', N'PNAME');
+    (N'FSPFTRPT', N'NCOD'), (N'FSPFTRPT', N'NSHR'), (N'FSPFTRPT', N'NDATE'),
+    (N'FSPFTRPT', N'NTIM'), (N'FSPFTRPT', N'NCOD2'),
+    (N'FSPFIWPM', N'FDATE'), (N'FSPFIWPM', N'FCOD2'), (N'FSPFIWPM', N'FMCOD'),
+    (N'FSPCOMPM', N'PNAME');
 
 DECLARE @plan TABLE (
     tbl sysname PRIMARY KEY,
@@ -97,15 +98,15 @@ DECLARE @plan TABLE (
     include_list nvarchar(400) NULL
 );
 INSERT INTO @plan (tbl, index_name, key_list, include_list) VALUES
-    (N'TBL_FSPFTRPT',
+    (N'FSPFTRPT',
      N'IX_SecuritiesMovement_NBR_NFILE_NCLNT_NCOMP_NCUR',
      N'NBR, NFILE, NCLNT, NCOMP, NCUR',
      N'NCOD, NSHR, NDATE, NTIM, NCOD2'),
-    (N'TBL_FSPFIWPM',
+    (N'FSPFIWPM',
      N'IX_SecuritiesUpdate_FSHR',
      N'FSHR',
-     N'FDATE, FCOD2, FMODE'),
-    (N'TBL_FSPCOMPM',
+     N'FDATE, FCOD2, FMCOD'),
+    (N'FSPCOMPM',
      N'IX_SecuritiesFile_PCODE',
      N'PCODE',
      N'PNAME');

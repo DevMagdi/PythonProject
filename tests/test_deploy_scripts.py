@@ -414,9 +414,9 @@ def test_the_movement_index_leads_with_the_branch_then_the_file():
     """
     script = _text("deploy/sql/index_securities_movement.sql")
 
-    assert "(N'TBL_FSPFTRPT', 1, N'NBR')" in script
-    assert "(N'TBL_FSPFTRPT', 2, N'NFILE')" in script
-    assert "(N'TBL_FSPFTRPT', 3, N'NCLNT')" in script
+    assert "(N'FSPFTRPT', 1, N'NBR')" in script
+    assert "(N'FSPFTRPT', 2, N'NFILE')" in script
+    assert "(N'FSPFTRPT', 3, N'NCLNT')" in script
     assert "N'NBR, NFILE, NCLNT, NCOMP, NCUR'" in script
     assert "N'NBR, NCLNT, NFILE, NCOMP, NCUR'" not in script
 

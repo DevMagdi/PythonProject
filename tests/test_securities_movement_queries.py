@@ -157,29 +157,30 @@ def test_there_is_no_select_star_and_no_nolock():
     assert "nolock" not in sql.lower()
 
 
-def test_the_table_names_are_the_imported_tbl_names_from_the_etl():
+def test_the_table_names_are_exactly_the_ones_in_the_bank_database():
     """
-    الجداول اللي البرنامج بيقراها كلها "TBL_" + اسم فولدر الاستيراد
-    (etl.py: table_name = f"TBL_{folder_clean}")، والورقة سمّت ملفات AS/400
-    (FSPFTRPT...) — فاسم الجدول هو نفس الاسم ببادئة TBL_.
+    الجداول التلاتة أسماؤها في قاعدة البنك زي ما هي: FSPFTRPT / FSPFIWPM /
+    FSPCOMPM، من غير بادئة (محمد أكدها من لوج تشغيل على السيرفر، ٢٩ ديسمبر).
+    البادئة TBL_ بتتضاف لجداول الـETL المستوردة بس، والجداول دي مش منهم.
     """
-    assert screen_queries.SECURITIES_MOVEMENT_TABLE == "TBL_FSPFTRPT"
-    assert screen_queries.SECURITIES_UPDATE_TABLE == "TBL_FSPFIWPM"
-    assert screen_queries.SECURITIES_FILE_TABLE == "TBL_FSPCOMPM"
+    assert screen_queries.SECURITIES_MOVEMENT_TABLE == "FSPFTRPT"
+    assert screen_queries.SECURITIES_UPDATE_TABLE == "FSPFIWPM"
+    assert screen_queries.SECURITIES_FILE_TABLE == "FSPCOMPM"
 
     sql, _params = _movements()
-    assert "[dbo].[TBL_FSPFTRPT]" in sql
-    assert "[dbo].[TBL_FSPFIWPM]" in sql
+    assert "[dbo].[FSPFTRPT]" in sql
+    assert "[dbo].[FSPFIWPM]" in sql
 
     file_sql, _file_params = _file_row()
-    assert "[dbo].[TBL_FSPCOMPM]" in file_sql
+    assert "[dbo].[FSPCOMPM]" in file_sql
 
 
-def test_every_table_constant_carries_the_import_prefix():
+def test_the_three_table_constants_carry_no_prefix():
     for table in (screen_queries.SECURITIES_MOVEMENT_TABLE,
                   screen_queries.SECURITIES_UPDATE_TABLE,
                   screen_queries.SECURITIES_FILE_TABLE):
-        assert table.upper().startswith("TBL_"), table
+        assert not table.upper().startswith("TBL_"), table
+        assert table == table.upper(), table
 
 
 def test_every_physical_column_name_is_a_plain_identifier():
@@ -320,15 +321,15 @@ def test_the_screen_shows_the_columns_with_their_labels():
         assert f'"{label}"' in source, label
 
 
-def test_the_company_name_query_uses_the_repo_brokerage_table():
+def test_the_company_name_query_uses_the_brokerage_table_he_named():
     """
-    اسم الشركة من نفس جدول شاشة «تسجيل شركات الأوراق المالية» اللي في الريبو
-    (``BROKERAGE_COMPANIES_TABLE``)، مش اسم تاني مكتوب بالإيد.
+    اسم الشركة من ``tbl_companiesBrokerage`` — الاسم اللي محمد كتبه بنفسه
+    للشاشة دي، مش جدول شاشة «تسجيل شركات الأوراق المالية» (tbl_brokerageCompanies).
     """
     sql, params = screen_queries.securities_company_row("10")
 
-    assert screen_queries.BROKERAGE_COMPANIES_TABLE == "tbl_brokerageCompanies"
-    assert "[dbo].[tbl_brokerageCompanies]" in sql
+    assert screen_queries.SECURITIES_COMPANY_TABLE == "tbl_companiesBrokerage"
+    assert "[dbo].[tbl_companiesBrokerage]" in sql
     assert _selected_columns(sql) == ["company_code", "company_name"]
     assert "*" not in sql.split("FROM", 1)[0]
     assert "[ccom] IN (:company_0, :company_1, :company_2, :company_3)" in sql
