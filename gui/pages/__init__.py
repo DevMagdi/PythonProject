@@ -23,6 +23,8 @@ PAGE_REGISTRY = {
     # 📈 الأوراق المالية
     "brokerage_companies": "gui.pages.brokerage_companies:BrokerageCompaniesPage",
     "securities_movement": "gui.pages.securities_movement:SecuritiesMovementPage",
+    # 📜 المضاربات
+    "mudarabasukuk": "gui.pages.mudarabasukuk:MudarabasukukPage",
     # 📄 التوظيف
     "local_recruitment": "gui.pages.local_recruitment:LocalRecruitmentPage",
     "returned_cheques": "gui.pages.returned_cheques:ReturnedChequesPage",

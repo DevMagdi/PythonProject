@@ -89,6 +89,9 @@ MENU_STRUCTURE = [
         ("تسجيل شركات الأوراق المالية", "brokerage_companies"),
         ("حركة أوراق مالية", "securities_movement"),
     ]),
+    ("📜 المضاربات", [
+        ("صكوك المضاربة الشرعية", "mudarabasukuk"),
+    ]),
 ]
 
 

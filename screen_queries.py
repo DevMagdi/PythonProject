@@ -1177,3 +1177,210 @@ def securities_next_serial_query(branch_code, account, file_no, company_code,
     params = _securities_key_params(branch_code, account, file_no, company_code, currency_code)
     params["move_date"] = _text(move_date)
     return sql, params
+
+
+# =========================================================
+# 🧾 صكوك المضاربة الشرعية
+# =========================================================
+# الجدول والأعمدة زي ما محمد كتبهم بالحرف (29 ديسمبر): الشاشة تحت قائمة
+# «المضاربات»، والقراءة من ``tbl_mudarabasukuk`` بمفتاحين — الفرع ``SBR``
+# والعميل ``SCLNT``. الأسماء كلها هنا في مكان واحد، والشاشة والاختبارات
+# بتقرا منها بدل ما تكرر النصوص.
+MUDARABASUKUK_TABLE = "tbl_mudarabasukuk"
+
+MUDARABASUKUK_COLUMNS = {
+    "branch": "SBR",
+    "client": "SCLNT",
+    "name": "SNAME",
+    "address1": "SADRS1",
+    "address2": "SADRS2",
+    "address3": "SADRS3",
+    "address4": "SADRS4",
+    "date": "SDATE",
+    "count_5k": "SNO1",
+    "count_10k": "SNO2",
+    "count_100k": "SNO3",
+    "amount": "SAMT",
+}
+
+# الأعمدة اللي بترجع من السيرفر، بنفس ترتيب اللي محمد سمّاهم.
+MUDARABASUKUK_SELECT = (
+    "name", "address1", "address2", "address3", "address4",
+    "date", "count_5k", "count_10k", "count_100k", "amount",
+)
+
+# صفحة واحدة = ١٠٠ سجل. الفرع ممكن يكون فيه ١٠٠ ألف صك، فالشاشة بتجيب صفحة
+# واحدة بس من السيرفر والتنقل بين الصفحات بيقرا صفحة تانية — مفيش أي قراءة
+# للفرع كله في الذاكرة.
+MUDARABASUKUK_PAGE_SIZE = 100
+# عميل واحد: صكوكه قليلة، والسقف ده حماية من بيانات شاذة مش ترقيم صفحات.
+MUDARABASUKUK_CLIENT_LIMIT = 500
+
+# أقصى عدد صفحات معروض في السطر: «صفحة ٣ من ١٠٠٠» — الرقم بيتحسب من COUNT(*)
+# اللي جاي مع الإجماليات، مش من عدّ في بايثون.
+MUDARABASUKUK_ADDRESS_SEPARATOR = " · "
+
+
+def _mudarabasukuk_params(branch_code, client_no=None):
+    """
+    باراميترات الشرط: احتمالات الفرع، واحتمالات العميل لو اتبعت.
+
+    رقم الفرع ورقم العميل متخزنين في النظام القديم بأطوال مختلفة (10 و000010
+    و0000010 نفس العميل)، فبنفلتر بكل الاحتمالات زي شاشة الشيكات والكمبيالات،
+    وعدد الخانات ثابت فـنص الاستعلام ثابت.
+    """
+    params = _variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code),
+        BRANCH_NUMBER_SLOTS,
+    )
+    if _text(client_no):
+        params.update(_variant_params(
+            "client", statement_balance.client_number_variants(client_no),
+            CLIENT_NUMBER_SLOTS,
+        ))
+    return params
+
+
+def mudarabasukuk_rows(branch_code, client_no=None, offset=0, limit=None,
+                       dialect="mssql"):
+    """
+    صفحة واحدة من صكوك الفرع، أو كل صكوك عميل واحد في الفرع.
+
+    الترقيم على السيرفر (``OFFSET … FETCH NEXT``) مش في بايثون: الفرع ممكن
+    يكون فيه ١٠٠ ألف صك، وسحبهم كلهم عشان نعرض ١٠٠ صف هو اللي كان بيبطّأ
+    الشاشة. الترتيب ثابت عشان الصفحات ما تتكررش: العميل الأول (فصكوك العميل
+    تبقى جنب بعضها في قايمة الفرع)، وبعده التاريخ الأحدث.
+
+    ``dialect`` = ``"mssql"`` على SQL Server، وأي حاجة تانية (SQLite في
+    الاختبارات) بتاخد ``LIMIT/OFFSET`` — نفس المعنى بصيغة تانية.
+    """
+    page_size = MUDARABASUKUK_PAGE_SIZE if limit is None else int(limit)
+    page_size = max(1, min(page_size, MUDARABASUKUK_CLIENT_LIMIT))
+    offset = max(0, int(offset or 0))
+
+    select_sql = ", ".join(
+        quote_identifier(MUDARABASUKUK_COLUMNS[key]) for key in MUDARABASUKUK_SELECT
+    )
+    branch_clause = (f"{quote_identifier(MUDARABASUKUK_COLUMNS['branch'])}"
+                     " IN (:branch_0, :branch_1, :branch_2)")
+    client_clause = ""
+    if _text(client_no):
+        client_clause = (
+            f" AND {quote_identifier(MUDARABASUKUK_COLUMNS['client'])}"
+            " IN (:client_0, :client_1, :client_2, :client_3)"
+        )
+    where = branch_clause + client_clause
+    if _text(client_no):
+        order = f"{quote_identifier(MUDARABASUKUK_COLUMNS['date'])} DESC"
+    else:
+        order = (f"{quote_identifier(MUDARABASUKUK_COLUMNS['client'])}, "
+                 f"{quote_identifier(MUDARABASUKUK_COLUMNS['date'])} DESC")
+
+    paging = ("OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY"
+              if str(dialect).lower() == "mssql"
+              else "LIMIT :limit OFFSET :offset")
+
+    params = _mudarabasukuk_params(branch_code, client_no)
+    params["offset"] = offset
+    params["limit"] = page_size
+    sql = f"""
+        SELECT {select_sql}
+        FROM {safe_table(MUDARABASUKUK_TABLE)}
+        WHERE {where}
+        ORDER BY {order}
+        {paging}
+    """
+    return sql, params
+
+
+def mudarabasukuk_totals(branch_code, client_no=None):
+    """
+    إجماليات المجموعة كلها — مش الصفحة المعروضة.
+
+    صف واحد بيرجع عدد السجلات، عدد العملاء، مجموع كل فئة، وإجمالي المبلغ.
+    المجاميع بتتحسب على السيرفر (زي ``statement_balance.history_totals_query``)
+    عشان الشاشة تعرض «إجمالي الفرع» من غير ما تقرا صفوفه.
+
+    ``CAST(… AS FLOAT)`` قبل الجمع: أعمدة المبالغ في النظام القديم ممكن تكون
+    متخزنة نص، والجمع على نص بيرمي على SQL Server.
+    """
+    branch_clause = (f"{quote_identifier(MUDARABASUKUK_COLUMNS['branch'])}"
+                     " IN (:branch_0, :branch_1, :branch_2)")
+    client_clause = ""
+    if _text(client_no):
+        client_clause = (
+            f" AND {quote_identifier(MUDARABASUKUK_COLUMNS['client'])}"
+            " IN (:client_0, :client_1, :client_2, :client_3)"
+        )
+    where = branch_clause + client_clause
+    counts = ",\n               ".join(
+        f"SUM(CAST({quote_identifier(MUDARABASUKUK_COLUMNS[key])} AS FLOAT)) AS {key}"
+        for key in ("count_5k", "count_10k", "count_100k")
+    )
+    amount = (f"SUM(CAST({quote_identifier(MUDARABASUKUK_COLUMNS['amount'])} AS FLOAT))")
+    sql = f"""
+        SELECT COUNT(*) AS row_count,
+               COUNT(DISTINCT {quote_identifier(MUDARABASUKUK_COLUMNS['client'])}) AS client_count,
+               {counts},
+               {amount} AS amount_total
+        FROM {safe_table(MUDARABASUKUK_TABLE)}
+        WHERE {where}
+    """
+    return sql, _mudarabasukuk_params(branch_code, client_no)
+
+
+def mudarabasukuk_page_count(row_count, page_size=MUDARABASUKUK_PAGE_SIZE):
+    """عدد صفحات قايمة فيها ``row_count`` سجل (صفحة واحدة على الأقل)."""
+    try:
+        rows = int(row_count or 0)
+    except (TypeError, ValueError):
+        rows = 0
+    size = max(1, int(page_size or MUDARABASUKUK_PAGE_SIZE))
+    return max(1, (rows + size - 1) // size)
+
+
+def mudarabasukuk_page_offset(page, page_size=MUDARABASUKUK_PAGE_SIZE):
+    """أول صف في الصفحة ``page`` (من 0)."""
+    try:
+        index = int(page or 0)
+    except (TypeError, ValueError):
+        index = 0
+    return max(0, index) * max(1, int(page_size or MUDARABASUKUK_PAGE_SIZE))
+
+
+def mudarabasukuk_number(value, default=None):
+    """
+    رقم من عمود ممكن يكون نص أو رقم: بلا أصفار عشرية زايدة، والفاضي ``default``.
+
+    الأعمدة دي (SNO1/SNO2/SNO3/SAMT) بتيجي من النظام القديم وممكن تكون
+    ``nvarchar``، فالتحويل هنا مش افتراض — هو اللي بيمنع الشاشة تعرض «12.0».
+    """
+    if value is None:
+        return default
+    try:
+        number = float(str(value).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return default
+    if number != number:  # NaN
+        return default
+    return int(number) if number == int(number) else number
+
+
+def mudarabasukuk_address(row, separator=MUDARABASUKUK_ADDRESS_SEPARATOR):
+    """العنوان كامل من المقاطع الأربعة، والمقاطع الفاضية بتتشال."""
+    columns = MUDARABASUKUK_COLUMNS
+    parts = []
+    for key in ("address1", "address2", "address3", "address4"):
+        raw = (row or {}).get(columns[key])
+        if raw is None:
+            continue
+        text_value = str(raw).strip()
+        if text_value:
+            parts.append(text_value)
+    return separator.join(parts)
+
+
+def mudarabasukuk_client_name(row):
+    """اسم العميل جاهز للعرض من ``SNAME``."""
+    raw = (row or {}).get(MUDARABASUKUK_COLUMNS["name"])
+    return "" if raw is None else str(raw).strip()

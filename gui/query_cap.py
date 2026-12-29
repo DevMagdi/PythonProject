@@ -61,6 +61,22 @@ def shown_rows(df, cap=CAP_ROWS, was_capped=True):
     return df, False
 
 
+def read_page(sql, con, *args, total=None, **kwargs):
+    """
+    قراءة صفحة واحدة من السيرفر — من غير سقف ومن غير TOP.
+
+    الشاشات اللي بتترقّم على السيرفر (OFFSET/FETCH) مينفعش يتحطلها ``TOP``:
+    الجملة بتبقى غلط. الدالة دي بتقرا الاستعلام زي ما هو، وبتسجّل آخر نتيجة
+    بنفس الشكل اللي باقي الشاشات بتقراه، عشان سطر العدد يقول الحقيقة بدل ما
+    يسكت.
+    """
+    frame = pd.read_sql(sql, con, *args, **kwargs)
+    shown = 0 if frame is None else len(frame)
+    LAST_RESULT_MORE["more"] = bool(total is not None and total > shown)
+    LAST_RESULT_MORE["did_cap"] = False
+    return frame
+
+
 def count_line(shown, total=None, more=False):
     """
     سطر العدد اللي بيتعرض فوق الجدول.
