@@ -533,12 +533,6 @@ class CompanyLookup(ctk.CTkToplevel):
             text=f"مفيش شركة مسجلة بالكود {code}. راجع الكود وجرّب تاني.",
             text_color=ERROR_RED)
 
-    def no_saved_record(self, code):
-        self.set_busy(False)
-        self.status_label.configure(
-            text=f"الشركة {code} مسجلة بس مفيش ليها سجل محفوظ بعد. سجّلها من «إضافة شركة جديدة».",
-            text_color=ERROR_RED)
-
     def failed(self, message):
         self.set_busy(False)
         self.status_label.configure(text=message, text_color=ERROR_RED)

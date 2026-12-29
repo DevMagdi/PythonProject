@@ -607,13 +607,13 @@ def brokerage_values_from_row(row):
 # قاعدة البنك فيها تلات جداول بس لهذه الشاشة، وأسماؤها زي ما محمد كتبها:
 #   tbl_companiestransactionsHistory  — الحركة (القائمة اللي بتتعرض)
 #   tbl_companiestransactionUpdate    — الرصيد (FSHR) لكل مفتاح
-#   tbl_companiesBrokerage            — اسم الشركة (CCOM -> CNAME)
+#   Tbl_companiesBrokerage            — اسم الشركة (CCOM -> CNAME)
 # مفيش جدول حركة مستورد ولا جدول ملفات، فالشاشة مش بتسأل عن أي جدول تاني.
 # الأعمدة في الجدولين الأولين: NBR، NCLNT، NDOC (الملف)، NCOM (الشركة)، NCUR،
 # وفي السجل كمان NDATE / NTIM / NSEQ / NCODD / NSHR / NCOD2 / NMCOD، وفي
 # الرصيد FSHR / FDATE / FMCOD / FCOD2.
 # شركة الأوراق المالية: اسم الجدول اللي محمد كتبه بنفسه، والأعمدة CCOM/CNAME.
-SECURITIES_COMPANY_TABLE = "tbl_companiesBrokerage"
+SECURITIES_COMPANY_TABLE = "Tbl_companiesBrokerage"
 
 SECURITIES_COMPANY_COLUMNS = {
     "code": "ccom",
@@ -678,7 +678,7 @@ def securities_movement_rows(branch_code, account, file_no, company_code, curren
 def securities_company_row(company_code):
     """
     اسم شركة الأوراق المالية من كود الشركة، من جدول ``SECURITIES_COMPANY_TABLE``
-    (``tbl_companiesBrokerage``) اللي محمد سمّاه بنفسه.
+    (``Tbl_companiesBrokerage``) اللي محمد سمّاه بنفسه.
 
     الكود مش فريد في الجدول ده (الشركة الواحدة ليها أكتر من سجل بأسماء مختلفة)،
     والورقة بتقول إن ده طبيعي: بناخد صف واحد بس — الأول بالاسم عشان الاختيار

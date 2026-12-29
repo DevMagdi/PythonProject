@@ -243,16 +243,24 @@ def test_adding_a_company_writes_a_new_row_in_the_saved_table(screen):
     assert screen.dialogs.messages[-1][0] == "info"
 
 
-def test_adding_a_company_that_already_exists_still_writes_a_row(screen):
-    """الكود الموجود في جدول الشركات مش خطأ — السجل بيتضاف عادي."""
+def test_adding_a_company_that_already_exists_writes_nothing(screen):
+    """
+    كلامه: «لو مش موجودة هنضيف ريكورد جديد». يعني الكود الموجود مابيتكتبش
+    تاني، والشاشة بترشد الموظف لزرار التعديل.
+    """
     page = screen.page
     page.add_button.invoke()
     screen.root.update()
-    fill(page.form, dict(NEW_COMPANY, company_code="1001", company_name="شركة النيل للأوراق المالية"))
+    fill(page.form, dict(NEW_COMPANY, company_code="1001",
+                         company_name="شركة النيل للأوراق المالية"))
     page.form._save()
 
-    assert pump(screen.root, lambda: page.form is None), "الإضافة ماحصلتش"
-    assert len(read_rows(screen.engine, "tbl_Savedcompaniesbrokerage")) == 1
+    assert pump(screen.root,
+                lambda: page.form is not None
+                and "مسجلة بالفعل" in page.form.message_label.cget("text")), \
+        "الإضافة لكود موجود مرفضتش"
+    assert "تعديل بيانات شركة أوراق مالية موجودة" in page.form.message_label.cget("text")
+    assert read_rows(screen.engine, "tbl_Savedcompaniesbrokerage") == []
 
 
 def test_the_code_check_brings_the_name_from_the_company_table(screen):

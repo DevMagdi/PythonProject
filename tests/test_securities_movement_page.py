@@ -339,7 +339,7 @@ def test_another_file_number_shows_only_its_own_movements(page):
 
 
 def test_the_company_name_comes_from_the_brokerage_table_he_named(page):
-    """اسم الشركة من tbl_companiesBrokerage بكود الشركة (CCOM)."""
+    """اسم الشركة من Tbl_companiesBrokerage بكود الشركة (CCOM)."""
     _search(page)
 
     assert page._company_name == "شركة النيل للأوراق المالية"

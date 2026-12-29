@@ -9,7 +9,7 @@
      (نفس المفتاح + NDATE + NSEQ) عشان قفل MAX+1 وقت الحفظ يبقى على مدى صغير.
   2. tbl_companiestransactionUpdate — الرصيد: نفس المفتاح الخمسة، وFSHR /
      FDATE / FMCOD INCLUDE. القراءة المقفولة (UPDLOCK, HOLDLOCK) بتمشي عليه.
-  3. tbl_companiesBrokerage — اسم الشركة: مفتاح على ccom والاسم cname INCLUDE.
+  3. Tbl_companiesBrokerage — اسم الشركة: مفتاح على ccom والاسم cname INCLUDE.
 
   الأسماء هنا هي نفسها اللي في screen_queries
   (SECURITIES_HISTORY_TABLE / SECURITIES_BALANCE_TABLE / SECURITIES_COMPANY_TABLE
@@ -46,7 +46,7 @@ INSERT INTO @keys (tbl, ordinal, name) VALUES
     (N'tbl_companiestransactionUpdate', 3, N'FDOC'),
     (N'tbl_companiestransactionUpdate', 4, N'FCOM'),
     (N'tbl_companiestransactionUpdate', 5, N'FCUR'),
-    (N'tbl_companiesBrokerage', 1, N'ccom');
+    (N'Tbl_companiesBrokerage', 1, N'ccom');
 
 /* أعمدة العرض اللي هتروح INCLUDE، صف لكل عمود. */
 DECLARE @includes TABLE (tbl sysname NOT NULL, name sysname NOT NULL,
@@ -62,7 +62,7 @@ INSERT INTO @includes (tbl, name) VALUES
     (N'tbl_companiestransactionUpdate', N'FSHR'),
     (N'tbl_companiestransactionUpdate', N'FDATE'),
     (N'tbl_companiestransactionUpdate', N'FMCOD'),
-    (N'tbl_companiesBrokerage', N'cname');
+    (N'Tbl_companiesBrokerage', N'cname');
 
 DECLARE @plan TABLE (
     tbl sysname PRIMARY KEY,
@@ -79,7 +79,7 @@ INSERT INTO @plan (tbl, index_name, key_list, include_list) VALUES
      N'IX_SecuritiesBalance_Key',
      N'NBR, NCLNT, NDOC, NCOM, NCUR',
      N'FSHR, FDATE, FMCOD'),
-    (N'tbl_companiesBrokerage',
+    (N'Tbl_companiesBrokerage',
      N'IX_SecuritiesBrokerage_CCode',
      N'ccom',
      N'cname');

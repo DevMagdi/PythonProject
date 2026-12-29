@@ -2,24 +2,28 @@
 """
 شاشة «تسجيل شركات الأوراق المالية» — إضافة شركة جديدة أو تعديل شركة موجودة.
 
-الشاشة بتفتح على زرارين (طلب محمد في الفويس، 29 ديسمبر):
+الشاشة بتفتح على زرارين (طلب محمد، 29 ديسمبر):
 
-1. «إضافة شركة جديدة» — فورم بالحقول العشرة، والحفظ في جدول الشركات
-   (``screen_queries.SAVED_COMPANIES_TABLE``)، وقراءة أحدث سجل من جدول الشركات
-   (``screen_queries.COMPANIES_BROKERAGE_TABLE``).
+1. «إضافة شركة جديدة» — فورم بالحقول العشرة، والحفظ **بيضيف صف جديد** في
+   ``screen_queries.SAVED_COMPANIES_TABLE`` (tbl_Savedcompaniesbrokerage).
+   لو الكود مسجل بالفعل في ``Tbl_companiesBrokerage`` الشاشة مابتكتبش حاجة،
+   وبتقول للموظف إن الشركة مسجلة والتعديل بيتم من الزرار التاني.
 2. «تعديل بيانات شركة أوراق مالية موجودة» — نافذة كود الشركة، وبمجرد ما الكود
-   يتكتب الشاشة بتقرا سجلات الشركة وتحمّل **آخر سجل** ليها (الأحدث في تاريخ
-   السعر) في نفس الفورم، والموظف يعدّل ويحفظ.
+   يتكتب الشاشة بتقرا **أحدث** سجل للشركة من ``Tbl_companiesBrokerage``
+   (الأكبر في CDATE ثم CTIM) وتحطه في نفس الفورم، والحفظ **بيضيف صف جديد**
+   في نفس الجدول بتاريخ ووقت الحركة.
 
 القراءة والكتابة كلها في ``screen_queries`` (منطق نقي ومختبر)، والتحقق كله في
 ``screen_queries.brokerage_company_clean``. الشاشة دي واجهة وتنسيق بس.
 
 ملاحظات على القرارات اللي في الكود:
-- مفيش حقل فرع: الجدول مفيهوش عمود فرع، والكود هو المفتاح.
-- القراءة بكود الشركة بترجع كل سجلاتها (الكود مش فريد)، والاختيار لآخر سجل
-  بيحصل في ``screen_queries.brokerage_latest_row``.
-- التعديل بيطابق السجل الأصلي بكل أعمدته، لأن الجدول مفيهوش مفتاح أساسي معروف
-  والكود مش فريد — أي مطابقة أوسع كانت هتعدّل سجل تاني بالغلط.
+- مفيش حقل فرع: الجدولين مفيهمش عمود فرع، والكود هو المفتاح.
+- مفيش UPDATE ومفيش DELETE في الشاشة دي خالص: كل حفظ بيسجل سجل جديد،
+  والتاريخ بيتحفظ كله، والأحدث هو اللي بيظهر لما تفتح التعديل.
+- تاريخ ووقت الحركة (CDATE/CTIM) بنفس صيغة شاشة الحركة (``%Y%m%d`` و
+  ``%H%M%S``)، وكود الموظف (CMCOD) من هوية البرنامج أو NULL.
+- أعمدة الجدولين بتتحقق من metadata الداتابيز قبل أي كتابة، فعمود ناقص بيطلع
+  رسالة عربية واضحة بدل خطأ SQL.
 """
 import logging
 
@@ -215,13 +219,19 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         form.code_checked(exists=exists, name=name)
 
     def _submit_new_company(self, clean, _original=None, _unchanged=None):
-        """إضافة شركة: صف جديد في جدول السجلات (tbl_Savedcompaniesbrokerage)."""
-        self._save_new_record(clean, self.form, screen_queries.SAVED_COMPANIES_TABLE)
+        """
+        إضافة شركة: صف جديد في جدول السجلات (tbl_Savedcompaniesbrokerage).
+
+        لو الكود مسجل بالفعل في جدول الشركات مفيش أي كتابة — الشركة موجودة،
+        والتعديل بيتم من «تعديل بيانات شركة أوراق مالية موجودة».
+        """
+        self._save_new_record(clean, self.form, screen_queries.SAVED_COMPANIES_TABLE,
+                              refuse_existing=True)
 
     # =========================================================
     # 💾 الحفظ: إضافة صف جديد دايمًا (مفيش UPDATE ولا DELETE)
     # =========================================================
-    def _save_new_record(self, values, form, table):
+    def _save_new_record(self, values, form, table, refuse_existing=False):
         moment = datetime.datetime.now()
         try:
             user_code = identity.current_identity().get("user") or ""
@@ -244,6 +254,15 @@ class BrokerageCompaniesPage(BaseInquiryPage):
 
                 connection = engine.connect()
                 transaction = connection.begin()
+
+                if refuse_existing:
+                    exists_sql, exists_params = screen_queries.company_code_exists(
+                        values.get("company_code"))
+                    exists = int(connection.execute(
+                        text(exists_sql), exists_params).scalar() or 0)
+                    if exists:
+                        transaction.rollback()
+                        return ("exists", exists)
 
                 sql, params = screen_queries.saved_company_insert(
                     values, moment, user_code, table)
@@ -293,6 +312,13 @@ class BrokerageCompaniesPage(BaseInquiryPage):
 
     def _on_save_done(self, form, values, result):
         kind = result[0] if result else "error"
+        if kind == "exists":
+            self._form_failed(
+                form,
+                "الشركة دي مسجلة بالفعل في جدول الشركات. مفيش حاجة اتسجلت — "
+                "أي تعديل على بياناتها بيتم من «تعديل بيانات شركة أوراق مالية موجودة».")
+            self._log_step("إضافة مرفوضة: الشركة مسجلة بالفعل", values.get("company_code", ""))
+            return
         if kind == "missing_table":
             self._form_failed(
                 form,

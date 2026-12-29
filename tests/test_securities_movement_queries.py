@@ -140,13 +140,13 @@ def test_the_table_names_are_exactly_the_ones_in_the_bank_database():
     """
     assert screen_queries.SECURITIES_HISTORY_TABLE == "tbl_companiestransactionsHistory"
     assert screen_queries.SECURITIES_BALANCE_TABLE == "tbl_companiestransactionUpdate"
-    assert screen_queries.SECURITIES_COMPANY_TABLE == "tbl_companiesBrokerage"
+    assert screen_queries.SECURITIES_COMPANY_TABLE == "Tbl_companiesBrokerage"
 
     sql, _params = _movements()
     assert "[dbo].[tbl_companiestransactionsHistory]" in sql
 
     company_sql, _company_params = screen_queries.securities_company_row("10")
-    assert "[dbo].[tbl_companiesBrokerage]" in company_sql
+    assert "[dbo].[Tbl_companiesBrokerage]" in company_sql
 
     for gone in ("FSPFTRPT", "FSPFIWPM", "FSPCOMPM"):
         assert gone not in sql.upper()
@@ -271,13 +271,13 @@ def test_the_screen_shows_the_columns_with_their_labels():
 
 def test_the_company_name_query_uses_the_brokerage_table_he_named():
     """
-    اسم الشركة من ``tbl_companiesBrokerage`` — الاسم اللي محمد كتبه بنفسه
+    اسم الشركة من جدول الشركات — الاسم اللي محمد كتبه بنفسه
     للشاشة دي، مش جدول شاشة «تسجيل شركات الأوراق المالية» (tbl_brokerageCompanies).
     """
     sql, params = screen_queries.securities_company_row("10")
 
-    assert screen_queries.SECURITIES_COMPANY_TABLE == "tbl_companiesBrokerage"
-    assert "[dbo].[tbl_companiesBrokerage]" in sql
+    assert screen_queries.SECURITIES_COMPANY_TABLE == "Tbl_companiesBrokerage"
+    assert "[dbo].[Tbl_companiesBrokerage]" in sql
     assert _selected_columns(sql) == ["company_code", "company_name"]
     assert "*" not in sql.split("FROM", 1)[0]
     assert "[ccom] IN (:company_0, :company_1, :company_2, :company_3)" in sql
