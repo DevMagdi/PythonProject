@@ -742,17 +742,33 @@ SECURITIES_WRITE_SLOTS = CLIENT_NUMBER_SLOTS
 
 def securities_balance_row(branch_code, account, file_no, company_code, currency_code):
     """
-    رصيد الأسهم (FSHR) للمفتاح الخمسة — الصف اللي بيتعدل عند الإضافة أو الخصم.
+    رصيد الأسهم (FSHR) للمفتاح الخمسة — **مقفول** جوه ترانزاكشن الحفظ.
 
-    الفلترة بنفس مفاتيح جدول الحركة، وكل احتمال لأرقام الفرع والحساب والملف
-    والشركة والعملة باراميتر مربوط، عشان يبقى seek على الفهرس مش مسح.
+    ``WITH (UPDLOCK, HOLDLOCK)`` مقصودة: القفل ده هو اللي بيمنع ضياع التحديث.
+    التحديث بقى نسبي (``FSHR = FSHR + :delta``) مش قيمة مطلقة، فلو موظفين
+    اتنين حفظوا في نفس اللحظة، التاني بيستنى الأول (UPDLOCK على الصف) ويقرا
+    الرصيد بعد تعديله. من غير القفل: الاتنين يقراوا 100 والاتنين يكتبوا 150.
 
-    بيرجع (sql, params). الشاشة بتاخد أول صف؛ مفيش صف = مفيش رصيد مسجل للمفتاح.
+    العزل: SQL Server في الوضع الافتراضي READ COMMITTED، و``UPDLOCK`` بيحوّل
+    القراءة لقفل تحديث على الصف، و``HOLDLOCK`` بيمسكه لآخر الترانزاكشن (سلوك
+    SERIALIZABLE على الصف/المدى) — فالقراءة والكتابة اللي بعدها بيشوفوا نفس
+    الحالة. القفل بيتفك بالكوميت أو الرول باك.
+
+    الاستعلام بيرجّع المفاتيح الخمسة المخزّنة زي ما هي + الرصيد: الشاشة بتستخدم
+    نفس الشكل المخزّن في سطر الهيستوري عشان التسويات مايبقاش فيها شكلين لنفس
+    المفتاح.
+
+    بيرجع (sql, params). مفيش صف = مفيش رصيد مسجل للمفتاح.
     """
     balance = SECURITIES_BALANCE_COLUMNS
     sql = f"""
-        SELECT {quote_identifier(balance["shares"])} AS shares
-        FROM {safe_table(SECURITIES_BALANCE_TABLE)}
+        SELECT {quote_identifier(balance["branch"])} AS branch,
+               {quote_identifier(balance["account"])} AS account,
+               {quote_identifier(balance["file_no"])} AS file_no,
+               {quote_identifier(balance["company"])} AS company,
+               {quote_identifier(balance["currency"])} AS currency,
+               {quote_identifier(balance["shares"])} AS shares
+        FROM {safe_table(SECURITIES_BALANCE_TABLE)} WITH (UPDLOCK, HOLDLOCK)
         WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
           AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
           AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
@@ -778,33 +794,48 @@ def _securities_key_params(branch_code, account, file_no, company_code, currency
     return params
 
 
-def securities_balance_update(new_shares, branch_code, account, file_no, company_code,
-                              currency_code, employee_code, move_date):
+def securities_balance_delta_update(delta, kind, branch_code, account, file_no,
+                                   company_code, currency_code, employee_code, move_date):
     """
-    تعديل رصيد الأسهم في صف المفتاح، وتسجيل تاريخ الحركة وكود الموظف اللي سجلها.
+    تعديل الرصيد **نسبيًا** وبشرط: إضافة بتجمع، وخصم بيطرح بشرط إن الرصيد يكفي.
 
-    القيمة الجديدة بتيجي محسوبة من الشاشة بعد التحقق من الرصيد (إضافة = القديم +
-    الجديد، خصم = القديم − الجديد)، والشرط هو نفس مفاتيح الفلترة، فالتعديل
-    مايمسّش صف تاني. الأعمدة: FDATE للتاريخ وFMCOD لكود الموظف (أجوبة محمد).
+    - إضافة: ``SET FSHR = FSHR + :delta``
+    - خصم:  ``SET FSHR = FSHR - :delta ... AND FSHR >= :delta`` — لو الرصيد
+      اتغير بين القراءة والكتابة (حالة نادرة تحت القفل)، التحديث مالوش صف
+      والشاشة بترمي والترانزاكشن بترجع.
+
+    مفيش قيمة مطلقة هنا: القيمة المطلقة هي اللي كانت بتضيّع تحديث موظف تاني.
+    الشرط هو نفس مفاتيح الفلترة المخزّنة اللي اتقرت في ``securities_balance_row``،
+    فالتعديل مايمسّش صف تاني. الشاشة لازم تتأكد إن ``rowcount == 1``.
 
     بيرجع (sql, params).
     """
     balance = SECURITIES_BALANCE_COLUMNS
+    deduct = kind == SECURITIES_DEDUCT
+    operator = "-" if deduct else "+"
+    guard = f"\n          AND {quote_identifier(balance['shares'])} >= :delta" if deduct else ""
     sql = f"""
         UPDATE {safe_table(SECURITIES_BALANCE_TABLE)}
-        SET {quote_identifier(balance["shares"])} = :new_shares,
+        SET {quote_identifier(balance["shares"])} =
+                {quote_identifier(balance["shares"])} {operator} :delta,
             {quote_identifier(balance["date"])} = :move_date,
             {quote_identifier(balance["employee"])} = :employee
-        WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
-          AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
-          AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
-          AND {quote_identifier(balance["company"])} IN (:company_0, :company_1, :company_2, :company_3)
-          AND {quote_identifier(balance["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+        WHERE {quote_identifier(balance["branch"])} = :branch
+          AND {quote_identifier(balance["account"])} = :account
+          AND {quote_identifier(balance["file_no"])} = :file_no
+          AND {quote_identifier(balance["company"])} = :company
+          AND {quote_identifier(balance["currency"])} = :currency{guard}
     """
-    params = _securities_key_params(branch_code, account, file_no, company_code, currency_code)
-    params["new_shares"] = int(new_shares)
-    params["move_date"] = move_date
-    params["employee"] = _text(employee_code)
+    params = {
+        "delta": int(delta),
+        "branch": _text(branch_code),
+        "account": _text(account),
+        "file_no": _text(file_no),
+        "company": _text(company_code),
+        "currency": _text(currency_code),
+        "employee": _text(employee_code),
+        "move_date": move_date,
+    }
     return sql, params
 
 
@@ -813,8 +844,11 @@ def securities_history_insert(branch_code, account, file_no, company_code, curre
     """
     سجل حركة جديد في جدول الهيستوري بالأعمدة اللي محمد كتبها.
 
-    ``operation`` هو 2 إضافة و4 خصم، و``serial`` (رقم النمارة) بييجي من الشاشة —
-    مصدره لسه سؤال مفتوح لمحمد، والشاشة بتبعت اللي معاها.
+    ``operation`` هو 2 إضافة و4 خصم، و``serial`` (رقم النمارة) بييجي من الشاشة:
+    MAX + ١ لنفس المفتاح ونفس اليوم (تأكيد محمد)، ومحسوب جوه نفس الترانزاكشن
+    المقفولة — شوف ``securities_next_serial_query``.
+
+    الترتيب: الهيستوري بيتكتب قبل الرصيد، والشاشة بتتأكد إن صف واحد اتكتب.
     """
     history = SECURITIES_HISTORY_COLUMNS
     sql = f"""
@@ -936,14 +970,18 @@ def securities_next_serial_query(branch_code, account, file_no, company_code,
     """
     رقم النمارة (nseq) التالي لنفس المفتاح ونفس اليوم: MAX(nseq) + 1.
 
-    **افتراض مؤقت** — مصدر رقم النمارة لسه سؤال مفتوح لمحمد (ذكره في سجل الحركات
-    بس ومقالش منين بييجي). الدالة دي مكانه الوحيد: لو مصدره الحقيقي سيكوينس أو
-    جدول عدادات، بيتغيّر هنا وبس.
+    محمد أكد إنه «آخر رقم + ١» لنفس المفتاح ونفس اليوم. الحساب لازم يتنفّذ جوه
+    ترانزاكشن الحفظ وبنفس القفل (``UPDLOCK, HOLDLOCK`` على المفتاح واليوم): لو
+    اتحسب بره، موظفين اتنين على نفس المفتاح في نفس اليوم ممكن ياخدوا نفس الرقم.
+
+    سؤال للبنك: لو NSEQ لازم يكون فريد لكل (مفتاح + يوم)، الأفضل فهرس UNIQUE
+    على (NBR, NCLNT, NFILE, NCOMP, NCUR, NDATE, NSEQ) — القفل بيمنع التكرار
+    عمليًا، والفهرس بيبقى الضمانة الأخيرة على مستوى الداتابيز.
     """
     history = SECURITIES_HISTORY_COLUMNS
     sql = f"""
         SELECT ISNULL(MAX({quote_identifier(history["serial"])}), 0) + 1 AS next_serial
-        FROM {safe_table(SECURITIES_HISTORY_TABLE)}
+        FROM {safe_table(SECURITIES_HISTORY_TABLE)} WITH (UPDLOCK, HOLDLOCK)
         WHERE {quote_identifier(history["branch"])} IN (:branch_0, :branch_1, :branch_2)
           AND {quote_identifier(history["account"])} IN (:account_0, :account_1, :account_2, :account_3)
           AND {quote_identifier(history["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)

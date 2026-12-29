@@ -380,89 +380,82 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
     def _apply_movement(self, engine, context, kind, shares, moment):
         """
-        الحركة كلها في خطوات مرتّبة، وقبل أي كتابة: منع التكرار ثم الرصيد.
+        الحركة كلها جوه ترانزاكشن واحدة: قراءة مقفولة، فحص، إدخال الهيستوري،
+        بعدين تحديث الرصيد نسبيًا. أي رفض أو فشل بيرمي، والترانزاكشن بترجع كلها.
 
-        أي رفض بيرمي ``MovementRejected`` ومالوش أي كتابة على الداتابيز.
+        كل القراءات اللي بتقرر (الرصيد، التكرار، رقم النمارة) بتحصل على **نفس**
+        الاتصال المقفول — مش على اتصال تاني بره الترانزاكشن.
         """
-        def read(sql_text, params):
-            return query_cap.read_sql(text(sql_text), engine, params=params)
+        operation = screen_queries.securities_operation_code(kind)
+        day = moment.strftime("%Y%m%d")
+        employee = identity.current_identity()["user"]
+
+        with engine.begin() as connection:
+            return self._apply_in_transaction(
+                connection, context, kind, shares, moment, operation, day, employee)
+
+    def _apply_in_transaction(self, connection, context, kind, shares, moment,
+                              operation, day, employee):
+        def run(sql_text, params):
+            return connection.execute(text(sql_text), params)
 
         keys = (context["branch_code"], context["account"], context["file_no"],
                 context["company"], context["currency"])
-        operation = screen_queries.securities_operation_code(kind)
-        day = moment.strftime("%Y%m%d")
 
-        # ١) نفس الحركة بالظبط في نفس اليوم ممنوعة
+        # ١) الرصيد — قراءة مقفولة (UPDLOCK, HOLDLOCK) جوه الترانزاكشن
+        balance_sql, balance_params = screen_queries.securities_balance_row(*keys)
+        row = run(balance_sql, balance_params).mappings().first()
+        if row is None:
+            raise MovementRejected("مش موجود — مفيش صف رصيد للمفتاح ده في جدول التحديث")
+
+        # المفاتيح بالشكل المخزّن نفسه — الهيستوري بيتكتب بنفس القيم دي
+        stored = (row["branch"], row["account"], row["file_no"], row["company"], row["currency"])
+        balance = int(row["shares"] or 0)
+
+        # ٢) نفس الحركة بالظبط في نفس اليوم ممنوعة (على الهيستوري، بالشكل المخزّن)
         duplicate_sql, duplicate_params = screen_queries.securities_history_duplicate_count(
-            *keys, day, operation, shares)
-        duplicate_frame = read(duplicate_sql, duplicate_params)
-        matches = 0
-        if duplicate_frame is not None and not duplicate_frame.empty:
-            matches = int(float(duplicate_frame["matches"].iloc[0] or 0))
-        if matches > 0:
+            *stored, day, operation, shares)
+        matches = run(duplicate_sql, duplicate_params).scalar()
+        if int(matches or 0) > 0:
             raise MovementRejected(
                 "الحركة دي مسجلة قبل كده النهاردة بنفس الأرقام — ممنوع تسجيل نفس الحركة مرتين في نفس اليوم"
             )
 
-        # ٢) الرصيد الحالي
-        balance_sql, balance_params = screen_queries.securities_balance_row(*keys)
-        balance_frame = read(balance_sql, balance_params)
-        if balance_frame is None or balance_frame.empty:
-            raise MovementRejected("مش موجود — مفيش صف رصيد للمفتاح ده في جدول التحديث")
-
-        balance_value = balance_frame["shares"].iloc[0]
-        try:
-            balance = int(float(balance_value))
-        except (TypeError, ValueError):
-            balance = 0
-
-        # ٣) الخصم: صفر أو أكبر من الرصيد ممنوع — قبل أي حفظ
+        # ٣) الخصم: صفر أو أكبر من الرصيد ممنوع — قبل أي كتابة
         if kind == screen_queries.SECURITIES_DEDUCT:
             allowed, message = screen_queries.securities_deduction_check(balance, shares)
             if not allowed:
                 raise MovementRejected(message)
 
-        new_balance = screen_queries.securities_new_balance(balance, shares, kind)
-
-        # ٤) رقم النمارة (nseq) — مصدره لسه سؤال مفتوح لمحمد (شوف ``_next_serial``)
-        serial = self._next_serial(engine, keys, day)
-
-        employee = identity.current_identity()["user"]
-        steps = [
-            # الأول الهيستوري (هو الحركة نفسها)، وبعده الرصيد: لو الهيستوري اترفض
-            # أو وقع، الرصيد مايتلمسش — والترانزاكشن بترجّع الاتنين لو حصل خطأ
-            screen_queries.securities_history_insert(
-                *keys, shares, operation, day, moment.strftime("%H%M%S"), serial, employee),
-            screen_queries.securities_balance_update(
-                new_balance, *keys, employee, moment.strftime("%Y-%m-%d %H:%M:%S")),
-        ]
-        # التحديث والإدخال في ترانزاكشن واحدة: يا الاتنين يا ولا حاجة
-        self._run_transaction(engine, steps)
-        return ("saved", kind, new_balance)
-
-    def _next_serial(self, engine, keys, day):
-        """
-        رقم النمارة (nseq) للحركة الجديدة.
-
-        **افتراض مؤقت**: الورقة والنص ماقالوش منين بييجي رقم النمارة، فبيتحسب
-        MAX(nseq)+1 لنفس المفتاح ونفس اليوم — في مكان واحد هنا عشان يتغيّر لما
-        محمد يقول مصدره الحقيقي.
-        """
-        sql, params = screen_queries.securities_next_serial_query(*keys, day)
-        frame = query_cap.read_sql(text(sql), engine, params=params)
-        if frame is None or frame.empty:
-            return "1"
-        value = frame["next_serial"].iloc[0]
+        # ٤) رقم النمارة (nseq) — جوه نفس الترانزاكشن وبقفل على المفتاح واليوم
+        serial_sql, serial_params = screen_queries.securities_next_serial_query(*stored, day)
+        serial_value = run(serial_sql, serial_params).scalar()
         try:
-            return str(int(float(value)))
+            serial = str(int(float(serial_value or 1)))
         except (TypeError, ValueError):
-            return "1"
+            serial = "1"
 
-    def _run_transaction(self, engine, steps):
-        """تنفيذ خطوات الكتابة في ترانزاكشن واحدة (الاختبارات بتستبدلها)."""
-        with engine.begin() as connection:
-            for sql_text, params in steps:
-                connection.execute(text(sql_text), params)
+        # ٥) الهيستوري الأول: هو الحركة نفسها، ولو مااتكتبش الرصيد مايتلمسش
+        insert_sql, insert_params = screen_queries.securities_history_insert(
+            *stored, shares, operation, day, moment.strftime("%H%M%S"), serial, employee)
+        inserted = run(insert_sql, insert_params)
+        if inserted.rowcount != 1:
+            raise MovementRejected(
+                f"الهيستوري ماتكتبش (عدد الصفوف {inserted.rowcount}) — مفيش حاجة اتسجلت"
+            )
+
+        # ٦) الرصيد نسبيًا وبشرط، ولازم صف واحد بس يتعدل
+        update_sql, update_params = screen_queries.securities_balance_delta_update(
+            shares, kind, *stored, employee, moment.strftime("%Y-%m-%d %H:%M:%S"))
+        updated = run(update_sql, update_params)
+        if updated.rowcount != 1:
+            raise MovementRejected(
+                "الرصيد اتغير أثناء الحفظ، أو مابقاش يكفي، أو فيه أكتر من صف رصيد "
+                "لنفس المفتاح — مفيش حاجة اتسجلت، راجع المفتاح أو جرّب تاني"
+            )
+
+        new_balance = screen_queries.securities_new_balance(balance, shares, kind)
+        return ("saved", kind, new_balance)
 
     def _on_movement_saved(self, result):
         if result and result[0] == "rejected":
@@ -689,6 +682,10 @@ class SecuritiesMovementPage(BaseInquiryPage):
         text_value = str(value).strip()
         if text_value.endswith(".0"):
             text_value = text_value[:-2]
+        # الحركة في جدول الحركة بتتخزن HHMM، وفي سجل الحركات HHMMSS — الاتنين
+        # بيتعرضوا بنفس الشكل المقروء
         if len(text_value) == 4 and text_value.isdigit():
             return f"{text_value[:2]}:{text_value[2:]}"
+        if len(text_value) == 6 and text_value.isdigit():
+            return f"{text_value[:2]}:{text_value[2:4]}:{text_value[4:]}"
         return text_value or default

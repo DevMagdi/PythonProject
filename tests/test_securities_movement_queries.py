@@ -423,30 +423,53 @@ def _keys():
     return ("001", "1001", "55", "10", "1")
 
 
-def test_the_balance_query_reads_the_share_balance_for_the_five_keys():
+def test_the_balance_read_is_locked_and_returns_the_stored_keys():
+    """
+    القراءة مقفولة بـUPDLOCK, HOLDLOCK وبتشيل المفاتيح المخزّنة زي ما هي —
+    الهيستوري بيتكتب بنفس الشكل المخزّن، والتعديل بيمسك الصف نفسه.
+    """
     sql, params = screen_queries.securities_balance_row(*_keys())
     upper = sql.upper()
 
     assert screen_queries.SECURITIES_BALANCE_TABLE in sql
-    assert "[FSHR] AS SHARES" in upper
+    assert "WITH (UPDLOCK, HOLDLOCK)" in upper
+    for alias in ("AS BRANCH", "AS ACCOUNT", "AS FILE_NO", "AS COMPANY",
+                  "AS CURRENCY", "AS SHARES"):
+        assert alias in upper, alias
     for key in ("NBR", "NCLNT", "NFILE", "NCOMP", "NCUR"):
         assert f"[{key}] IN (:" in upper, key
     assert params["branch_0"] == "001" and params["file_0"] == "55"
 
 
-def test_the_balance_update_sets_the_new_balance_and_the_movement_stamp():
-    sql, params = screen_queries.securities_balance_update(
-        120, *_keys(), "MOHAMED", "2026-12-29 11:45:00")
-    upper = sql.upper()
+def _flat(sql):
+    return " ".join(sql.split())
 
-    assert upper.strip().startswith("UPDATE")
-    assert "[FSHR] = :NEW_SHARES" in upper
-    assert "[FDATE] = :MOVE_DATE" in upper
-    assert "[FMCOD] = :EMPLOYEE" in upper
-    # نفس مفاتيح الفلترة — التعديل مايمسّش صف تاني
-    assert "[NBR] IN (:BRANCH_0" in upper
-    assert params["new_shares"] == 120
-    assert params["employee"] == "MOHAMED"
+
+def test_the_balance_update_is_relative_and_guarded_not_absolute():
+    """
+    مفيش قيمة مطلقة: إضافة = FSHR + delta، خصم = FSHR - delta بشرط FSHR >= delta.
+    القيمة المطلقة هي اللي كانت بتضيّع تحديث موظف تاني (lost update).
+    """
+    add_sql, add_params = screen_queries.securities_balance_delta_update(
+        5, screen_queries.SECURITIES_ADD, *_keys(), "MOHAMED", "2026-12-29 11:45:00")
+    flat_add = _flat(add_sql)
+
+    assert flat_add.startswith("UPDATE")
+    assert "[FSHR] = [FSHR] + :delta" in flat_add
+    assert ":new_shares" not in flat_add
+    assert "[FSHR] >= :delta" not in flat_add
+    assert "[FDATE] = :move_date" in flat_add
+    assert "[FMCOD] = :employee" in flat_add
+    assert "[NBR] = :branch" in flat_add
+    assert add_params["delta"] == 5
+
+    deduct_sql, deduct_params = screen_queries.securities_balance_delta_update(
+        5, screen_queries.SECURITIES_DEDUCT, *_keys(), "MOHAMED", "2026-12-29 11:45:00")
+    flat_deduct = _flat(deduct_sql)
+
+    assert "[FSHR] = [FSHR] - :delta" in flat_deduct
+    assert "[FSHR] >= :delta" in flat_deduct
+    assert deduct_params["delta"] == 5
 
 
 def test_the_history_insert_uses_exactly_the_columns_the_user_named():

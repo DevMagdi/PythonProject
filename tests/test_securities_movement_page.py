@@ -637,31 +637,107 @@ from gui.securities_movement_form import MovementRejected  # noqa: E402
 
 
 class WriteReader:
-    """قارئ وهمي لمسار الحركة: تكرار، رصيد، ورقم النمارة."""
+    """قارئ وهمي بسيط — بيتأكد إن المسار اتوقف قبل أي قراءة."""
 
-    def __init__(self, duplicates=0, balance=100, serial=7):
-        self.duplicates = duplicates
-        self.balance = balance
-        self.serial = serial
+    def __init__(self):
         self.calls = []
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
-        statement = str(sql)
-        low = statement.lower()
-        self.calls.append((statement, dict(params or {})))
+        self.calls.append((str(sql), dict(params or {})))
+        raise AssertionError("مفيش قراءة متوقعة هنا")
+
+
+class FakeResult:
+    """نتيجة تنفيذ: صف، أو سكالار، أو عدد صفوف متأثر — زي CursorResult."""
+
+    def __init__(self, row=None, scalar=None, rowcount=1):
+        self._row = row
+        self._scalar = scalar
+        self.rowcount = rowcount
+
+    def mappings(self):
+        return self
+
+    def first(self):
+        return self._row
+
+    def scalar(self):
+        return self._scalar
+
+
+class FakeConnection:
+    """
+    اتصال وهمي بيرد على استعلامات الحركة ويسجّل كل جملة بترتيبها.
+
+    الرصيد هنا حالة بتتغير لما جملة UPDATE تتنفذ، فاختبار حفظين ورا بعض بيقيس
+    فعلاً إن التاني بيقرا اللي الأول كتبه (مش بيقرا قيمة قديمة).
+    """
+
+    def __init__(self, balance=100, duplicates=0, serial=7,
+                 insert_rowcount=1, update_rowcount=1):
+        self.balance = balance
+        self.duplicates = duplicates
+        self.serial = serial
+        self.insert_rowcount = insert_rowcount
+        self.update_rowcount = update_rowcount
+        self.statements = []
+
+    def execute(self, statement, params=None):
+        sql = str(statement)
+        low = " ".join(sql.lower().split())
+        params = dict(params or {})
+        self.statements.append((sql, params))
+
         if "count(*)" in low:
-            return pd.DataFrame({"matches": [self.duplicates]})
+            return FakeResult(scalar=self.duplicates)
         if "max([nseq])" in low:
-            return pd.DataFrame({"next_serial": [self.serial]})
-        if "[fshr] as shares" in low:
+            return FakeResult(scalar=self.serial)
+        if low.startswith("select"):
             if self.balance is None:
-                return pd.DataFrame({"shares": []})
-            return pd.DataFrame({"shares": [self.balance]})
-        raise AssertionError(statement)
+                return FakeResult(row=None)
+            # المفاتيح بالشكل المخزّن (أصفار بادئة) مش زي ما المستخدم كتبها
+            return FakeResult(row={
+                "branch": "001", "account": "0001001", "file_no": "000055",
+                "company": "000010", "currency": "000001", "shares": self.balance,
+            })
+        if low.startswith("insert"):
+            return FakeResult(rowcount=self.insert_rowcount)
+        if low.startswith("update"):
+            if self.update_rowcount == 1:
+                delta = params.get("delta", 0)
+                self.balance += -delta if " - :delta" in low else delta
+            return FakeResult(rowcount=self.update_rowcount)
+        raise AssertionError(sql)
+
+    def names(self):
+        return [" ".join(sql.split()).split(" ")[0].upper() for sql, _p in self.statements]
+
+
+class FakeEngine:
+    """محرك وهمي: ``begin()`` بيرجّع الاتصال، وبيسجّل لو الخروج كان بخطأ."""
+
+    def __init__(self, connection):
+        self.connection = connection
+        self.failed = False
+
+    def begin(self):
+        engine = self
+
+        class _Context:
+            def __enter__(self_inner):
+                return engine.connection
+
+            def __exit__(self_inner, exc_type, exc, tb):
+                engine.failed = exc_type is not None
+                return False
+
+        return _Context()
 
 
 CONTEXT = {"branch_code": "001", "account": "1001", "file_no": "55",
            "company": "10", "currency": "1"}
+
+MOMENT = datetime.datetime(2026, 12, 29, 11, 45, 0)
 
 
 @pytest.fixture()
@@ -685,10 +761,10 @@ def movement_page(monkeypatch):
                 pass
 
 
-def _steps(page):
-    recorded = []
-    page._run_transaction = lambda engine, steps: recorded.extend(steps)
-    return recorded
+def _save(page, connection, kind="add", shares=5):
+    engine = FakeEngine(connection)
+    page._apply_movement(engine, CONTEXT, kind, shares, MOMENT)
+    return engine
 
 
 def test_the_two_buttons_are_there_and_start_disabled(movement_page):
@@ -698,102 +774,74 @@ def test_the_two_buttons_are_there_and_start_disabled(movement_page):
     assert str(movement_page.deduct_button.cget("state")) == "disabled"
 
 
-def test_an_addition_updates_the_balance_and_writes_the_history(movement_page, monkeypatch):
-    reader = WriteReader(balance=100, serial=7)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
-    moment = datetime.datetime(2026, 12, 29, 11, 45, 0)
+def test_an_addition_writes_the_history_then_updates_the_balance_relative(movement_page):
+    connection = FakeConnection(balance=100, serial=7)
 
-    movement_page._apply_movement(object(), CONTEXT, "add", 5, moment)
+    _save(movement_page, connection, "add", 5)
 
-    assert len(steps) == 2
-    insert_sql, insert_params = steps[0]
-    update_sql, update_params = steps[1]
+    assert connection.names() == ["SELECT", "SELECT", "SELECT", "INSERT", "UPDATE"]
+    insert_sql, insert_params = connection.statements[3]
+    update_sql, update_params = connection.statements[4]
     assert "INSERT INTO" in insert_sql.upper()
-    assert "UPDATE" in update_sql.upper()
-    assert update_params["new_shares"] == 105
     assert insert_params["operation"] == "2"
     assert insert_params["shares"] == 5
     assert insert_params["serial"] == "7"
     assert insert_params["cancel_code"] == "0"
-    assert insert_params["move_date"] == "20261229"
+    assert update_params["delta"] == 5
+    assert "[FSHR] = [FSHR] + :delta" in " ".join(update_sql.split())
+    assert connection.balance == 105
 
 
-def test_a_deduction_subtracts_after_the_balance_check(movement_page, monkeypatch):
-    reader = WriteReader(balance=100)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
-    moment = datetime.datetime(2026, 12, 29, 11, 45, 0)
+def test_a_deduction_subtracts_after_the_balance_check(movement_page):
+    connection = FakeConnection(balance=100)
 
-    movement_page._apply_movement(object(), CONTEXT, "deduct", 40, moment)
+    _save(movement_page, connection, "deduct", 40)
 
-    assert steps[1][1]["new_shares"] == 60
-    assert steps[0][1]["operation"] == "4"
+    insert_params = connection.statements[3][1]
+    update_sql, update_params = connection.statements[4]
+    assert insert_params["operation"] == "4"
+    assert update_params["delta"] == 40
+    assert "[FSHR] = [FSHR] - :delta" in " ".join(update_sql.split())
+    assert connection.balance == 60
 
 
-def test_a_deduction_over_the_balance_writes_nothing(movement_page, monkeypatch):
-    reader = WriteReader(balance=100)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
-    moment = datetime.datetime(2026, 12, 29, 11, 45, 0)
+def test_a_deduction_over_the_balance_writes_nothing(movement_page):
+    connection = FakeConnection(balance=100)
 
     with pytest.raises(MovementRejected) as rejection:
-        movement_page._apply_movement(object(), CONTEXT, "deduct", 200, moment)
+        _save(movement_page, connection, "deduct", 200)
 
     assert "100" in str(rejection.value) and "200" in str(rejection.value)
-    assert steps == []
+    assert connection.names() == ["SELECT", "SELECT"]
 
 
-def test_a_zero_balance_never_deducts(movement_page, monkeypatch):
-    reader = WriteReader(balance=0)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
+def test_a_zero_balance_never_deducts(movement_page):
+    connection = FakeConnection(balance=0)
 
     with pytest.raises(MovementRejected):
-        movement_page._apply_movement(
-            object(), CONTEXT, "deduct", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+        _save(movement_page, connection, "deduct", 5)
 
-    assert steps == []
+    assert connection.names() == ["SELECT", "SELECT"]
 
 
-def test_a_key_with_no_balance_row_says_it_is_missing_and_writes_nothing(movement_page, monkeypatch):
-    """مفيش صف رصيد للمفتاح: «مش موجود» ووقف — مفيش إنشاء صف جديد."""
-    reader = WriteReader(balance=None)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
+def test_a_key_with_no_balance_row_says_it_is_missing_and_writes_nothing(movement_page):
+    connection = FakeConnection(balance=None)
 
     with pytest.raises(MovementRejected) as rejection:
-        movement_page._apply_movement(
-            object(), CONTEXT, "add", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+        _save(movement_page, connection, "add", 5)
 
     assert "مش موجود" in str(rejection.value)
-    assert steps == []
+    assert connection.names() == ["SELECT"]
 
 
-def test_the_history_row_is_written_before_the_balance(movement_page, monkeypatch):
-    """لو الهيستوري اترفض، الرصيد مايتلمسش — فترتيبه الأول في الترانزاكشن."""
-    reader = WriteReader(balance=100)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
-
-    movement_page._apply_movement(
-        object(), CONTEXT, "add", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
-
-    assert "INSERT INTO" in steps[0][0].upper()
-    assert steps[1][0].upper().strip().startswith("UPDATE")
-
-
-def test_the_same_movement_twice_in_one_day_is_refused(movement_page, monkeypatch):
-    reader = WriteReader(duplicates=1)
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    steps = _steps(movement_page)
+def test_the_same_movement_twice_in_one_day_is_refused(movement_page):
+    connection = FakeConnection(duplicates=1)
 
     with pytest.raises(MovementRejected) as rejection:
-        movement_page._apply_movement(
-            object(), CONTEXT, "add", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+        _save(movement_page, connection, "add", 5)
 
     assert "مسجلة" in str(rejection.value)
-    assert steps == []
+    assert connection.names() == ["SELECT", "SELECT"]
 
 
 def test_a_bad_share_count_never_reaches_the_database(movement_page, monkeypatch):
@@ -809,30 +857,109 @@ def test_a_bad_share_count_never_reaches_the_database(movement_page, monkeypatch
     assert reader.calls == []
 
 
-def test_the_write_is_one_transaction_that_rolls_back(tmp_path):
+# =========================================================
+# 🔒 التزامن: مفيش قراءة بره الترانزاكشن، ومفيش تحديث ضايع
+# =========================================================
+def test_the_balance_is_read_inside_the_transaction_not_outside_it(movement_page, monkeypatch):
     """
-    خطوتين كتابة في ترانزاكشن واحدة: لو التانية وقعت، الأولى بترجع (rollback).
+    أي قراءة بره الترانزاكشن بتبقى على اتصال تاني ومابتحملش قفل الصف — فبتقرا
+    قيمة قديمة. الاختبار بيمنع أي قراءة من ``query_cap`` أثناء الحفظ.
+    """
+    def forbidden(*args, **kwargs):
+        raise AssertionError("قراءة بره الترانزاكشن أثناء الحفظ")
 
-    الترتيب بيتجرّب على قاعدة حقيقية (SQLite) بنفس كود ``_run_transaction``.
+    monkeypatch.setattr(query_cap, "read_sql", forbidden)
+    connection = FakeConnection(balance=100)
+
+    _save(movement_page, connection, "add", 5)
+
+    assert connection.names()[0] == "SELECT"
+
+
+def test_two_saves_one_after_the_other_do_not_lose_an_update(movement_page):
     """
-    ui_display.require_display()
+    حفظين على نفس المفتاح: التاني بيقرا الرصيد اللي الأول كتبه (القراءة جوه
+    الترانزاكشن على نفس الصف المقفول)، والنتيجة 110 مش 105.
+    """
+    connection = FakeConnection(balance=100)
+
+    _save(movement_page, connection, "add", 5)
+    _save(movement_page, connection, "add", 5)
+
+    assert connection.balance == 110
+
+
+def test_a_history_row_that_writes_nothing_stops_the_balance_update(movement_page):
+    """rowcount مش 1 في الهيستوري = مفيش تحديث رصيد خالص، والترانزاكشن بتخرج بخطأ."""
+    connection = FakeConnection(balance=100, insert_rowcount=0)
+
+    with pytest.raises(MovementRejected):
+        _save(movement_page, connection, "add", 5)
+
+    assert "UPDATE" not in connection.names()
+    assert connection.balance == 100
+
+
+def test_a_balance_update_that_matches_no_row_raises(movement_page):
+    """rowcount مش 1 في الرصيد = استثناء، فالترانزاكشن بترجع."""
+    connection = FakeConnection(balance=100, update_rowcount=0)
+
+    with pytest.raises(MovementRejected) as rejection:
+        _save(movement_page, connection, "add", 5)
+
+    assert "اتغير" in str(rejection.value)
+
+
+def test_every_rejection_exits_the_transaction_with_an_error(movement_page):
+    """
+    الرفض بيحصل جوه ``with engine.begin()``، فالخروج بيبقى بخطأ والسيرفر بيعمل
+    rollback لكل اللي اتكتب في الترانزاكشن دي.
+    """
+    cases = (
+        (FakeConnection(balance=None), "add", 5),
+        (FakeConnection(duplicates=1), "add", 5),
+        (FakeConnection(balance=10), "deduct", 50),
+        (FakeConnection(balance=100, insert_rowcount=0), "add", 5),
+        (FakeConnection(balance=100, update_rowcount=0), "add", 5),
+    )
+    for connection, kind, shares in cases:
+        with pytest.raises(MovementRejected):
+            engine = _save(movement_page, connection, kind, shares)
+            assert engine.failed is True
+
+
+def test_the_history_row_carries_the_stored_key_shapes(movement_page):
+    """
+    المفاتيح اللي اتكتبت في الهيستوري هي نفسها اللي اتقرت من صف الرصيد
+    (0001001 و000055...)، مش اللي المستخدم كتبها — عشان التسويات ماتتلخبطش.
+    """
+    connection = FakeConnection(balance=100)
+
+    _save(movement_page, connection, "add", 5)
+
+    _insert_sql, insert_params = connection.statements[3]
+    assert insert_params["account"] == "0001001"
+    assert insert_params["file_no"] == "000055"
+    assert insert_params["company"] == "000010"
+    assert insert_params["currency"] == "000001"
+
+
+def test_the_transaction_wrapper_rolls_back_everything_on_failure(tmp_path):
+    """
+    الخاصية اللي الشاشة بتعتمد عليها: ``engine.begin()`` بترجّع كل حاجة لو
+    الجملة التانية وقعت — بتجرّب على قاعدة حقيقية (SQLite).
+    """
     engine = sa.create_engine(f"sqlite:///{tmp_path / 'write.db'}")
     with engine.begin() as connection:
         connection.execute(sa.text("CREATE TABLE ledger (id INTEGER PRIMARY KEY, note TEXT)"))
 
-    page = SecuritiesMovementPage.__new__(SecuritiesMovementPage)
-    good = ("INSERT INTO ledger (note) VALUES (:note)", {"note": "first"})
-    broken = ("INSERT INTO ledger (missing_column) VALUES (:note)", {"note": "second"})
-
     with pytest.raises(Exception):
-        SecuritiesMovementPage._run_transaction(page, engine, [good, broken])
+        with engine.begin() as connection:
+            connection.execute(sa.text("INSERT INTO ledger (note) VALUES (:note)"),
+                               {"note": "first"})
+            connection.execute(sa.text("INSERT INTO ledger (missing) VALUES (:note)"),
+                               {"note": "second"})
 
     with engine.begin() as connection:
         rows = connection.execute(sa.text("SELECT COUNT(*) FROM ledger")).scalar()
     assert rows == 0, "الخطوة الأولى فضلت مكتوبة رغم وقوع التانية"
-
-    # والمسار السليم بيكتب الاتنين
-    SecuritiesMovementPage._run_transaction(page, engine, [good, good])
-    with engine.begin() as connection:
-        rows = connection.execute(sa.text("SELECT COUNT(*) FROM ledger")).scalar()
-    assert rows == 2

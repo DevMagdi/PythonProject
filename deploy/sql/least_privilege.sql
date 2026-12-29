@@ -187,8 +187,9 @@ GO
    بيشتغل بيه معاه SELECT بس على dbo، فمن غير السطرين دول الحفظ بيرجع خطأ
    صلاحية (229) والشاشة بتقولها للموظف.
 
-   أقل صلاحية ممكنة: UPDATE على عمود الرصيد في جدول واحد، وINSERT في جدول
-   السجل — من غير DELETE ومن غير DDL. الأسماء زي
+   أقل صلاحية عملية: UPDATE على جدول التحديث كله، مش منحة على العمود FSHR
+   لوحده، لأن منحة العمود بتتكسر أول ما الحفظ يحتاج عمود تاني في نفس الجدول،
+   وINSERT على جدول السجل، من غير DELETE ومن غير DDL. الأسماء زي
    screen_queries.SECURITIES_BALANCE_TABLE وSECURITIES_HISTORY_TABLE.
 */
 IF OBJECT_ID(N'dbo.tbl_companiesTransactionsUpdate') IS NOT NULL
