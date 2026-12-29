@@ -43,6 +43,51 @@ from gui.constants import CARD_BG, DB_UNAVAILABLE_MESSAGE, FIB_GOLD, FIB_GREEN, 
 from gui.table_model import DATE, TEXT, column
 
 
+logger = logging.getLogger(__name__)
+
+# مستوى العزل اللي الحفظ بيثبّته على الاتصال بنفسه، مش بيورثه من السيرفر.
+# تلميحات القفل (UPDLOCK, HOLDLOCK) في ``securities_balance_row`` و
+# ``securities_next_serial_query`` بتشتغل تحت READ COMMITTED (أو RCSI) بس:
+# تحت SNAPSHOT القفل بيتجاهَل والقراءة بتاخد نسخة من قبل التعديل، فضياع
+# التحديث بيرجع من غير ما حد ياخد باله. عشان كده بنثبّت المستوى هنا صريح بدل
+# ما نعتمد على إعداد السيرفر أو على محرك مبني في مكان تاني.
+SAVE_ISOLATION_LEVEL = "READ COMMITTED"
+
+# محاولة واحدة زيادة لو السيرفر اختار الترانزاكشن ضحية deadlock (خطأ 1205).
+SAVE_ATTEMPTS = 2
+
+
+def _is_sql_server(engine):
+    """المحرك على SQL Server؟ (SQLite في الاختبارات مالهاش مستوى عزل بالاسم ده)."""
+    dialect = getattr(engine, "dialect", None)
+    return str(getattr(dialect, "name", "")).lower() == "mssql"
+
+
+def _save_connection(engine):
+    """
+    اتصال الحفظ، بمستوى عزل مثبّت على SQL Server.
+
+    ``execution_options`` قبل بداية الترانزاكشن: SQL Server بياخد الأمر
+    ``SET TRANSACTION ISOLATION LEVEL READ COMMITTED`` على الاتصال، فحتى لو
+    الداتابيز أو الجلسة متظبطة على SNAPSHOT، الحفظ ده بيمشي بـREAD COMMITTED
+    وتلميحات القفل بتبقى فعّالة.
+    """
+    connection = engine.connect()
+    if _is_sql_server(engine):
+        connection = connection.execution_options(isolation_level=SAVE_ISOLATION_LEVEL)
+    return connection
+
+
+def _is_deadlock_error(error):
+    """خطأ 1205 (deadlock victim) من SQL Server، أو نص رسالته."""
+    original = getattr(error, "orig", error)
+    args = getattr(original, "args", ()) or ()
+    if args and str(args[0]).strip() == "1205":
+        return True
+    message = str(original).lower()
+    return "deadlock" in message or "1205" in message
+
+
 class SecuritiesMovementPage(BaseInquiryPage):
     """حركة أوراق مالية — فرع + حساب + ملف + شركة + عملة."""
 
@@ -390,9 +435,34 @@ class SecuritiesMovementPage(BaseInquiryPage):
         day = moment.strftime("%Y%m%d")
         employee = identity.current_identity()["user"]
 
-        with engine.begin() as connection:
-            return self._apply_in_transaction(
-                connection, context, kind, shares, moment, operation, day, employee)
+        for attempt in range(1, SAVE_ATTEMPTS + 1):
+            try:
+                return self._save_once(engine, context, kind, shares, moment,
+                                       operation, day, employee)
+            except MovementRejected:
+                raise
+            except Exception as error:
+                if not _is_deadlock_error(error):
+                    raise
+                if attempt >= SAVE_ATTEMPTS:
+                    # محاولة واحدة ما كفتش: الحركة ماحصلتش، والموظف بيشوف سبب
+                    # مفهوم بدل رسالة السيرفر الخام
+                    raise MovementRejected(
+                        "السيرفر رفض الحفظ مرتين بسبب تعارض لحظي (deadlock) — "
+                        "مفيش حاجة اتسجلت، جرّب تحفظ تاني"
+                    ) from error
+                logger.warning("الحفظ ارتطم بـdeadlock (محاولة %s من %s): %s",
+                               attempt, SAVE_ATTEMPTS, error)
+
+    def _save_once(self, engine, context, kind, shares, moment, operation, day, employee):
+        """محاولة حفظ واحدة: اتصال بعزل مثبّت، وترانزاكشن واحدة جواه."""
+        connection = _save_connection(engine)
+        try:
+            with connection.begin():
+                return self._apply_in_transaction(
+                    connection, context, kind, shares, moment, operation, day, employee)
+        finally:
+            connection.close()
 
     def _apply_in_transaction(self, connection, context, kind, shares, moment,
                               operation, day, employee):

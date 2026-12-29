@@ -421,6 +421,32 @@ def test_the_movement_index_leads_with_the_branch_then_the_file():
     assert "N'NBR, NCLNT, NFILE, NCOMP, NCUR'" not in script
 
 
+def test_the_history_index_keeps_the_max_plus_one_lock_narrow():
+    """
+    فهرس جدول السجل: الخمسة مفاتيح + NDATE + NSEQ، بنفس ترتيب شرط الحفظ، عشان
+    قفل MAX+1 يبقى على مدى صغير. الفهرس عادي مش UNIQUE، والـUNIQUE مكتوب
+    كملاحظة وقرار البنك.
+    """
+    import screen_queries
+
+    script = _text("deploy/sql/index_securities_movement.sql")
+
+    assert screen_queries.SECURITIES_HISTORY_TABLE in script
+    columns = screen_queries.SECURITIES_HISTORY_COLUMNS
+    keys = ", ".join(columns[key] for key in
+                     ("branch", "account", "file_no", "company", "currency",
+                      "date", "serial"))
+    assert f"N'{keys}'" in script, keys
+    for key in ("branch", "account", "file_no", "company", "currency", "date", "serial"):
+        assert f"N'{columns[key]}'" in script, columns[key]
+
+    # الفهرس عادي افتراضيًا، وUNIQUE متساب قراره للبنك
+    assert "N'UNIQUE ' + */" in script
+    assert "UNIQUE" in script
+    assert "max_length = -1" in script
+    assert "900" in script
+
+
 def test_the_securities_index_script_says_what_to_do_when_the_key_does_not_fit():
     script = _text("deploy/sql/index_securities_movement.sql")
     assert "max_length = -1" in script

@@ -630,6 +630,7 @@ def test_a_branch_without_a_table_stops_the_search_before_any_query(page, monkey
 # ✍️ الحركة: إضافة وخصم
 # =========================================================
 import datetime  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
 import sqlalchemy as sa  # noqa: E402
 
@@ -713,25 +714,57 @@ class FakeConnection:
         return [" ".join(sql.split()).split(" ")[0].upper() for sql, _p in self.statements]
 
 
-class FakeEngine:
-    """محرك وهمي: ``begin()`` بيرجّع الاتصال، وبيسجّل لو الخروج كان بخطأ."""
+class FakeHandle:
+    """مقبض اتصال وهمي: بيسجّل مستوى العزل، وبيحوّل التنفيذ للاتصال الحقيقي."""
 
-    def __init__(self, connection):
-        self.connection = connection
-        self.failed = False
+    def __init__(self, engine):
+        self.engine = engine
+
+    def execution_options(self, **kwargs):
+        if "isolation_level" in kwargs:
+            self.engine.isolation_levels.append(kwargs["isolation_level"])
+            self.engine.events.append(("isolation", kwargs["isolation_level"]))
+        return self
+
+    def execute(self, statement, params=None):
+        return self.engine.connection.execute(statement, params)
 
     def begin(self):
-        engine = self
+        engine = self.engine
 
-        class _Context:
+        class _Transaction:
             def __enter__(self_inner):
-                return engine.connection
+                engine.events.append(("begin", None))
+                return self_inner
 
             def __exit__(self_inner, exc_type, exc, tb):
                 engine.failed = exc_type is not None
+                engine.commits += 0 if exc_type else 1
                 return False
 
-        return _Context()
+        return _Transaction()
+
+    def close(self):
+        self.engine.closed += 1
+
+
+class FakeEngine:
+    """محرك وهمي: ``connect()`` بيرجّع مقبض، وبيسجّل العزل والكوميت والغلق."""
+
+    def __init__(self, connection, dialect_name="sqlite"):
+        self.connection = connection
+        self.dialect = SimpleNamespace(name=dialect_name)
+        self.failed = False
+        self.closed = 0
+        self.commits = 0
+        self.isolation_levels = []
+        self.events = []
+
+    def connect(self):
+        return FakeHandle(self)
+
+    def begin(self):
+        return FakeHandle(self).begin()
 
 
 CONTEXT = {"branch_code": "001", "account": "1001", "file_no": "55",
@@ -963,3 +996,97 @@ def test_the_transaction_wrapper_rolls_back_everything_on_failure(tmp_path):
     with engine.begin() as connection:
         rows = connection.execute(sa.text("SELECT COUNT(*) FROM ledger")).scalar()
     assert rows == 0, "الخطوة الأولى فضلت مكتوبة رغم وقوع التانية"
+
+# =========================================================
+# 🔒 العزل، وإعادة المحاولة على deadlock
+# =========================================================
+class DeadlockOnce:
+    """اتصال بيرمي خطأ 1205 في أول جملة (أو أول جملتين)، وبعدها بيشتغل عادي."""
+
+    def __init__(self, inner, times=1):
+        self.inner = inner
+        self.remaining = times
+        self.attempts = 0
+
+    def execute(self, statement, params=None):
+        self.attempts += 1
+        if self.remaining > 0:
+            self.remaining -= 1
+            raise sa.exc.OperationalError(
+                str(statement), dict(params or {}),
+                Exception("Transaction (Process ID 55) was deadlocked on lock resources, 1205"))
+        return self.inner.execute(statement, params)
+
+
+def test_the_save_pins_read_committed_before_the_transaction_starts(movement_page):
+    """
+    مستوى العزل مثبّت على اتصال الحفظ قبل بداية الترانزاكشن: تلميحات القفل
+    بتشتغل تحت READ COMMITTED بس، وتحت SNAPSHOT بتتجاهل وضياع التحديث بيرجع.
+    """
+    connection = FakeConnection(balance=100)
+    engine = FakeEngine(connection, dialect_name="mssql")
+
+    movement_page._apply_movement(engine, CONTEXT, "add", 5, MOMENT)
+
+    assert engine.isolation_levels == ["READ COMMITTED"]
+    assert engine.events[0] == ("isolation", "READ COMMITTED")
+    assert engine.events[1][0] == "begin"
+    assert engine.commits == 1
+    assert engine.closed == 1
+
+
+def test_a_non_sql_server_engine_gets_no_isolation_option(movement_page):
+    """SQLite (الاختبارات) مالهاش المستوى ده بالاسم، فالسطر مايتحطش عليها."""
+    connection = FakeConnection(balance=100)
+    engine = FakeEngine(connection)  # sqlite
+
+    movement_page._apply_movement(engine, CONTEXT, "add", 5, MOMENT)
+
+    assert engine.isolation_levels == []
+    assert connection.balance == 105
+
+
+def test_a_deadlock_is_retried_once_and_the_retry_saves(movement_page):
+    """خطأ 1205 بياخد محاولة واحدة زيادة، والمحاولة التانية بتكمّل الحفظ."""
+    inner = FakeConnection(balance=100)
+    connection = DeadlockOnce(inner, times=1)
+    engine = FakeEngine(connection)
+
+    result = movement_page._apply_movement(engine, CONTEXT, "add", 5, MOMENT)
+
+    assert result[0] == "saved"
+    assert connection.remaining == 0
+    assert inner.balance == 105
+
+
+def test_a_second_deadlock_is_surfaced_and_nothing_is_saved(movement_page):
+    """محاولتين وقعوا: رسالة مفهومة للموظف، ومفيش أي كتابة."""
+    inner = FakeConnection(balance=100)
+    connection = DeadlockOnce(inner, times=2)
+
+    with pytest.raises(MovementRejected) as rejection:
+        movement_page._apply_movement(FakeEngine(connection), CONTEXT, "add", 5, MOMENT)
+
+    assert "deadlock" in str(rejection.value)
+    assert "مفيش حاجة اتسجلت" in str(rejection.value)
+    assert inner.balance == 100
+    assert inner.statements == []
+
+
+def test_an_ordinary_error_is_not_retried(movement_page):
+    """أي خطأ تاني (مش 1205) بيطلع زي ما هو من غير إعادة محاولة."""
+    class Boom:
+        def __init__(self):
+            self.calls = 0
+
+        def execute(self, statement, params=None):
+            self.calls += 1
+            raise ValueError("الاتصال وقع")
+
+    boom = Boom()
+
+    with pytest.raises(ValueError):
+        movement_page._apply_movement(FakeEngine(boom), CONTEXT, "add", 5, MOMENT)
+
+    assert boom.calls == 1
+

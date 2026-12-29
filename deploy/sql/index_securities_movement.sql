@@ -8,6 +8,9 @@
      بـLEFT JOIN على NSHR، وأعمدة العرض INCLUDE.
   3. FSPCOMPM — ملف الملفات: مفتاح على كود الملف (PCODE) واسمه INCLUDE، عشان
      التحقق من كود الملف واسمه يبقى seek صغير.
+  4. tbl_companiesTransactionsHistory — جدول السجل اللي الحفظ بيكتب فيه: مفتاح
+     على الخمسة مفاتيح + NDATE + NSEQ، عشان قفل MAX+1 وقت الحفظ يبقى على مدى
+     صغير بدل ما يبقى على الجدول كله (القسم 4 تحت).
 
   أسماء الجداول هنا = "TBL_" + اسم فولدر الاستيراد (etl.py: table_name =
   f"TBL_{folder_clean}")، والورقة سمّت ملفات AS/400 (FSPFTRPT / FSPFIWPM /
@@ -219,6 +222,87 @@ END
 
 CLOSE plan_cursor;
 DEALLOCATE plan_cursor;
+
+
+/* ------------------------------------------------------------------
+   4) جدول السجل tbl_companiesTransactionsHistory: فهرس مسار الحفظ
+
+   الحفظ بياخد رقم النمارة بـ MAX(NSEQ) + 1 لنفس المفتاح ونفس اليوم، والقفل
+   (UPDLOCK, HOLDLOCK في screen_queries.securities_next_serial_query) بيغطي
+   المدى ده. من غير فهرس مناسب، السيرفر بيمسك مدى أوسع، وممكن قفل على الجدول
+   كله، فكل حفظ بيستنى اللي قبله. الفهرس ده بيخلي المدى المقفول صفوف المفتاح
+   واليوم بس.
+
+   الترتيب مقصود: الخمسة مفاتيح، بعدهم NDATE، بعدهم NSEQ، نفس ترتيب شرط
+   الاستعلام في الكود. خد بالك من أسماء الأعمدة هنا: رقم الملف في جدول السجل
+   اسمه NDOC (مش NFILE) والشركة NCOM، زي خريطة SECURITIES_HISTORY_COLUMNS.
+
+   الفهرس عادي مش UNIQUE، عن قصد: هو بيضيّق القفل، مش بيضمن التفرد. UNIQUE على
+   نفس الأعمدة هو الضمانة الأقوى لو حصل إدخال من برنامج تاني، لكنه بيرفض
+   التركيب لو فيه تكرار موجود في الداتا، فالقرار للبنك. السطر جاهز تحت: شيل
+   التعليق عن UNIQUE لو البنك وافق.
+
+   نفس الحرّاس بتوع القسم اللي فوق: الأعمدة لازم تكون موجودة، ومش نوع max،
+   ومجموع طول المفتاح في حدود 900 بايت.
+------------------------------------------------------------------ */
+DECLARE @hist_table sysname = N'tbl_companiesTransactionsHistory';
+DECLARE @hist_index sysname = N'IX_SecuritiesHistory_Key_Date_Serial';
+DECLARE @hist_keys nvarchar(300) = N'NBR, NCLNT, NDOC, NCOM, NCUR, NDATE, NSEQ';
+DECLARE @hist_object_id int = OBJECT_ID(N'dbo.' + @hist_table);
+
+IF @hist_object_id IS NULL
+    PRINT N'جدول السجل dbo.' + @hist_table + N' مش موجود: راجع اسمه مع العميل قبل الشاشة.';
+ELSE
+BEGIN
+    DECLARE @hist_missing nvarchar(400) = N'';
+    SELECT @hist_missing = @hist_missing + N' ' + k.name
+    FROM (VALUES (N'NBR'), (N'NCLNT'), (N'NDOC'), (N'NCOM'), (N'NCUR'),
+                 (N'NDATE'), (N'NSEQ')) AS k(name)
+    WHERE NOT EXISTS (SELECT 1 FROM sys.columns AS c
+                      WHERE c.object_id = @hist_object_id AND c.name = k.name);
+
+    DECLARE @hist_too_large nvarchar(400) = N'';
+    SELECT @hist_too_large = @hist_too_large + N' ' + c.name
+    FROM sys.columns AS c
+    WHERE c.object_id = @hist_object_id
+      AND c.max_length = -1
+      AND c.name IN (N'NBR', N'NCLNT', N'NDOC', N'NCOM', N'NCUR', N'NDATE', N'NSEQ');
+
+    DECLARE @hist_bytes int = 0;
+    SELECT @hist_bytes = ISNULL(SUM(c.max_length), 0)
+    FROM sys.columns AS c
+    WHERE c.object_id = @hist_object_id
+      AND c.max_length <> -1
+      AND c.name IN (N'NBR', N'NCLNT', N'NDOC', N'NCOM', N'NCUR', N'NDATE', N'NSEQ');
+
+    IF @hist_missing <> N''
+        PRINT N'[' + @hist_table + N'] مفيش فهرس: الأعمدة دي مش موجودة:' + @hist_missing;
+    ELSE IF @hist_too_large <> N''
+        PRINT N'[' + @hist_table + N'] مينفعش فهرس: الأعمدة دي نوعها max:' + @hist_too_large;
+    ELSE IF @hist_bytes > 900
+        PRINT N'[' + @hist_table + N'] مينفعش فهرس: مجموع أطوال المفتاح '
+            + CAST(@hist_bytes AS nvarchar(10)) + N' بايت، وحد SQL Server 900 بايت.';
+    ELSE IF EXISTS (SELECT 1 FROM sys.indexes
+                    WHERE object_id = @hist_object_id AND name = @hist_index)
+        PRINT N'[' + @hist_table + N'] مفيش حاجة تتعمل: الفهرس ' + @hist_index + N' موجود.';
+    ELSE
+    BEGIN
+        DECLARE @hist_ddl nvarchar(max) =
+              N'CREATE ' + /* N'UNIQUE ' + */ N'NONCLUSTERED INDEX ' + QUOTENAME(@hist_index)
+            + N' ON [dbo].' + QUOTENAME(@hist_table) + N' (' + @hist_keys + N');';
+
+        PRINT N'الأمر اللي هيتنفذ:';
+        PRINT @hist_ddl;
+
+        IF @dry_run = 0
+        BEGIN
+            PRINT N'جاري التنفيذ...';
+            EXEC sp_executesql @hist_ddl;
+        END
+        ELSE
+            PRINT N'دي تجربة (dry run). غيّر @dry_run لـ 0 عشان تنفّذ.';
+    END
+END
 
 IF @dry_run = 0
     PRINT N'خلص. قارن logical reads قبل وبعد بنفس استعلام الشاشة.';
