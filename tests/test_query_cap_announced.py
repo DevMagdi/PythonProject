@@ -17,8 +17,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE_SCREENS = {
     "returned_cheques", "stopped_cheques", "rejected_cheques",
     "cancelled_certs", "mandates", "instructions", "cheques_and_promissory",
-    "brokerage_companies", "securities_movement",
+    "securities_movement",
 }
+# شاشة «تسجيل شركات الأوراق المالية» خرجت من القايمة دي مع إعادة بنائها: مابقاش
+# فيها جدول نتايج ولا قراءة مسقّفة — بقت زرارين وفورم، وقراءة سجلات شركة واحدة
+# بكودها (صفوف الشركة نفسها، مش حركة ملايين).
 
 
 def _sources():

@@ -1,25 +1,33 @@
 # -*- coding: utf-8 -*-
 """
-شاشة «تسجيل شركات الأوراق المالية»: بتتبني، وبتشتغل، وبتعرض كل سجلات الكود.
+شاشة «تسجيل شركات الأوراق المالية»: زرارين، فورم إضافة، وفورم تعديل.
 
-الشاشة الحقيقية على نافذة Tk حقيقية، وقاعدة البيانات مستبدلة بقارئ وهمي بيرد
-على الاستعلام وبيفلتر الصفوف بالباراميتر اللي وصله — فالبحث بكود الشركة بيتجرّب
-فعلًا مش بيتقرأ كنص.
+الشاشة الحقيقية على نافذة Tk حقيقية، وقاعدة البيانات **حقيقية** (SQLite) بنفس
+أعمدة الجدول ونفس نص الاستعلامات — مفيش قارئ وهمي ولا صفوف مزيّفة. اللي بيتثبت:
 
-اللي بيثبته:
-- الشاشة بتتبني بعنوانها، ومفيش فيها حقل فرع (الجدول مفيهوش فرع).
-- الكود اللي ليه تلات سجلات بأسماء مختلفة بيرجعوا كلهم — مفيش اختيار صف واحد.
-- سجلات كود تاني مايجوش في النتيجة.
-- الكود بيتحول لباراميتر مربوط، وعلامته (:company) في نص الاستعلام.
-- كود فاضي بيوقف البحث قبل أي استعلام، وكود مش مسجل بيظهر كحالة فاضية مش خطأ.
+- الشاشة بتفتح على زرارين بالنص اللي محمد قاله، ومفيش حقل بحث في وشها.
+- الإضافة بتكتب سجل واحد في الجدول بالقيم اللي اتكتبت (بما فيها العشريات).
+- نفس السجل (نفس الكود والاسم والكوبون وتاريخ السعر) بيترفض، والفورم بيفضل
+  مفتوح والبيانات اللي فيه ما بتضيعش، ومفيش صف بيتكتب.
+- نفس الكود باسم أو كوبون مختلف مسموح — الشركة الواحدة ليها أكتر من سجل.
+- مبلغ فيه حروف أو أكتر من أربع أرقام عشرية بيوقف الحفظ قبل أي كتابة.
+- التعديل بيحمّل **آخر سجل** للشركة (الأحدث في تاريخ السعر) ويعدّل هو بس.
+- كود مش مسجل بيقول «مفيش شركة» ومابيفتحش فورم.
+- سجل اتشال من الداتابيز بعد ما الشاشة قرأته بيترفض تعديله (مفيش صف بيتطابق).
 
-اللي مش بيثبته: شكل الواجهة على ويندوز، ووقت الاستعلام على سيرفر البنك.
+اللي مش بيثبت: شكل الواجهة على ويندوز، وسلوك SQL Server نفسه (ده في
+``tests/test_brokerage_companies_sqlserver.py``).
 """
+import decimal
 import os
+import sqlite3
 import sys
+import time
+from types import SimpleNamespace
 
-import pandas as pd
 import pytest
+import sqlalchemy as sa
+from sqlalchemy import text
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_display  # noqa: E402
@@ -31,413 +39,366 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-import gui.query_cap as query_cap  # noqa: E402
+import screen_queries  # noqa: E402
+import gui.pages.brokerage_companies as page_module  # noqa: E402
 from gui.pages.brokerage_companies import BrokerageCompaniesPage  # noqa: E402
+from utils import strip_qualified_name  # noqa: E402
 
-COLUMNS = ["cname", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P", "CDAT", "CNO", "CDATL", "CAMT"]
+# SQLite مابيعرفش يربط Decimal زي pyodbc — بنحوّله لرقم في الاختبار بس.
+sqlite3.register_adapter(decimal.Decimal, lambda value: float(value))
 
-# النافذة الافتراضية 1440x880: قائمة جانبية 244 وحواف 30 من الناحيتين، والباقي
-# للجدول. الأرقام دي متكررة في الـfixture عشان ما تتفرّقش من بعض.
-DEFAULT_WINDOW = (1440, 880)
-SIDEBAR_WIDTH = 244
-PAGE_PADDING = 2 * 30
-DEFAULT_TABLE_WIDTH = DEFAULT_WINDOW[0] - SIDEBAR_WIDTH - PAGE_PADDING
+ADD_LABEL = "إضافة شركة جديدة"
+EDIT_LABEL = "تعديل بيانات شركة أوراق مالية موجودة"
 
+# نفس أعمدة الجدول الحقيقي بالترتيب اللي الشاشة بتقراه بيه
+CREATE_TABLE = (
+    "CREATE TABLE [tbl_brokerageCompanies] ("
+    " ccom TEXT NULL, cname TEXT NULL,"
+    " CAMT1D NUMERIC NULL, CAMT1P NUMERIC NULL, CAMT2D NUMERIC NULL, CAMT2P NUMERIC NULL,"
+    " CDAT TEXT NULL, CNO TEXT NULL, CDATL TEXT NULL, CAMT NUMERIC NULL)"
+)
 
-def layout_report(table):
-    """أرقام التوزيع — بتتحط في رسالة الفشل عشان السبب يبان من غير تخمين."""
-    return {
-        "screen": (table.winfo_screenwidth(), table.winfo_screenheight()),
-        "window": table.winfo_toplevel().winfo_width(),
-        "table": table._grid.winfo_width(),
-        "tree": table.tree.winfo_width(),
-        "total": sum(table._widths),
-        "minimums": table._minimum_widths(),
-        "widths": list(table._widths),
-        "hscroll": table.hscroll.winfo_ismapped(),
-    }
+SEED = [
+    ("001001", "شركة النيل للأوراق المالية", 10, 480, 12.5, 600, "20261101", "1", "20261001", 7.25),
+    ("001001", "شركة النيل للأوراق المالية", 10, 480, 13.75, 660, "20261215", "3", "20261201", 8.1),
+    ("001001", "النيل للسمسرة", 5, 240, 6.25, 300, "20261202", "1", "20261102", 3.5),
+    ("2002", "شركة تانية خالص", 1, 48, 1, 48, "20261204", "9", "20261104", 0.5),
+]
 
-# كود واحد (1001) بتلات سجلات بأسماء مختلفة — لازم يظهروا كلهم. وسجل بكود تاني
-# (2002) لازم يتشال.
-RECORDS = pd.DataFrame([
-    {"cname": "شركة النيل للأوراق المالية", "CAMT1D": 10.0, "CAMT1P": 480.0,
-     "CAMT2D": 12.5, "CAMT2P": 600.0, "CDAT": "20261201", "CNO": "3",
-     "CDATL": "20261101", "CAMT": 7.25, "ccom": "1001"},
-    {"cname": "النيل للسمسرة", "CAMT1D": 5.0, "CAMT1P": 240.0,
-     "CAMT2D": 6.25, "CAMT2P": 300.0, "CDAT": "20261202", "CNO": "1",
-     "CDATL": "20261102", "CAMT": 3.5, "ccom": "1001"},
-    {"cname": "شركة النيل القابضة", "CAMT1D": 20.0, "CAMT1P": 960.0,
-     "CAMT2D": 25.0, "CAMT2P": 1200.0, "CDAT": "20261203", "CNO": "2",
-     "CDATL": "20261103", "CAMT": 15.0, "ccom": "1001"},
-    # نفس الشركة بكود متخزن بأصفار بادئة — لازم تطلع مع البحث بـ1001
-    {"cname": "النيل لتداول الأوراق", "CAMT1D": 7.0, "CAMT1P": 336.0,
-     "CAMT2D": 8.0, "CAMT2P": 384.0, "CDAT": "20261205", "CNO": "4",
-     "CDATL": "20261105", "CAMT": 4.0, "ccom": "001001"},
-    {"cname": "شركة تانية خالص", "CAMT1D": 1.0, "CAMT1P": 48.0,
-     "CAMT2D": 1.0, "CAMT2P": 48.0, "CDAT": "20261204", "CNO": "9",
-     "CDATL": "20261104", "CAMT": 0.5, "ccom": "2002"},
-], columns=COLUMNS + ["ccom"])
+INSERT_SEED = (
+    "INSERT INTO [tbl_brokerageCompanies]"
+    " (ccom, cname, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT)"
+    " VALUES (:ccom, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno, :cdatl, :camt)"
+)
+
+SELECT_ALL = (
+    "SELECT ccom, cname, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT"
+    " FROM [tbl_brokerageCompanies] ORDER BY cname, CNO, CDAT"
+)
 
 
-class FakeReader:
-    """بديل query_cap.read_sql: بيرد على استعلام الشركات ويفلتر بالباراميتر."""
-
-    def __init__(self):
-        self.calls = []
-
-    def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
-        statement = str(sql)
-        params = dict(params or {})
-        self.calls.append((statement, params))
-
-        assert "tbl_brokeragecompanies" in statement.lower(), statement
-        # علامات الكود لازم تكون في نص الاستعلام نفسه، وإلا الفلترة بتبقى على
-        # قيم الشاشة مش على شرط في الـSQL
-        for index in range(4):
-            assert f":company_{index}" in statement, statement
-
-        codes = {params.get(f"company_{index}") for index in range(4)}
-        rows = RECORDS[RECORDS["ccom"].isin(codes)]
-        return rows[COLUMNS].reset_index(drop=True)
-
-    def search_calls(self):
-        return list(self.calls)
+def bracket_table(value):
+    """اقتباس المعرّف في SQLite (بأقواس مربعة زي SQL Server، من غير dbo)."""
+    return "[" + strip_qualified_name(value) + "]"
 
 
 class FakeApp:
-    """بديل MainWindow: محرك فقط — الشاشة مابتحتاجش فروع."""
+    """نفس العقد اللي الشاشة بتستخدمه: محرك قاعدة البيانات بس."""
 
-    def __init__(self):
-        self.engine = object()
+    branch_mapping = {}
+
+    def __init__(self, engine):
+        self.engine = engine
 
     def _get_db_connection(self):
         return self.engine
 
 
-def _run_now(self, work, on_success):
-    """run_async بشكل متزامن: الاختبار مش بيفتح mainloop، فالقراءة في نفس الخيط."""
-    try:
-        result = work()
-    except Exception as exc:  # noqa: BLE001 - نفس مسار الخطأ في الشاشة
-        self.show_error(str(exc))
-        return
-    on_success(result)
+class Dialogs:
+    """بديل messagebox: بيسجّل الرسائل بدل ما يفتح نوافذ مودال في الاختبار."""
+
+    def __init__(self):
+        self.messages = []
+
+    def showinfo(self, title, message, *args, **kwargs):
+        self.messages.append(("info", message))
+        return "ok"
+
+    def showwarning(self, title, message, *args, **kwargs):
+        self.messages.append(("warning", message))
+        return "ok"
+
+    def showerror(self, title, message, *args, **kwargs):
+        self.messages.append(("error", message))
+        return "ok"
+
+
+def pump(root, condition, timeout=8.0):
+    """بيشغّل حلقة Tk الحقيقية لحد ما الشرط يتحقق (شغل الداتابيز في خيط)."""
+    deadline = time.time() + timeout
+
+    def poll():
+        if condition() or time.time() > deadline:
+            root.quit()
+            return
+        root.after(20, poll)
+
+    root.after(20, poll)
+    root.mainloop()
+    return condition()
 
 
 @pytest.fixture()
-def reader():
-    return FakeReader()
-
-
-@pytest.fixture()
-def page(monkeypatch, reader):
+def screen(tmp_path, monkeypatch):
+    """شاشة حقيقية + قاعدة SQLite حقيقية بنفس الجدول."""
     ui_display.require_display()
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    monkeypatch.setattr(BrokerageCompaniesPage, "run_async", _run_now)
+    monkeypatch.setattr(screen_queries, "safe_table", bracket_table)
+
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'brokerage.db'}")
+    with engine.begin() as connection:
+        connection.execute(text(CREATE_TABLE))
+        for row in SEED:
+            connection.execute(text(INSERT_SEED), {
+                "ccom": row[0], "cname": row[1], "c1d": row[2], "c1p": row[3],
+                "c2d": row[4], "c2p": row[5], "cdat": row[6], "cno": row[7],
+                "cdatl": row[8], "camt": row[9],
+            })
+
+    dialogs = Dialogs()
+    monkeypatch.setattr(page_module, "messagebox", dialogs)
 
     root = None
     try:
-        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
-            root = ctk.CTk()
-            root.withdraw()
-            widget = BrokerageCompaniesPage(root, app=FakeApp())
-            root.update()
-            widget.reader = reader
-            yield widget
-    finally:
-        if root is not None:
-            try:
-                root.destroy()
-            except Exception:
-                pass
+        root = ctk.CTk()
+        root.withdraw()
+    except Exception as exc:  # noqa: BLE001 - بيئة من غير Tcl صالح
+        if ui_display.is_display_error(exc):
+            pytest.skip(f"مفيش Tcl/Tk صالح: {exc}")
+        raise
+
+    page = BrokerageCompaniesPage(root, app=FakeApp(engine))
+    root.update()
+    yield SimpleNamespace(page=page, root=root, engine=engine, dialogs=dialogs)
+    try:
+        root.destroy()
+    except Exception:
+        pass
 
 
-def _search(page, code="1001"):
-    page.search_entry.delete(0, "end")
-    page.search_entry.insert(0, code)
-    page.on_search()
+def read_rows(engine):
+    with engine.connect() as connection:
+        return [dict(row) for row in connection.execute(text(SELECT_ALL)).mappings()]
 
 
-def test_the_page_builds_with_its_own_title_and_no_branch_field(page):
-    assert isinstance(page, ctk.CTkFrame)
-    assert page.TITLE == "تسجيل شركات الأوراق المالية"
-    assert page.SEARCH_LABEL == "كود الشركة:"
-    # الجدول مفيهوش عمود فرع، فالشاشة مابتنشئش قائمة فروع
-    assert not hasattr(page, "branch_combo")
+def fill(form, values):
+    for field, value in values.items():
+        entry = form.entries[field]
+        entry.delete(0, "end")
+        if value is not None:
+            entry.insert(0, value)
 
 
-def test_a_code_with_several_records_shows_all_of_them(page):
-    """
-    الكود مش فريد: أربع سجلات بنفس الشركة (واحد منهم بكود متخزن بأصفار بادئة)
-    بتظهر كلها، مش صف واحد.
-    """
-    _search(page, "1001")
-
-    rows = page.companies_table.rows
-    assert len(rows) == 4
-    assert [row["company_name"] for row in rows] == [
-        "شركة النيل للأوراق المالية", "النيل للسمسرة", "شركة النيل القابضة",
-        "النيل لتداول الأوراق",
-    ]
-
-
-def test_the_search_binds_the_code_in_its_stored_shapes(page):
-    _search(page, "1001")
-
-    calls = page.reader.search_calls()
-    assert len(calls) == 1
-    statement, params = calls[0]
-    assert params["company_0"] == "1001"
-    assert "001001" in params.values()
-    assert ":company_0" in statement
-    assert "1001" not in statement
-
-
-def test_rows_of_another_code_never_appear(page):
-    _search(page, "1001")
-
-    names = [row["company_name"] for row in page.companies_table.rows]
-    assert "شركة تانية خالص" not in names
-
-
-def test_the_columns_are_the_nine_asked_for_in_the_asked_order(page):
-    _search(page)
-
-    assert [col.key for col in page.companies_table.columns] == [
-        "company_name", "nominal_usd", "nominal_egp", "market_usd", "market_egp",
-        "price_date", "coupon_no", "last_coupon_date", "coupon_net",
-    ]
-    assert [col.label for col in page.companies_table.columns] == [
-        "اسم الشركة",
-        "القيمة الاسمية للسهم بالدولار الأمريكي",
-        "القيمة الاسمية للسهم بالجنيه المصري",
-        "القيمة السوقية للسهم بالدولار الأمريكي",
-        "القيمة السوقية للسهم بالجنيه المصري",
-        "تاريخ السعر",
-        "رقم الكوبون المرفق",
-        "تاريخ صرف آخر كوبون",
-        "صافي قيمة الكوبون",
-    ]
-
-
-def test_the_dates_and_the_amounts_are_shown_in_their_places(page):
-    _search(page)
-
-    first = page.companies_table.rows[0]
-    assert first["nominal_usd"] == 10.0
-    assert first["nominal_egp"] == 480.0
-    assert first["market_usd"] == 12.5
-    assert first["market_egp"] == 600.0
-    assert first["price_date"] == "2026-12-01"
-    assert first["coupon_no"] == "3"
-    assert first["last_coupon_date"] == "2026-11-01"
-    assert first["coupon_net"] == 7.25
-
-
-def test_the_header_shows_the_code_and_the_number_of_records(page):
-    _search(page, "1001")
-
-    assert page._company_code == "1001"
-    assert len(page._current_df) == 4
-
-
-def test_an_empty_code_never_reaches_the_database(page, monkeypatch):
-    warnings = []
-    monkeypatch.setattr("tkinter.messagebox.showwarning",
-                        lambda *a, **k: warnings.append(a), raising=False)
-
-    _search(page, "")
-
-    assert warnings, "مفيش تنبيه للمستخدم"
-    assert page.reader.search_calls() == []
-
-
-def test_an_unknown_code_shows_the_empty_state_not_an_error(page):
-    _search(page, "9999")
-
-    assert page._current_df.empty
-    assert not hasattr(page, "companies_table")
+NEW_COMPANY = {
+    "company_name": "شركة الأمل للأوراق المالية",
+    "company_code": "3003",
+    "nominal_usd": "10.25",
+    "nominal_egp": "492.00",
+    "market_usd": "11.5",
+    "market_egp": "552",
+    "price_date": "2026-12-28",
+    "coupon_no": "4",
+    "last_coupon_date": "20261201",
+    "coupon_net": "7.75",
+}
 
 
 # =========================================================
-# 🖥️ العرض على نافذة حقيقية: الجدول بيدخل في الشاشة من غير قص
+# 🏠 الشاشة الأولى: زرارين
 # =========================================================
-@pytest.fixture()
-def shown_page(monkeypatch, reader):
+def test_the_screen_opens_on_the_two_buttons_he_asked_for(screen):
+    assert screen.page.add_button.cget("text") == ADD_LABEL
+    assert screen.page.edit_button.cget("text") == EDIT_LABEL
+
+
+def test_the_landing_screen_has_no_search_field(screen):
+    """الشاشة بتبدأ بالزرارين، مش بحقل بحث زي شاشات الاستعلام."""
+    assert not hasattr(screen.page, "search_entry")
+    assert not hasattr(screen.page, "btn_search")
+
+
+# =========================================================
+# ➕ الإضافة
+# =========================================================
+def test_the_add_form_has_the_ten_fields_he_listed(screen):
+    screen.page.add_button.invoke()
+    screen.root.update()
+
+    form = screen.page.form
+    assert form is not None
+    assert list(form.entries) == [
+        "company_name", "company_code", "nominal_usd", "nominal_egp",
+        "market_usd", "market_egp", "price_date", "coupon_no",
+        "last_coupon_date", "coupon_net",
+    ]
+
+
+def test_saving_a_new_company_writes_exactly_one_row(screen):
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    form = page.form
+    fill(form, NEW_COMPANY)
+    form._save()
+
+    assert pump(screen.root, lambda: page.form is None), "الفورم ماتقفلش بعد الحفظ"
+    rows = [row for row in read_rows(screen.engine) if row["ccom"] == "3003"]
+    assert len(rows) == 1
+    saved = rows[0]
+    assert saved["cname"] == "شركة الأمل للأوراق المالية"
+    assert float(saved["CAMT1D"]) == 10.25
+    assert float(saved["CAMT2P"]) == 552
+    assert saved["CDAT"] == "20261228"
+    assert saved["CNO"] == "4"
+    assert saved["CDATL"] == "20261201"
+    assert float(saved["CAMT"]) == 7.75
+    assert screen.dialogs.messages[-1][0] == "info"
+
+
+def test_the_same_record_twice_is_refused_and_nothing_is_written(screen):
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, NEW_COMPANY)
+    page.form._save()
+    assert pump(screen.root, lambda: page.form is None)
+
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, dict(NEW_COMPANY, company_code="003003"))
+    page.form._save()
+    assert pump(screen.root, lambda: "مسجل بالفعل" in page.form.message_label.cget("text"))
+
+    assert len([row for row in read_rows(screen.engine) if row["ccom"].lstrip("0") == "3003"]) == 1
+    assert "مسجل بالفعل" in page.form.message_label.cget("text")
+
+
+def test_the_same_code_with_another_coupon_is_allowed(screen):
     """
-    الشاشة على نافذة ظاهرة بعرض 1400 (افتراضي البرنامج بعد التعديل).
-
-    الاختبارات التانية بتسحب النافذة (withdraw) عشان تجرّب المنطق بس؛ هنا
-    محتاجين قياسات حقيقية، فالنافذة لازم تكون ظاهرة ومظبوطة على عرض معروف.
+    الكود لوحده مش مفتاح: الشركة ليها أكتر من سجل بكوابين وتواريخ مختلفة.
     """
-    ui_display.require_display()
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    monkeypatch.setattr(BrokerageCompaniesPage, "run_async", _run_now)
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, NEW_COMPANY)
+    page.form._save()
+    assert pump(screen.root, lambda: page.form is None)
 
-    root = None
-    try:
-        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
-            root = ctk.CTk()
-            root.geometry(f"{DEFAULT_WINDOW[0]}x{DEFAULT_WINDOW[1]}")
-            sidebar = ctk.CTkFrame(root, width=SIDEBAR_WIDTH, corner_radius=0, fg_color="#FFFFFF")
-            sidebar.grid(row=0, column=1, sticky="nsew")
-            sidebar.grid_propagate(False)
-            root.grid_columnconfigure(0, weight=1)
-            root.grid_rowconfigure(0, weight=1)
-            content = ctk.CTkFrame(root, fg_color="transparent")
-            content.grid(row=0, column=0, sticky="nsew", padx=30, pady=30)
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, dict(NEW_COMPANY, coupon_no="5", price_date="20270110"))
+    page.form._save()
+    assert pump(screen.root, lambda: page.form is None)
 
-            widget = BrokerageCompaniesPage(content, app=FakeApp())
-            widget.pack(fill="both", expand=True)
-            widget.reader = reader
-            root.update_idletasks()
-            root.update()
-            _search(widget, "1001")
-            root.update_idletasks()
-            root.update()
-            yield widget
-    finally:
-        if root is not None:
-            try:
-                root.destroy()
-            except Exception:
-                pass
+    assert len([row for row in read_rows(screen.engine) if row["ccom"] == "3003"]) == 2
 
 
-class TestTheTableFitsTheWindow:
-    def test_the_results_area_is_a_plain_frame_so_the_table_gets_the_real_width(self, shown_page):
-        # الصفحة اللي بتسكرول كانت بتاخد عرض الجدول الطبيعي، فالجدول كان بيطلع
-        # برّه الشاشة ويتقص منه عمود اسم الشركة.
-        assert not isinstance(shown_page.results_scroll, ctk.CTkScrollableFrame)
+# =========================================================
+# 🔢 التحقق من العشريات
+# =========================================================
+def test_letters_in_an_amount_block_the_save(screen):
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, dict(NEW_COMPANY, nominal_usd="abc"))
+    page.form._save()
+    screen.root.update()
 
-    def test_the_screen_uses_the_wrapped_header_and_the_fitting_widths(self, shown_page):
-        table = shown_page.companies_table
-
-        assert table.wrap_headers is True
-        assert table.fit_width is True
-        assert table.header is not None
-
-    def test_all_nine_columns_fit_without_a_horizontal_scrollbar(self, shown_page):
-        # مقاس الشاشة مش مضمون: شاشة runner ويندوز 1024x768، وTk بيقصّر أي
-        # نافذة أكبر من مقاس الشاشة، فالجدول وقتها بيبقى أضيق من الافتراضي.
-        # المعيار الثابت: السكرول الأفقي ما يظهرش غير لما الأعمدة فعلاً مش داخلة
-        # في عرض الجدول الحالي.
-        table = shown_page.companies_table
-        tree_width = table.tree.winfo_width()
-        total = sum(table._widths)
-
-        assert total <= tree_width or table.hscroll.winfo_ismapped() == 1, layout_report(table)
-        assert table.hscroll.winfo_ismapped() == (1 if total > tree_width else 0), \
-            layout_report(table)
-
-    def test_the_nine_columns_need_no_more_than_the_default_window_gives(self, shown_page):
-        # ده المتطلب نفسه: على النافذة الافتراضية 1440x880 التسعة أعمدة بيدخلوا
-        # من غير سكرول أفقي. أقل عرض لكل عمود = أوسع قيمة فيه (مش تقدير)،
-        # فالمقارنة بعرض الجدول الافتراضي مش بمقاس شاشة جهاز البناء.
-        table = shown_page.companies_table
-        needed = sum(table._minimum_widths())
-
-        assert needed <= DEFAULT_TABLE_WIDTH, \
-            dict(layout_report(table), needed=needed, default_table=DEFAULT_TABLE_WIDTH)
-
-    def test_the_company_name_is_the_widest_column(self, shown_page):
-        table = shown_page.companies_table
-        widths = dict(zip([col.key for col in table.display_columns], table._widths))
-
-        assert widths["company_name"] == max(widths.values())
-
-    def test_every_header_word_is_drawn(self, shown_page):
-        table = shown_page.companies_table
-        drawn = " ".join(
-            table.header.itemcget(item, "text")
-            for item in table.header.find_all()
-            if table.header.type(item) == "text"
-        )
-
-        for col in table.columns:
-            for word in col.label.split():
-                assert word in drawn
-
-    def test_every_company_name_is_shown_in_full(self, shown_page):
-        """
-        العمود اللي بيعرّف الصف ما يقصّش ولا حرف: عرضه لازم يسع أطول اسم
-        بالخط اللي بيترسم بيه فعلاً، مش تقدير على ويندوز.
-        """
-        table = shown_page.companies_table
-        widths = dict(zip([col.key for col in table.display_columns], table._widths))
-        name_width = widths["company_name"]
-
-        for row in table.rows:
-            needed = table._body_font.measure(row["company_name"])
-            assert needed <= name_width, row["company_name"]
-            assert name_width - needed >= 8
-
-    def test_the_rows_are_taller_than_the_default_table(self, shown_page):
-        import tkinter.ttk as ttk
-
-        height = ttk.Style().lookup(shown_page.companies_table.style_name, "rowheight")
-
-        assert int(height) == 36
+    assert page.form is not None
+    assert "لازم رقم" in page.form.error_labels["nominal_usd"].cget("text")
+    assert not [row for row in read_rows(screen.engine) if row["ccom"] == "3003"]
 
 
-@pytest.fixture()
-def narrow_page(monkeypatch, reader):
-    """نفس الشاشة على أصغر حجم مسموح للنافذة (1024×640)."""
-    ui_display.require_display()
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    monkeypatch.setattr(BrokerageCompaniesPage, "run_async", _run_now)
+def test_more_than_four_decimals_block_the_save(screen):
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, dict(NEW_COMPANY, market_egp="12.123456"))
+    page.form._save()
+    screen.root.update()
 
-    root = None
-    try:
-        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
-            root = ctk.CTk()
-            root.geometry("1024x640")
-            sidebar = ctk.CTkFrame(root, width=244, corner_radius=0, fg_color="#FFFFFF")
-            sidebar.grid(row=0, column=1, sticky="nsew")
-            sidebar.grid_propagate(False)
-            root.grid_columnconfigure(0, weight=1)
-            root.grid_rowconfigure(0, weight=1)
-            content = ctk.CTkFrame(root, fg_color="transparent")
-            content.grid(row=0, column=0, sticky="nsew", padx=30, pady=30)
-
-            widget = BrokerageCompaniesPage(content, app=FakeApp())
-            widget.pack(fill="both", expand=True)
-            widget.reader = reader
-            root.update_idletasks()
-            root.update()
-            _search(widget, "1001")
-            root.update_idletasks()
-            root.update()
-            yield widget
-    finally:
-        if root is not None:
-            try:
-                root.destroy()
-            except Exception:
-                pass
+    assert page.form is not None
+    assert "لازم رقم" in page.form.error_labels["market_egp"].cget("text")
+    assert not [row for row in read_rows(screen.engine) if row["ccom"] == "3003"]
 
 
-class TestTheSmallestWindowDegradesGracefully:
-    def test_all_columns_stay_reachable_by_scrolling(self, narrow_page):
-        table = narrow_page.companies_table
+def test_the_name_and_the_code_are_required(screen):
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, {"company_name": "", "company_code": ""})
+    page.form._save()
+    screen.root.update()
 
-        assert table.hscroll.winfo_ismapped() == 1
-        assert sum(table._widths) > table.tree.winfo_width()
+    assert "اكتب اسم الشركة" in page.form.error_labels["company_name"].cget("text")
+    assert "اكتب كود الشركة" in page.form.error_labels["company_code"].cget("text")
 
-    def test_no_column_goes_below_its_content(self, narrow_page):
-        table = narrow_page.companies_table
-        widths = dict(zip([col.key for col in table.display_columns], table._widths))
 
-        for row in table.rows:
-            assert table._body_font.measure(row["company_name"]) <= widths["company_name"]
-            assert table._body_font.measure(row["price_date"]) + 8 <= widths["price_date"]
+# =========================================================
+# ✏️ التعديل
+# =========================================================
+def test_editing_loads_the_latest_record_of_the_company(screen):
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "1001")
+    page.lookup.submit()
 
-    def test_the_header_tracks_the_columns_when_the_table_scrolls(self, narrow_page):
-        table = narrow_page.companies_table
-        table.tree.xview_moveto(1.0)
-        narrow_page.update_idletasks()
+    assert pump(screen.root, lambda: page.form is not None), "فورم التعديل ماتفتحش"
+    values = page.form.raw_values()
+    # آخر سجل لـ1001 هو 20261215 (كوبون 3)، مش 20261101 ولا 20261202
+    assert values["price_date"] == "20261215"
+    assert values["coupon_no"] == "3"
+    assert values["market_usd"] == "13.75"
+    assert values["company_name"] == "شركة النيل للأوراق المالية"
+    assert values["company_code"] == "001001"
 
-        tree_first = table.tree.xview()[0]
-        header_first = table.header.xview()[0]
-        assert tree_first > 0
-        assert abs(tree_first - header_first) < 0.02
+
+def test_editing_saves_only_the_loaded_record(screen):
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "1001")
+    page.lookup.submit()
+    assert pump(screen.root, lambda: page.form is not None)
+
+    fill(page.form, {"market_usd": "14.5", "coupon_net": "8.75"})
+    page.form._save()
+    assert pump(screen.root, lambda: page.form is None), "الفورم ماتقفلش بعد الحفظ"
+
+    rows = read_rows(screen.engine)
+    company = [row for row in rows if row["ccom"] == "001001"]
+    assert len(company) == 3, "التعديل زوّد أو قلّل صفوف الشركة"
+    edited = [row for row in company if row["CNO"] == "3"][0]
+    assert float(edited["CAMT2D"]) == 14.5
+    assert float(edited["CAMT"]) == 8.75
+    other = [row for row in company if row["CNO"] == "1" and row["CDAT"] == "20261101"][0]
+    assert float(other["CAMT2D"]) == 12.5
+
+
+def test_an_unknown_code_says_so_and_opens_no_form(screen):
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "999999")
+    page.lookup.submit()
+
+    assert pump(screen.root, lambda: "مفيش" in page.lookup.status_label.cget("text"))
+    assert "مفيش شركة مسجلة" in page.lookup.status_label.cget("text")
+    assert page.form is None
+
+
+def test_an_empty_code_is_refused_before_any_query(screen):
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.submit()
+    screen.root.update()
+
+    assert "اكتب كود الشركة" in page.lookup.status_label.cget("text")
+
+
+def test_a_record_deleted_after_the_lookup_is_not_updated(screen):
+    """حد مسح السجل بعد ما الشاشة قرأته: مفيش صف بيتطابق، فمفيش تعديل."""
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "2002")
+    page.lookup.submit()
+    assert pump(screen.root, lambda: page.form is not None)
+
+    with screen.engine.begin() as connection:
+        connection.execute(text("DELETE FROM [tbl_brokerageCompanies] WHERE ccom = '2002'"))
+
+    page.form._save()
+    assert pump(screen.root, lambda: "مفيش سجل مطابق" in page.form.message_label.cget("text"))
+    assert not [row for row in read_rows(screen.engine) if row["ccom"] == "2002"]

@@ -1,211 +1,361 @@
 # -*- coding: utf-8 -*-
 """
-شاشة «تسجيل شركات الأوراق المالية» — شركات الأوراق المالية المسجلة بكود الشركة.
+شاشة «تسجيل شركات الأوراق المالية» — إضافة شركة جديدة أو تعديل شركة موجودة.
 
-مبنية بنفس شكل شاشة «الشيكات والكمبيالات»: ``BaseInquiryPage`` + ``DataTable``
-والاستعلام في ``screen_queries`` بقيم مربوطة (parameters) مش f-string.
+الشاشة بتفتح على زرارين (طلب محمد في الفويس، 29 ديسمبر):
 
-قواعد الشاشة:
-- المستخدم بيكتب كود الشركة (``ccom``) بس، والفلترة على الكود لوحده.
-- الكود **مش فريد**: الشركة الواحدة ليها أكتر من سجل بأسماء مختلفة، فالشاشة
-  بتعرض كل الصفوف اللي بالكود ده — مفيش TOP 1 ولا اختيار صف واحد.
-- الأعمدة التسعة اللي بتتعرض هي اللي بتتقرأ من السيرفر بس، واسم الجدول في مكان
-  واحد: ``screen_queries.BROKERAGE_COMPANIES_TABLE``.
-- مفيش فرع في الشاشة: الجدول مفيهوش عمود فرع، والكود هو المفتاح الوحيد.
+1. «إضافة شركة جديدة» — فورم بالحقول العشرة، والحفظ في جدول الشركات
+   (``screen_queries.BROKERAGE_COMPANIES_TABLE``).
+2. «تعديل بيانات شركة أوراق مالية موجودة» — نافذة كود الشركة، وبمجرد ما الكود
+   يتكتب الشاشة بتقرا سجلات الشركة وتحمّل **آخر سجل** ليها (الأحدث في تاريخ
+   السعر) في نفس الفورم، والموظف يعدّل ويحفظ.
+
+القراءة والكتابة كلها في ``screen_queries`` (منطق نقي ومختبر)، والتحقق كله في
+``screen_queries.brokerage_company_clean``. الشاشة دي واجهة وتنسيق بس.
+
+ملاحظات على القرارات اللي في الكود:
+- مفيش حقل فرع: الجدول مفيهوش عمود فرع، والكود هو المفتاح.
+- القراءة بكود الشركة بترجع كل سجلاتها (الكود مش فريد)، والاختيار لآخر سجل
+  بيحصل في ``screen_queries.brokerage_latest_row``.
+- التعديل بيطابق السجل الأصلي بكل أعمدته، لأن الجدول مفيهوش مفتاح أساسي معروف
+  والكود مش فريد — أي مطابقة أوسع كانت هتعدّل سجل تاني بالغلط.
 """
+import logging
+
 import customtkinter as ctk
-import pandas as pd
 from sqlalchemy import text
 from tkinter import messagebox
 
 import screen_queries
 
-from gui import query_cap
 from gui.base_inquiry_page import BaseInquiryPage
-from gui.components import DataTable
-from gui.constants import CARD_BG, DB_UNAVAILABLE_MESSAGE, FIB_GOLD, FIB_GREEN, TEXT_DARK
-from gui.table_model import DATE, MONEY, TEXT, column
+from gui.brokerage_company_form import (
+    ADD_TITLE, EDIT_TITLE, CompanyForm, CompanyLookup, form_values_from_row, record_note,
+)
+from gui.constants import (
+    BG_MAIN, CARD_BG, FIB_GOLD, FIB_GOLD_TEXT, FIB_GREEN, FIB_GREEN_DARK, TEXT_DARK, TEXT_MUTED,
+)
+
+RADIUS_CARD = 16
+RADIUS_FIELD = 10
+BORDER_SOFT = "#E2E8F0"
+
+
+def _font(size, weight="normal"):
+    """خط واحد لكل الشاشة: Segoe UI اللي بييجي مع ويندوز."""
+    return ("Segoe UI", size, weight)
 
 
 class BrokerageCompaniesPage(BaseInquiryPage):
-    """تسجيل شركات الأوراق المالية — بحث بكود الشركة، وكل سجلاته تتعرض."""
+    """تسجيل شركات الأوراق المالية — زرارين، فورم إضافة، وفورم تعديل."""
 
     TITLE = "تسجيل شركات الأوراق المالية"
-    SEARCH_PLACEHOLDER = "كود الشركة..."
-    SEARCH_LABEL = "كود الشركة:"
-    EMPTY_MESSAGE = "🔍 لا توجد شركات أوراق مالية مسجلة بهذا الكود"
-    LOADING_TEXT = "جاري البحث في قاعدة البيانات…"
-    # مفيش فرع في الجدول ولا في الطلب: الكود هو المفتاح الوحيد
+    # الشاشة مالهاش شكل (فرع + حقل بحث + جدول نتائج): هيكلها بيتبني هنا
+    USE_STANDARD_CHROME = False
     SHOW_BRANCH = False
+    LOADING_TEXT = "جاري البحث في قاعدة البيانات…"
+    ERROR_TITLE = "تعذر إكمال العملية:\n"
+    START_HINT = "اختار «إضافة شركة جديدة» أو «تعديل بيانات شركة أوراق مالية موجودة»."
 
     # =========================================================
     # 🧩 البناء
     # =========================================================
     def build(self):
-        self._current_df = pd.DataFrame()
-        self._company_code = "—"
+        self.main_container = ctk.CTkFrame(self, fg_color=BG_MAIN)
+        self.main_container.pack(fill="both", expand=True)
+        self._build_header()
 
-    def _build_results_area(self):
-        """
-        منطقة النتائج هنا إطار عادي مش صفحة بتسكرول.
+        self.body = ctk.CTkFrame(self.main_container, fg_color=BG_MAIN)
+        self.body.pack(fill="both", expand=True)
 
-        الجدول نفسه هو اللي بيسكرول رأسيًا (ttk Treeview)، فلو حطيناه جوّا
-        صفحة بتسكرول كان بيتاخد عرضه الطبيعي (مجموع عروض الأعمدة) وبيطلع برّه
-        الشاشة — ده اللي كان بيقص عمود اسم الشركة. الإطار العادي بيدّي الجدول
-        عرض الشاشة الحقيقي، والجدول بيوزّع الأعمدة عليه.
-        """
-        self.results_scroll = ctk.CTkFrame(self.main_container, fg_color="transparent")
-        self.results_scroll.pack(fill="both", expand=True, padx=12, pady=(0, 12))
+        self.form = None
+        self.lookup = None
+        self._last_lookup_code = ""
+        self.show_landing()
+
+    def _build_header(self):
+        """نفس هيدر باقي الشاشات: شريط أخضر، خط ذهبي، والعنوان على اليمين."""
+        header = ctk.CTkFrame(self.main_container, fg_color=FIB_GREEN, height=65, corner_radius=0)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        ctk.CTkFrame(self.main_container, fg_color=FIB_GOLD, height=4, corner_radius=0).pack(fill="x")
+        ctk.CTkLabel(header, text=self.TITLE, font=_font(22, "bold"),
+                     text_color=CARD_BG).pack(side="right", padx=30, pady=15)
+
+    def _clear_body(self):
+        for widget in self.body.winfo_children():
+            widget.destroy()
 
     # =========================================================
-    # 🔍 البحث
+    # 🏠 الحالة الأولى: زرارين
     # =========================================================
-    def on_search(self):
-        company_code = self.search_entry.get().strip()
-        if not company_code:
-            messagebox.showwarning("تنبيه", "يرجى إدخال كود الشركة أولاً")
-            self.search_entry.focus()
-            return
+    def show_landing(self):
+        """شاشة البداية: زرار الإضافة وزرار التعديل، ومفيش حقل بحث."""
+        self._clear_body()
 
-        self._company_code = company_code
-        self.show_loading()
+        wrap = ctk.CTkFrame(self.body, fg_color="transparent")
+        wrap.pack(fill="both", expand=True, padx=30, pady=(22, 26))
+
+        heading = ctk.CTkFrame(wrap, fg_color="transparent")
+        heading.pack(fill="x", pady=(0, 4))
+        ctk.CTkLabel(heading, text="اختار العملية اللي عايز تعملها", font=_font(17, "bold"),
+                     text_color=TEXT_DARK).pack(side="right")
+        ctk.CTkLabel(heading, text="اسم الشركة وكودها مطلوبين، وباقي الحقول اختيارية.",
+                     font=_font(12, "bold"), text_color=TEXT_MUTED).pack(side="left")
+
+        cards = ctk.CTkFrame(wrap, fg_color="transparent")
+        cards.pack(expand=True)
+        cards.grid_columnconfigure(0, weight=1, uniform="action")
+        cards.grid_columnconfigure(1, weight=1, uniform="action")
+        cards.grid_rowconfigure(0, weight=1)
+
+        self.add_button = self._action_card(
+            cards, 0, "＋", ADD_TITLE,
+            "سجّل شركة أوراق مالية جديدة: كودها، قيمة السهم، والسعر والكوبون.",
+            FIB_GREEN, "#FFFFFF", self.open_add_form,
+        )
+        self.edit_button = self._action_card(
+            cards, 1, "✎", EDIT_TITLE,
+            "اكتب كود الشركة، وهنجيب آخر سجل ليها ونفتحه تعدّل بياناته وتحفظ.",
+            CARD_BG, FIB_GOLD_TEXT, self.open_edit_lookup,
+        )
+
+    def _action_card(self, parent, index, icon, label, subtitle, fill, text_color, command):
+        """كارت العملية: أيقونة، سطر توضيحي، وزرار بالنص اللي محمد قاله."""
+        card = ctk.CTkFrame(parent, fg_color=CARD_BG, corner_radius=RADIUS_CARD,
+                            border_width=1, border_color=BORDER_SOFT)
+        # RTL: أول كارت على اليمين
+        card.grid(row=0, column=1 - index, padx=16, pady=6, sticky="nsew")
+        card.grid_propagate(False)
+        card.configure(width=430, height=350)
+
+        inner = ctk.CTkFrame(card, fg_color="transparent")
+        inner.pack(expand=True, fill="both", padx=28, pady=26)
+
+        accent = FIB_GREEN if fill == FIB_GREEN else FIB_GOLD
+        ctk.CTkLabel(inner, text=icon, font=_font(30, "bold"), width=74, height=74,
+                     fg_color=accent, text_color="#FFFFFF",
+                     corner_radius=999).pack(pady=(6, 20))
+
+        ctk.CTkLabel(inner, text=subtitle, font=_font(14), text_color=TEXT_MUTED,
+                     justify="center", wraplength=350).pack()
+
+        button = ctk.CTkButton(
+            inner, text=label, font=_font(15, "bold"),
+            fg_color=fill, hover_color=FIB_GREEN_DARK if fill == FIB_GREEN else "#FBF6EC",
+            text_color=text_color,
+            border_width=0 if fill == FIB_GREEN else 1,
+            border_color=FIB_GOLD,
+            width=370, height=56, corner_radius=RADIUS_FIELD, command=command,
+        )
+        button.pack(side="bottom", pady=(18, 0))
+
+        # الكارت كله بيتضغط، مش الزرار بس
+        for widget in (card, inner):
+            widget.bind("<Button-1>", lambda _event, action=command: action())
+        return button
+
+    # =========================================================
+    # ➕ إضافة شركة جديدة
+    # =========================================================
+    def open_add_form(self):
+        self.form = CompanyForm(self.winfo_toplevel(), mode="add",
+                                on_submit=self._submit_new_company)
+        return self.form
+
+    def _submit_new_company(self, clean, _original=None):
+        """حفظ شركة جديدة — الإدخال في الخلفية، والفورم هو اللي بيعرض النتيجة."""
+        form = self.form
 
         def work():
-            engine = self.get_engine()
-            if not engine:
-                raise Exception(DB_UNAVAILABLE_MESSAGE)
-            sql, params = screen_queries.brokerage_company_rows(company_code)
-            return query_cap.read_sql(text(sql), engine, params=params)
+            try:
+                engine = self.get_engine()
+                sql, params = screen_queries.brokerage_company_insert(clean)
+                with engine.begin() as connection:
+                    inserted = connection.execute(text(sql), params).rowcount
+                return ("inserted", inserted)
+            except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
+                logging.exception("فشل تسجيل شركة أوراق مالية: %s", error)
+                return ("error", str(error))
 
-        self.run_async(work, self._on_data_loaded)
+        self.run_async(work, lambda result: self._on_insert_done(form, clean, result))
 
-    def _on_data_loaded(self, df):
-        self._current_df = df
-        self._render_page()
-
-    # =========================================================
-    # 📋 العرض
-    # =========================================================
-    def _render_page(self):
-        self.clear_results()
-
-        if self._current_df.empty:
-            self.show_empty()
+    def _on_insert_done(self, form, clean, result):
+        kind = result[0] if result else "error"
+        if kind == "error":
+            self._form_failed(form, result[1])
+            return
+        if kind != "inserted":
+            return
+        if result[1] == 0:
+            # الجملة نفسها اللي رفضت الإدخال: نفس الكود ونفس الاسم موجودين
+            self._form_failed(
+                form,
+                "السجل ده مسجل بالفعل لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر. "
+                "لو عايز تغيّر بياناته استخدم «تعديل بيانات شركة أوراق مالية موجودة».")
+            self._log_step("إضافة مرفوضة: الشركة مكررة", clean.get("company_code", ""))
             return
 
-        self._render_header()
-
-        rows = []
-        for _, row in self._current_df.iterrows():
-            rows.append({
-                "company_name": self._company_name(row.get("cname")),
-                "nominal_usd": self._money(row.get("CAMT1D")),
-                "nominal_egp": self._money(row.get("CAMT1P")),
-                "market_usd": self._money(row.get("CAMT2D")),
-                "market_egp": self._money(row.get("CAMT2P")),
-                "price_date": self.format_date_str(row.get("CDAT")),
-                "coupon_no": self._cell(row, "CNO"),
-                "last_coupon_date": self.format_date_str(row.get("CDATL")),
-                "coupon_net": self._money(row.get("CAMT")),
-            })
-
-        self.companies_table = DataTable(
-            self.results_scroll,
-            [
-                # اسم الشركة هو اللي بيثبّت الصف: أعرض عمود وأكبر وزن في التمدد،
-                # وأقل عرض ليه بيسيب اسم كامل يبان من غير قص.
-                # قرار محمد: الاسم 340 والباقي 110. الأعمدة التانية بتقدر
-                # تنزل لأقل عرض يسع أوسع قيمة فيها لما الشاشة تضيق، عشان
-                # الجدول كله يدخل من غير سكرول — والاسم عمره ما بينزل عن 340.
-                column("company_name", "اسم الشركة", TEXT, 340, min_width=340, weight=1),
-                column("nominal_usd", "القيمة الاسمية للسهم بالدولار الأمريكي", MONEY, 110, weight=1),
-                column("nominal_egp", "القيمة الاسمية للسهم بالجنيه المصري", MONEY, 110, weight=1),
-                column("market_usd", "القيمة السوقية للسهم بالدولار الأمريكي", MONEY, 110, weight=1),
-                column("market_egp", "القيمة السوقية للسهم بالجنيه المصري", MONEY, 110, weight=1),
-                column("price_date", "تاريخ السعر", DATE, 110, weight=1),
-                column("coupon_no", "رقم الكوبون المرفق", TEXT, 110, weight=1),
-                column("last_coupon_date", "تاريخ صرف آخر كوبون", DATE, 110, weight=1),
-                column("coupon_net", "صافي قيمة الكوبون", MONEY, 110, weight=1),
-            ],
-            height=12,
-            # صف الإجماليات مالوش معنى هنا: جمع «القيمة الاسمية للسهم» بين سجلات
-            # شركات مختلفة مش رقم بيتصرف.
-            show_totals=False,
-            empty_text=self.EMPTY_MESSAGE,
-            # عرض الشاشة: العناوين العربية الطويلة بتلف على سطور بدل ما تتقص،
-            # والعروض بتتوزّع على عرض الشاشة الفعلي.
-            wrap_headers=True,
-            fit_width=True,
-            row_height=36,
-            stripe="#F6F8FB",
-            header_bg=FIB_GREEN,
-            header_fg="#FFFFFF",
-            header_accent=FIB_GOLD,
-        )
-        self.companies_table.pack(fill="both", expand=True, padx=6, pady=(0, 6))
-        self.companies_table.set_rows(rows, more=query_cap.LAST_RESULT_MORE["more"])
-        self._timing_rows = len(rows)
-
-    def _render_header(self):
-        """سطر الكود: الكود اللي المستخدم كتبه وعدد السجلات اللي رجعت له."""
-        header = ctk.CTkFrame(self.results_scroll, fg_color=CARD_BG, corner_radius=10,
-                              border_width=1, border_color="#CBD5E1")
-        header.pack(fill="x", padx=10, pady=(0, 8))
-
-        ctk.CTkLabel(header, text="شركات الأوراق المالية المسجلة بالكود",
-                     font=("Segoe UI", 15, "bold"),
-                     text_color=FIB_GREEN).pack(anchor="e", padx=15, pady=(10, 0))
-
-        grid = ctk.CTkFrame(header, fg_color="transparent")
-        grid.pack(fill="x", padx=10, pady=(6, 10))
-        for col in range(2):
-            grid.grid_columnconfigure(col, weight=1)
-
-        boxes = (
-            ("عدد السجلات", str(len(self._current_df)), TEXT_DARK),
-            ("كود الشركة", self._company_code, FIB_GREEN),
-        )
-        for index, (title, value, color) in enumerate(boxes):
-            self.create_info_box(grid, 0, index, title, value, val_color=color)
+        self._log_step("تم تسجيل شركة أوراق مالية",
+                       f"{clean.get('company_code', '')} — {clean.get('company_name', '')}")
+        if form is not None:
+            form.saved()
+        self.form = None
+        messagebox.showinfo("تم", f"تم تسجيل شركة «{clean.get('company_name', '')}».")
 
     # =========================================================
-    # 🔢 أدوات القيم
+    # ✏️ تعديل شركة موجودة
     # =========================================================
-    def _company_name(self, value):
-        """
-        اسم الشركة زي ما هو بعد فصل الكلمات المُلزوقة من استيراد الـETL.
+    def open_edit_lookup(self):
+        self.lookup = CompanyLookup(self.winfo_toplevel(), on_lookup=self._lookup_company)
+        return self.lookup
 
-        نفس القاعدة اللي بتطبق على كل عمود اسم في البرنامج (``fix_arabic_name``).
-        الاسم مش ``_name``: ده اسم الويدجت في tkinter نفسه، وكان بيغطي الدالة.
-        """
-        if pd.isna(value):
-            return "—"
-        text_value = str(value).strip()
-        if not text_value:
-            return "—"
-        return self.fix_arabic_name(text_value)
+    def _lookup_company(self, code):
+        """قراءة سجلات الشركة بكودها — القراءة في الخلفية، والنافذة بتستنى."""
+        lookup = self.lookup
+        self._last_lookup_code = code
 
-    @staticmethod
-    def _cell(row, key, default="—"):
-        """قيمة نصية للخلية: من غير أصفار عشرية زايدة، والفاضي «—»."""
+        def work():
+            try:
+                engine = self.get_engine()
+                sql, params = screen_queries.brokerage_company_records(code)
+                with engine.connect() as connection:
+                    rows = [dict(row) for row in
+                            connection.execute(text(sql), params).mappings().all()]
+                return ("rows", rows)
+            except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
+                logging.exception("فشل قراءة شركة أوراق مالية بالكود %s: %s", code, error)
+                return ("error", str(error))
+
+        self.run_async(work, lambda result: self._on_lookup_done(lookup, code, result))
+
+    def _on_lookup_done(self, lookup, code, result):
+        kind = result[0] if result else "error"
+        if kind == "error":
+            if lookup is not None:
+                lookup.failed(result[1])
+            return
+        if kind != "rows":
+            return
+
+        rows = result[1]
+        if not rows:
+            if lookup is not None:
+                lookup.not_found(code)
+            return
+
+        latest = screen_queries.brokerage_latest_row(rows)
+        if lookup is not None:
+            try:
+                lookup.destroy()
+            except Exception:
+                pass
+        self.lookup = None
+        self._log_step("تحميل آخر سجل شركة للتعديل",
+                       f"{code} — {len(rows)} سجل")
+        self._open_edit_form(latest)
+
+    def _open_edit_form(self, row):
+        self.form = CompanyForm(
+            self.winfo_toplevel(), mode="edit",
+            values=form_values_from_row(row),
+            original=dict(row or {}),
+            note=record_note(row),
+            on_submit=self._submit_company_edit,
+        )
+        return self.form
+
+    def _submit_company_edit(self, clean, original):
+        form = self.form
+
+        def work():
+            try:
+                engine = self.get_engine()
+                conflict_sql, conflict_params = screen_queries.brokerage_company_conflicts(
+                    clean, original)
+                update_sql, update_params = screen_queries.brokerage_company_update(
+                    clean, original)
+                with engine.begin() as connection:
+                    conflicts = connection.execute(
+                        text(conflict_sql), conflict_params).scalar()
+                    if int(conflicts or 0) > 0:
+                        return ("conflict", int(conflicts))
+                    updated = connection.execute(text(update_sql), update_params).rowcount
+                return ("updated", updated)
+            except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
+                logging.exception("فشل تعديل شركة أوراق مالية: %s", error)
+                return ("error", str(error))
+
+        self.run_async(work, lambda result: self._on_edit_done(form, clean, result))
+
+    def _on_edit_done(self, form, clean, result):
+        kind = result[0] if result else "error"
+        if kind == "error":
+            self._form_failed(form, result[1])
+            return
+        if kind == "conflict":
+            self._form_failed(
+                form,
+                "فيه سجل تاني لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر، "
+                "فالتعديل كان هيعمل تكرار. غيّر رقم الكوبون أو تاريخ السعر.")
+            return
+        if kind != "updated":
+            return
+
+        updated = result[1]
+        if updated == 0:
+            self._form_failed(
+                form,
+                "مفيش سجل مطابق للبيانات اللي اتقرت — يبدو إن حد عدّل السجل في نفس الوقت. "
+                "ابحث بالكود تاني وعدّل من جديد.")
+            return
+        if updated > 1:
+            self._form_failed(
+                form,
+                f"فيه {updated} سجلات مطابقة تمامًا، والتعديل كان هيطولهم كلهم. "
+                "مفيش حاجة اتعدلت — كلّم الأدمن.")
+            return
+
+        self._log_step("تم تعديل بيانات شركة أوراق مالية",
+                       f"{clean.get('company_code', '')} — {clean.get('company_name', '')}")
+        if form is not None:
+            form.saved()
+        self.form = None
+        messagebox.showinfo("تم", f"تم تعديل بيانات شركة «{clean.get('company_name', '')}».")
+
+    # =========================================================
+    # ⚠️ الأخطاء والسجل
+    # =========================================================
+    def _form_failed(self, form, message):
+        """الفورم بيفضل مفتوح والرسالة جواه — مفيش فقدان للبيانات المكتوبة."""
+        if form is not None:
+            form.show_message(message)
+            return
+        messagebox.showerror("خطأ", message)
+
+    def show_error(self, error):
+        """خطأ عام (مفيش فورم مفتوح): رسالة واحدة مفهومة، والسجل فيه التفاصيل."""
+        logging.error("خطأ في شاشة شركات الأوراق المالية: %s", error)
+        messagebox.showerror("خطأ", f"{self.ERROR_TITLE}{error}")
+
+    # الشاشة مالهاش منطقة نتايج (مفيش جدول): الحالات دي مش موجودة أصلًا،
+    # والتحميل والخطأ بيظهروا في نافذة الكود أو في الفورم نفسه.
+    def show_loading(self, text=None):
+        return None
+
+    def show_empty(self, message=None):
+        return None
+
+    def clear_results(self):
+        return None
+
+    def _log_step(self, description, detail=""):
+        """سطر في سجل البرنامج: ``audit_log`` بيكتب في ملف اللوج بتاع المستخدم."""
+        message = f"شركات الأوراق المالية: {description} — {detail}"
+        logging.info(message)
         try:
-            value = row[key]
-        except (KeyError, IndexError):
-            return default
-        if pd.isna(value):
-            return default
-        text_value = str(value).strip()
-        if text_value.endswith(".0"):
-            text_value = text_value[:-2]
-        return text_value or default
-
-    @staticmethod
-    def _money(value):
-        """مبلغ للعرض: رقم، أو None لو القيمة فاضية أو مش رقم — الجدول بيسيبها فاضية."""
-        try:
-            number = float(value)
-        except (TypeError, ValueError):
-            return None
-        if pd.isna(number):
-            return None
-        return number
+            from audit_log import get_step_logger
+            get_step_logger().step(screen=type(self).__name__, step="brokerage_company_save",
+                                   description=description, detail=detail)
+        except Exception as log_error:  # السجل مش شرط لنجاح الحفظ
+            logging.debug("تعذر الكتابة في سجل الخطوات: %s", log_error)

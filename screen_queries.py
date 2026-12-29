@@ -11,6 +11,8 @@ screen_queries — جمل SQL الخاصة بالشاشات، مكتوبة مر�
 
 الملف ده منطق نقي (مفيش tkinter ولا pandas)، فالاختبارات بتشغّله مباشرة.
 """
+import datetime
+import decimal
 import re
 
 import statement_balance
@@ -326,6 +328,316 @@ def brokerage_company_rows(company_code):
     params = _variant_params(
         "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
     return sql, params
+
+
+# =========================================================
+# ✍️ تسجيل/تعديل شركة أوراق مالية — نفس الجدول ونفس الأعمدة
+# =========================================================
+# الحقول اللي في الفورم بترتيب محمد، وكل واحد قدامه عموده في الجدول.
+# مفيش عمود مخترع: كل عمود هنا هو اللي الشاشة بتقراه فعلاً في
+# ``BROKERAGE_COMPANY_COLUMNS`` فوق، فالكتابة والقراءة على نفس الأعمدة.
+BROKERAGE_FORM_FIELDS = (
+    ("company_name", "cname"),
+    ("company_code", "ccom"),
+    ("nominal_usd", "CAMT1D"),
+    ("nominal_egp", "CAMT1P"),
+    ("market_usd", "CAMT2D"),
+    ("market_egp", "CAMT2P"),
+    ("price_date", "CDAT"),
+    ("coupon_no", "CNO"),
+    ("last_coupon_date", "CDATL"),
+    ("coupon_net", "CAMT"),
+)
+
+# المبالغ والتواريخ: كل نوع له تحقق واحد. الحقل الاختياري اللي فاضي بيتخزن
+# NULL — الجدول أصلاً فيه صفوف ناقصة، والفورم مش بيفترض قيمة مكانش قالها.
+BROKERAGE_AMOUNT_FIELDS = (
+    "nominal_usd", "nominal_egp", "market_usd", "market_egp", "coupon_net",
+)
+BROKERAGE_DATE_FIELDS = ("price_date", "last_coupon_date")
+BROKERAGE_REQUIRED_FIELDS = ("company_name", "company_code")
+
+# أقصى عدد أرقام عشرية في المبلغ — دقة أعمدة المبالغ في الجدول.
+BROKERAGE_MAX_DECIMALS = 4
+
+_AMOUNT_PATTERN = re.compile(r"\d+(?:\.\d{1,%d})?" % BROKERAGE_MAX_DECIMALS)
+_DATE_PATTERN = re.compile(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})")
+
+
+def _english_digits(value):
+    """نص الأرقام بأرقام إنجليزية — الكيبورد العربي بيكتب ٠١٢ و١٢٣."""
+    return "" if value is None else str(value).strip().translate(_ARABIC_DIGITS)
+
+
+def brokerage_parse_amount(value):
+    """
+    مبلغ من نص المستخدم → ``Decimal``، أو None لو النص مش رقم.
+
+    بيقبل الأرقام العربية الهندية وفاصلة الآلاف، ويرفض السالب والحروف
+    وأكتر من ``BROKERAGE_MAX_DECIMALS`` رقم عشري (السيرفر كان هيدوّرها بصمت).
+    """
+    text = _english_digits(value).replace(",", "").replace(" ", "")
+    if not text or not _AMOUNT_PATTERN.fullmatch(text):
+        return None
+    return decimal.Decimal(text)
+
+
+def brokerage_parse_date(value):
+    """
+    تاريخ من نص المستخدم → ``YYYYMMDD`` زي ما الجدول بيخزنه، أو None.
+
+    بيقبل 20261231 و2026-12-31 و2026/12/31، ويرفض أي تاريخ مش موجود
+    (20260231 مثلاً) قبل ما يوصل للسيرفر.
+    """
+    text = _english_digits(value).replace(" ", "")
+    match = _DATE_PATTERN.fullmatch(text)
+    if not match:
+        return None
+    year, month, day = (int(part) for part in match.groups())
+    try:
+        moment = datetime.date(year, month, day)
+    except ValueError:
+        return None
+    return moment.strftime("%Y%m%d")
+
+
+def brokerage_company_clean(values):
+    """
+    تنضيف وتحقق قيم الفورم → ``(قيم جاهزة للحفظ، أخطاء لكل حقل)``.
+
+    اسم الشركة وكودها مطلوبين (بيهم بيتسجل السجل)، والباقي اختياري: الفاضي
+    بيتخزن NULL، والمكتوب بيتحقق منه. رسائل الخطأ عربية ومكتوبة للحقل نفسه
+    عشان الشاشة تحطها تحت الخانة اللي غلط.
+    """
+    values = dict(values or {})
+    clean = {}
+    errors = {}
+
+    name = _text(values.get("company_name"))
+    if not name:
+        errors["company_name"] = "اكتب اسم الشركة"
+    clean["company_name"] = name
+
+    code = _text(values.get("company_code"))
+    if not code:
+        errors["company_code"] = "اكتب كود الشركة"
+    clean["company_code"] = code
+
+    for field in BROKERAGE_AMOUNT_FIELDS:
+        raw = _text(values.get(field))
+        if not raw:
+            clean[field] = None
+            continue
+        amount = brokerage_parse_amount(raw)
+        if amount is None:
+            errors[field] = (
+                "لازم رقم موجب، وبأربع أرقام عشرية على الأكثر (مثال: 12.50)"
+            )
+        clean[field] = amount
+
+    for field in BROKERAGE_DATE_FIELDS:
+        raw = _text(values.get(field))
+        if not raw:
+            clean[field] = None
+            continue
+        day = brokerage_parse_date(raw)
+        if day is None:
+            errors[field] = "التاريخ لازم يكون 20261231 أو 2026-12-31"
+        clean[field] = day
+
+    coupon = _text(values.get("coupon_no"))
+    clean["coupon_no"] = coupon or None
+
+    return clean, errors
+
+
+# سجلات الشركة كاملة للتعديل: نفس أعمدة العرض + الكود (ccom)، لأن الفورم
+# بيعرض الكود ويحفظه، والتعديل بيطابق السجل بكوده.
+BROKERAGE_COMPANY_RECORD_COLUMNS = ("ccom",) + BROKERAGE_COMPANY_COLUMNS
+
+
+def brokerage_company_records(company_code):
+    """
+    سجلات شركة أوراق مالية كاملة (بالكود) — لشاشة التعديل.
+
+    نفس فلترة ``brokerage_company_rows`` بالظبط (الكود بكل أشكاله المتخزنة،
+    وكل صفوف الشركة بترجع)، بس الكود نفسه مع الأعمدة عشان الفورم يفتح على
+    السجل بكوده ويحفظه. الترتيب نفسه، والاختيار بين الصفوف بيحصل في
+    ``brokerage_latest_row``.
+
+    بيرجع (sql, params).
+    """
+    sql = f"""
+        SELECT {", ".join(BROKERAGE_COMPANY_RECORD_COLUMNS)}
+        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        WHERE ccom IN (:company_0, :company_1, :company_2, :company_3)
+        ORDER BY cname, CNO, CDAT
+    """
+    params = _variant_params(
+        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
+    return sql, params
+
+
+def brokerage_company_insert(values):
+    """
+    إضافة شركة جديدة — إدخال واحد، والتكرار محسوم جوه نفس الجملة.
+
+    السجل بيتعتبر مكرر لو نفس الشركة (الكود بأي شكل من أشكاله المتخزنة + الاسم)
+    ليها سجل بنفس رقم الكوبون ونفس تاريخ السعر. الكود لوحده مش مفتاح: الشركة
+    الواحدة ليها أكتر من سجل بأسماء مختلفة وبأكوابين وتواريخ مختلفة (زي ما
+    شاشة العرض وترتيبها بيفترضوا)، فمنع الكود أو الاسم لوحده كان هيمنع تسجيل
+    سجل جديد مشرووع لنفس الشركة.
+
+    ``WHERE NOT EXISTS`` جوه جملة الإدخال نفسها: الفحص والإدخال بيحصلوا في
+    خطوة واحدة على السيرفر، فمستخدمين الاتنين بيضغطوا حفظ في نفس اللحظة
+    مايقدروش يسجلوا نفس السجل مرتين. ``rowcount`` صفر = مكرر.
+
+    بيرجع (sql, params).
+    """
+    columns = [column for _field, column in BROKERAGE_FORM_FIELDS]
+    placeholders = [f":{field}" for field, _column in BROKERAGE_FORM_FIELDS]
+    duplicate = " AND ".join((
+        "ccom IN (:code_0, :code_1, :code_2, :code_3)",
+        "cname = :company_name",
+        "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))",
+        "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))",
+    ))
+    sql = f"""
+        INSERT INTO {safe_table(BROKERAGE_COMPANIES_TABLE)}
+            ({", ".join(columns)})
+        SELECT {", ".join(placeholders)}
+        WHERE NOT EXISTS (
+            SELECT 1
+            FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+            WHERE {duplicate}
+        )
+    """
+    params = dict(values)
+    params.update(_variant_params(
+        "code", statement_balance.client_number_variants(values.get("company_code")),
+        COMPANY_CODE_SLOTS))
+    return sql, params
+
+
+def _brokerage_original_params(original):
+    """باراميترات السجل الأصلي زي ما اتقرا من الجدول، بأسماء ``orig_*``."""
+    return {f"orig_{field}": brokerage_row_value(original, column)
+            for field, column in BROKERAGE_FORM_FIELDS}
+
+
+def brokerage_company_update(values, original):
+    """
+    تعديل سجل شركة موجود — بيوصل للسجل بالظبط اللي اتقرا.
+
+    الجدول مفيهوش مفتاح أساسي معروف، والكود مش فريد، فالتعديل بيطابق **كل**
+    الأعمدة العشرة زي ما اتقرت (والـNULL بيتطابق مع الـNULL). كده مستحيل
+    يتعدل سجل تاني بالغلط، ولو حد عدّل السجل في نفس اللحظة مفيش صف بيتطابق
+    والشاشة بتقول للموظف يبحث تاني.
+
+    بيرجع (sql, params).
+    """
+    assignments = ", ".join(
+        f"{column} = :{field}" for field, column in BROKERAGE_FORM_FIELDS
+    )
+    match = " AND ".join(
+        f"({column} = :orig_{field} OR ({column} IS NULL AND :orig_{field} IS NULL))"
+        for field, column in BROKERAGE_FORM_FIELDS
+    )
+    sql = f"""
+        UPDATE {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        SET {assignments}
+        WHERE {match}
+    """
+    params = dict(values)
+    params.update(_brokerage_original_params(original))
+    return sql, params
+
+
+def brokerage_company_conflicts(values, original):
+    """
+    عدد السجلات التانية اللي هتبقى مكررة بعد التعديل.
+
+    نفس تعريف التكرار بتاع الإضافة: نفس الكود ونفس الاسم ونفس رقم الكوبون
+    ونفس تاريخ السعر. السجل اللي بيتعدل نفسه مستثنى (هو اللي بيطابق قيمه
+    الأصلية)، فصفر = التعديل آمن.
+
+    بيرجع (sql, params).
+    """
+    match = " AND ".join(
+        f"({column} = :orig_{field} OR ({column} IS NULL AND :orig_{field} IS NULL))"
+        for field, column in BROKERAGE_FORM_FIELDS
+    )
+    duplicate = " AND ".join((
+        "ccom IN (:code_0, :code_1, :code_2, :code_3)",
+        "cname = :company_name",
+        "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))",
+        "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))",
+    ))
+    sql = f"""
+        SELECT COUNT(*) AS conflicts
+        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        WHERE {duplicate}
+          AND NOT ({match})
+    """
+    params = dict(values)
+    params.update(_brokerage_original_params(original))
+    params.update(_variant_params(
+        "code", statement_balance.client_number_variants(values.get("company_code")),
+        COMPANY_CODE_SLOTS))
+    return sql, params
+
+
+def brokerage_row_value(row, column, default=None):
+    """
+    قيمة عمود من صف نتيجة، بحالة الأحرف اللي راجعة من السيرفر.
+
+    SQL Server بيرجّع اسم العمود زي ما هو في الجدول (CAMT1D)، وقواعد تانية
+    بترجّعه بحالة مختلفة — والقارن هنا مش بيفرق بين حالة الأحرف زي ما SQL Server
+    نفسه ما بيفرقش في أسماء الأعمدة.
+    """
+    if row is None:
+        return default
+    try:
+        if column in row:
+            return row[column]
+    except TypeError:
+        return default
+    wanted = str(column).lower()
+    for key, value in row.items():
+        if str(key).lower() == wanted:
+            return value
+    return default
+
+
+def _coupon_sort_key(value):
+    """ترتيب رقم الكوبون: الرقم الرقمي برقمه، وأي نص تاني بعده."""
+    text = _plain_code(value)
+    if text.isdigit():
+        return (0, int(text), "")
+    return (1, 0, text)
+
+
+def brokerage_latest_row(rows):
+    """
+    آخر سجل للشركة من صفوفها.
+
+    «آخر سجل» = الأحدث في تاريخ السعر (CDAT)، وبعده الأحدث في تاريخ صرف آخر
+    كوبون (CDATL)، وبعده أعلى رقم كوبون. التاريخ الفاضي بيتحسب الأقدم، عشان
+    سجل له تاريخ يغلب سجل من غير تاريخ. بيرجع dict أو None.
+    """
+    rows = list(rows or [])
+    if not rows:
+        return None
+
+    def key(row):
+        return (
+            securities_day_key(brokerage_row_value(row, "CDAT")),
+            securities_day_key(brokerage_row_value(row, "CDATL")),
+            _coupon_sort_key(brokerage_row_value(row, "CNO")),
+            _text(brokerage_row_value(row, "cname")),
+        )
+
+    return max(rows, key=key)
 
 
 # =========================================================
