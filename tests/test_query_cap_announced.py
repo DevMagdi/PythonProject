@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLE_SCREENS = {
     "returned_cheques", "stopped_cheques", "rejected_cheques",
     "cancelled_certs", "mandates", "instructions", "cheques_and_promissory",
-    "brokerage_companies",
+    "brokerage_companies", "securities_movement",
 }
 
 

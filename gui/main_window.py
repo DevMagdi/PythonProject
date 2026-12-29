@@ -87,6 +87,7 @@ MENU_STRUCTURE = [
     ]),
     ("الأوراق المالية", [
         ("تسجيل شركات الأوراق المالية", "brokerage_companies"),
+        ("حركة أوراق مالية", "securities_movement"),
     ]),
 ]
 

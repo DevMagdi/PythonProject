@@ -63,7 +63,8 @@ def test_the_sql_scripts_are_balanced():
                  "create_cancelled_clients_lookup.sql",
                  "cancelled_clients_nightly_job.sql",
                  "index_cheques_and_promissory.sql",
-                 "index_brokerage_companies.sql"):
+                 "index_brokerage_companies.sql",
+                 "index_securities_movement.sql"):
         text = _text(f"deploy/sql/{name}")
         assert text.count("/*") == text.count("*/"), name
         assert text.lower().count("begin") >= text.lower().count("\nend"), name
@@ -358,3 +359,58 @@ def test_the_brokerage_index_script_says_what_to_do_when_the_key_does_not_fit():
     assert "max_length = -1" in script
     assert "900" in script
     assert "create_cancelled_clients_lookup.sql" in script
+
+
+# ---------------------------------------------------------------------------
+# فهارس شاشة «حركة أوراق مالية»
+# ---------------------------------------------------------------------------
+def test_the_securities_index_script_covers_exactly_what_the_code_queries():
+    """
+    مفاتيح الفهارس = شروط الاستعلام بالظبط، وأعمدة العرض INCLUDE، وأسماء
+    الجداول والأعمدة من ثوابت البايثون نفسها — مش نسخة تانية من الأسماء.
+    """
+    import screen_queries
+
+    script = _text("deploy/sql/index_securities_movement.sql")
+    query, _params = screen_queries.securities_movement_rows("001", "1001", "55", "10", "1")
+    file_query, _file_params = screen_queries.securities_file_row("55")
+
+    for table in (screen_queries.SECURITIES_MOVEMENT_TABLE,
+                  screen_queries.SECURITIES_UPDATE_TABLE,
+                  screen_queries.SECURITIES_FILE_TABLE):
+        assert table in script, table
+
+    for key in ("branch", "account", "file_no", "company", "currency"):
+        column = screen_queries.SECURITIES_MOVEMENT_COLUMNS[key]
+        assert column in query, column
+        assert f"N'{column}'" in script, column
+
+    for key in ("serial", "date", "code2", "employee"):
+        column = screen_queries.SECURITIES_UPDATE_COLUMNS[key]
+        assert column in query, column
+        assert f"N'{column}'" in script, column
+
+    for key in ("code", "name"):
+        column = screen_queries.SECURITIES_FILE_COLUMNS[key]
+        assert column in file_query, column
+        assert f"N'{column}'" in script, column
+
+    # أعمدة العرض اللي في الشاشة كلها INCLUDE في السكربت
+    for key in ("op_code", "serial", "date", "time", "op_code2"):
+        assert f"N'{screen_queries.SECURITIES_MOVEMENT_COLUMNS[key]}'" in script
+
+
+def test_the_securities_index_script_is_dry_run_by_default():
+    script = _text("deploy/sql/index_securities_movement.sql")
+    assert re.search(r"DECLARE\s+@dry_run\s+bit\s*=\s*1", script)
+    assert "sp_executesql" in script
+
+
+def test_the_securities_index_script_says_what_to_do_when_the_key_does_not_fit():
+    script = _text("deploy/sql/index_securities_movement.sql")
+    assert "nvarchar(max)" in script
+    assert "max_length = -1" in script
+    assert "900" in script
+    assert "create_cancelled_clients_lookup.sql" in script
+    # قاعدة قديمة: مفيش STRING_SPLIT في الكود (بيتشرح في تعليق بس)
+    assert "FROM STRING_SPLIT" not in script

@@ -11,8 +11,10 @@ screen_queries — جمل SQL الخاصة بالشاشات، مكتوبة مر�
 
 الملف ده منطق نقي (مفيش tkinter ولا pandas)، فالاختبارات بتشغّله مباشرة.
 """
+import re
+
 import statement_balance
-from utils import safe_table
+from utils import quote_identifier, safe_table
 
 
 def _text(value):
@@ -324,3 +326,204 @@ def brokerage_company_rows(company_code):
     params = _variant_params(
         "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
     return sql, params
+
+
+# =========================================================
+# 🧾 شاشة «حركة أوراق مالية» — تسجيل الحركة المحاسبية لعملاء البنك (أوراق مالية)
+# =========================================================
+# أسماء الجداول والأعمدة كلها هنا، في مكان واحد، زي باقي الشاشات.
+#
+# مصدر الأسماء: ورقة محمد اليدوية عن جداول كود الملف (الحركة والتحديث). الأسماء
+# اللي هو كتبها بالنص: الجداول FSPCOMPM / FXXBSCPM / FCSBSCPM / FSPFTRPT /
+# FSPFIWPM، وحقول الحركة NCOD / NSHR / NDATE / NTIM / NCOD2، وحقول التحديث
+# FSHR / FDATE / FCOD2 / FMODE. الحقول اللي هو ماسمّاهاش (مفاتيح الفرع والحساب
+# والملف والشركة والعملة في جدول الحركة، وكود واسم الملف في FSPCOMPM) مكتوبة
+# على نفس نمط الحقول اللي سمّاها، وكل واحدة سطر لوحده: لو اسم العمود عند البنك
+# مختلف، بيتغيّر من السطر بتاعه هنا بس، والاستعلام والاختبارات بيمشوا عليه.
+SECURITIES_MOVEMENT_TABLE = "FSPFTRPT"
+SECURITIES_UPDATE_TABLE = "FSPFIWPM"
+SECURITIES_FILE_TABLE = "FSPCOMPM"
+
+SECURITIES_MOVEMENT_COLUMNS = {
+    "branch": "NBR",
+    "account": "NCLNT",
+    "file_no": "NFILE",
+    "company": "NCOMP",
+    "currency": "NCUR",
+    "op_code": "NCOD",
+    "serial": "NSHR",
+    "date": "NDATE",
+    "time": "NTIM",
+    "op_code2": "NCOD2",
+}
+
+SECURITIES_UPDATE_COLUMNS = {
+    "serial": "FSHR",
+    "date": "FDATE",
+    "code2": "FCOD2",
+    "employee": "FMODE",
+}
+
+SECURITIES_FILE_COLUMNS = {
+    "code": "PCODE",
+    "name": "PNAME",
+}
+
+# الأعمدة اللي الشاشة بتعرضها من جدول الحركة، بأسمائها في نتيجة الاستعلام
+SECURITIES_MOVEMENT_DISPLAY = (
+    "op_code", "serial", "move_date", "move_time", "op_code2",
+    "update_serial", "update_date", "update_code2", "employee",
+)
+
+# كود العملية زي ما اتكتب في الورقة: (٢) إضافة، (٤) خصم
+SECURITIES_OPERATION_ADD = "2"
+SECURITIES_OPERATION_DEDUCT = "4"
+
+def _column(mapping, key):
+    """
+    اسم عمود من الخريطة، بيتحقق ويتقفل بأقواس عبر ``quote_identifier``.
+
+    نفس حارس أسماء الجداول: مينفعش اسم فيه ``;`` أو ``]`` أو أي حرف يسمح بحقن
+    SQL يدخل نص الاستعلام، والخريطة نفسها ثوابت في الكود مش مدخل مستخدم.
+    """
+    try:
+        name = mapping[key]
+    except KeyError:  # خريطة ناقصة = عيب في الكود نفسه
+        raise ValueError(f"عمود غير معروف: {key}")
+    return quote_identifier(name)
+
+
+def securities_movement_rows(branch_code, account, file_no, company_code, currency_code):
+    """
+    حركة أوراق مالية لعميل في فرع، على ملف وشركة وعملة واحدة.
+
+    الخمسة مفاتيح كلهم في الـWHERE وبكل أشكالهم المتخزنة (زي أرقام العملاء
+    والفروع في نفس الداتابيز: 55 و000055 نفس الملف)، وكل احتمال باراميتر مربوط
+    عشان الاستعلام يمشي على الفهرس بدل ما يمسح الجدول.
+
+    التحديث بيتوصل بالحركة عن طريق رقم الحركة (NSHR = FSHR) بـLEFT JOIN: الحركة
+    اللي ملهاش تحديث هي نفسها الحالة اللي الورقة بتقول عليها «خطأ» (مفيش FSHR)،
+    فلازم تظهر في النتيجة عشان الموظف يشوفها — INNER JOIN كان هيخبّيها.
+    """
+    movement = SECURITIES_MOVEMENT_COLUMNS
+    update = SECURITIES_UPDATE_COLUMNS
+
+    sql = f"""
+        SELECT
+            m.{quote_identifier(movement["op_code"])} AS op_code,
+            m.{quote_identifier(movement["serial"])} AS serial,
+            m.{quote_identifier(movement["date"])} AS move_date,
+            m.{quote_identifier(movement["time"])} AS move_time,
+            m.{quote_identifier(movement["op_code2"])} AS op_code2,
+            u.{quote_identifier(update["serial"])} AS update_serial,
+            u.{quote_identifier(update["date"])} AS update_date,
+            u.{quote_identifier(update["code2"])} AS update_code2,
+            u.{quote_identifier(update["employee"])} AS employee
+        FROM {safe_table(SECURITIES_MOVEMENT_TABLE)} AS m
+        LEFT JOIN {safe_table(SECURITIES_UPDATE_TABLE)} AS u
+               ON u.{quote_identifier(update["serial"])} = m.{quote_identifier(movement["serial"])}
+        WHERE m.{quote_identifier(movement["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND m.{quote_identifier(movement["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND m.{quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND m.{quote_identifier(movement["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND m.{quote_identifier(movement["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+        ORDER BY m.{quote_identifier(movement["date"])}, m.{quote_identifier(movement["time"])}, m.{quote_identifier(movement["serial"])}
+    """
+
+    params = {}
+    params.update(_variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code), BRANCH_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "account", statement_balance.client_number_variants(account), CLIENT_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS))
+    params.update(_variant_params(
+        "currency", statement_balance.client_number_variants(currency_code), CLIENT_NUMBER_SLOTS))
+    return sql, params
+
+
+def securities_file_row(file_no):
+    """
+    كود الملف واسمه من FSPCOMPM — التحقق من كود الملف زي ما الورقة بتقول.
+
+    الاستعلام بيرجع كود واسم بس (مفيش SELECT *)، والكود باراميتر مربوط بكل
+    أشكاله المتخزنة. لو الكود مش مسجل، بيرجع صفر صفوف والشاشة بتقول «غير مسجل»
+    وتكمل تعرض الحركة زي ما هي.
+    """
+    file_columns = SECURITIES_FILE_COLUMNS
+    sql = f"""
+        SELECT {quote_identifier(file_columns["code"])} AS file_code,
+               {quote_identifier(file_columns["name"])} AS file_name
+        FROM {safe_table(SECURITIES_FILE_TABLE)}
+        WHERE {quote_identifier(file_columns["code"])} IN (:file_0, :file_1, :file_2, :file_3)
+    """
+    params = _variant_params(
+        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS)
+    return sql, params
+
+
+def _plain_code(value):
+    """الكود كنص من غير أصفار عشرية زايدة — والقيمة الفاضية بترجع ""."""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    if text.lower() == "nan":
+        return ""
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text
+
+
+def securities_operation_label(code):
+    """نوع العملية زي ما المستخدم بيتوقعها: (٢) إضافة، (٤) خصم، وأي كود تاني زي ما هو."""
+    text = _plain_code(code)
+    if text == SECURITIES_OPERATION_ADD:
+        return "إضافة"
+    if text == SECURITIES_OPERATION_DEDUCT:
+        return "خصم"
+    return text or "—"
+
+
+def securities_day_key(value):
+    """
+    مفتاح اليوم لخانة التاريخ: 20261201، و20261201 13:20، و2026-12-01 كلهم
+    نفس اليوم — عشان تكرار الملف بيتحسب على اليوم مش على القيمة كاملة.
+    """
+    text = _plain_code(value)
+    if not text:
+        return ""
+    digits = "".join(character for character in text[:8] if character.isdigit())
+    if len(digits) == 8:
+        return digits
+    return text.split(" ")[0].split("T")[0]
+
+
+def securities_duplicate_days(dates):
+    """
+    الأيام اللي الملف اتسجل فيها أكتر من مرة.
+
+    ده اللي الورقة بتقول عليه «بيرجع تكرر الملف لو نفس اليوم»: الحركة بتتسجل
+    في FSPFTRPT، ولو الملف اتسجل مرتين في نفس اليوم يبان على طول في الشاشة.
+    """
+    counts = {}
+    for value in dates or ():
+        key = securities_day_key(value)
+        if not key:
+            continue
+        counts[key] = counts.get(key, 0) + 1
+    return {key for key, count in counts.items() if count > 1}
+
+
+def securities_row_note(has_update, duplicated):
+    """
+    ملاحظات الصف: مفيش تحديث (مفيش FSHR — الحالة اللي الورقة بتسميها خطأ)،
+    والملف اتكرر في نفس اليوم. الصف السليم ملاحظته «—».
+    """
+    notes = []
+    if not has_update:
+        notes.append("بدون FSHR (خصم ملغي)")
+    if duplicated:
+        notes.append("تكرر في نفس اليوم")
+    return " · ".join(notes) or "—"

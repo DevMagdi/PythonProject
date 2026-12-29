@@ -1,0 +1,372 @@
+# -*- coding: utf-8 -*-
+"""
+شاشة «حركة أوراق مالية»: بتتبني، وبتشتغل، وبتعرض الحركة والتحديث صح.
+
+الشاشة الحقيقية على نافذة Tk حقيقية، وقاعدة البيانات مستبدلة بقارئ وهمي بيرد
+على الاستعلامات وبيفلتر الصفوف بالباراميتر اللي وصله — فالبحث بيتجرّب فعلًا
+مش بيتقرأ كنص.
+
+اللي بيثبته:
+- الشاشة بتتبني بعنوانها، وفيها الخمسة مدخلات اللي محمد طلبهم.
+- رقم ملف فاضي بيوقف البحث قبل أي استعلام.
+- البحث بيبعت الخمسة مفاتيح باراميترات مربوطة، والحركة بتتفلتر بالملف.
+- نوع العملية بيتعرض إضافة/خصم زي ما الورقة بتقول (٢ و٤).
+- الحركة اللي ملهاش تحديث (مفيش FSHR) بتظهر بملاحظة، ومابتتشالش من النتيجة.
+- الملف اللي اتسجل مرتين في نفس اليوم بيتعلّم.
+- اسم الملف بييجي من FSPCOMPM، ولو الكود مش مسجل الشاشة بتكمل تعرض الحركة.
+
+اللي مش بيثبته: شكل الواجهة على ويندوز، ووقت الاستعلام على سيرفر البنك.
+"""
+import os
+import sys
+
+import pandas as pd
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import ui_display  # noqa: E402
+
+pytest.importorskip("tkinter", reason="tkinter مش متاح على الجهاز ده")
+ctk = pytest.importorskip("customtkinter", reason="customtkinter مش متاح على الجهاز ده")
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if ROOT not in sys.path:
+    sys.path.insert(0, ROOT)
+
+import gui.query_cap as query_cap  # noqa: E402
+import statement_balance  # noqa: E402
+from gui.pages.securities_movement import SecuritiesMovementPage  # noqa: E402
+
+COLUMNS = [
+    "op_code", "serial", "move_date", "move_time", "op_code2",
+    "update_serial", "update_date", "update_code2", "employee",
+]
+
+CURRENCIES = pd.DataFrame(
+    [("0", "جنيه مصري"), ("1", "دولار أمريكي")], columns=["FCUR", "CNM"])
+
+FILE_MASTER = pd.DataFrame(
+    [{"file_code": "55", "file_name": "ملف أوراق مالية ٥٥"}])
+
+# الحركة: صف سليم، صف اتسجل نفس اليوم وملهوش تحديث (مفيش FSHR)، وصف يوم تاني.
+# وصف لملف تاني (99) لازم مايظهرش في نتيجة البحث عن 55.
+MOVEMENTS = pd.DataFrame([
+    {"op_code": "2", "serial": "1", "move_date": "20261201", "move_time": "1320",
+     "op_code2": "2", "update_serial": "1", "update_date": "20261201",
+     "update_code2": "2", "employee": "77", "file_no": "55"},
+    {"op_code": "4", "serial": "2", "move_date": "20261201", "move_time": "1405",
+     "op_code2": "2", "update_serial": None, "update_date": None,
+     "update_code2": None, "employee": None, "file_no": "55"},
+    {"op_code": "4", "serial": "3", "move_date": "20261202", "move_time": "0900",
+     "op_code2": "2", "update_serial": "3", "update_date": "20261202",
+     "update_code2": "2", "employee": "78", "file_no": "55"},
+    {"op_code": "2", "serial": "9", "move_date": "20261201", "move_time": "1000",
+     "op_code2": "2", "update_serial": "9", "update_date": "20261201",
+     "update_code2": "2", "employee": "79", "file_no": "99"},
+    # ملف مش مسجل في FSPCOMPM، وحركته موجودة: الشاشة بتقول «غير مسجل» وبتعرضها
+    {"op_code": "2", "serial": "5", "move_date": "20261203", "move_time": "1015",
+     "op_code2": "2", "update_serial": "5", "update_date": "20261203",
+     "update_code2": "2", "employee": "80", "file_no": "77"},
+], columns=COLUMNS + ["file_no"])
+
+
+# البيانات الأساسية: عميل موجود في الجدول المركزي، وعميل تاني ملغي في جدول الفرع.
+CENTRAL = pd.DataFrame([{"BBR": "001", "BCLNT": "1001", "BNAME": "محمد مجدي",
+                         "BADRS3": "شارع النيل", "BADRS4": "القاهرة"}])
+CANCELLED = pd.DataFrame([{"EBNAME": "ورثة أحمد سمير", "EBADRS1": None, "EBADRS2": None,
+                           "EBADRS3": "شارع الجيش", "EBADRS4": "طنطا"}])
+
+
+class FakeReader:
+    """بديل query_cap.read_sql: بيرد على العملات والبيانات الأساسية والملف والحركة."""
+
+    def __init__(self, cancelled_name=False):
+        self.calls = []
+        self.cancelled_name = cancelled_name
+
+    def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
+        statement = str(sql)
+        params = dict(params or {})
+        self.calls.append((statement, params))
+        low = statement.lower()
+
+        if "tbl_currency" in low:
+            return CURRENCIES.copy()
+
+        # المسار المشترك للأسماء: المركزي، بعدين جدول الفرع، بعدين الملغاة
+        if "tbl_client_name" in low:
+            return CENTRAL if not self.cancelled_name else CENTRAL.iloc[0:0]
+        if "tbl_cancelledclients" in low:
+            # الجدول الصغير لسه مااتعملش: الشاشة بترجع للطريقة القديمة
+            return pd.DataFrame(columns=["has_rows"])
+        if "ebname" in low:
+            return CANCELLED if self.cancelled_name else CANCELLED.iloc[0:0]
+        if "where bclnt" in low:
+            return pd.DataFrame(columns=["BNAME"])
+
+        if "fspcompm" in low:
+            codes = {params.get(f"file_{index}") for index in range(4)}
+            rows = FILE_MASTER[FILE_MASTER["file_code"].isin(codes)]
+            return rows.reset_index(drop=True)
+
+        assert "fspftrpt" in low, statement
+        # العلامات لازم تكون في نص الاستعلام نفسه، وإلا الفلترة بتبقى على قيم
+        # الشاشة مش على شرط في الـSQL
+        for key in ("branch", "account", "file", "company", "currency"):
+            assert f":{key}_0" in statement, (key, statement)
+
+        files = {params.get(f"file_{index}") for index in range(4)}
+        rows = MOVEMENTS[MOVEMENTS["file_no"].isin(files)]
+        return rows[COLUMNS].reset_index(drop=True)
+
+    def movement_calls(self):
+        return [(statement, params) for statement, params in self.calls
+                if "fspftrpt" in statement.lower()]
+
+
+class FakeApp:
+    """بديل MainWindow: محرك + خريطة فروع + جدول كل فرع (زي البرنامج الحقيقي)."""
+
+    def __init__(self):
+        self.engine = object()
+        self.branch_mapping = {"الفرع الرئيسي": ("001", "TBL_clients")}
+        self.branch_table_mapping = {"001": "TBL_clients"}
+
+    def _get_db_connection(self):
+        return self.engine
+
+
+def _run_now(self, work, on_success):
+    """run_async بشكل متزامن: الاختبار مش بيفتح mainloop."""
+    try:
+        result = work()
+    except Exception as exc:  # noqa: BLE001 - نفس مسار الخطأ في الشاشة
+        self.show_error(str(exc))
+        return
+    on_success(result)
+
+
+@pytest.fixture()
+def reader():
+    # كاش الأسماء مشترك بين الاختبارات: نبدأ كل اختبار من أول بحث في الجلسة
+    statement_balance.clear_client_header_cache()
+    return FakeReader()
+
+
+@pytest.fixture()
+def page(monkeypatch, reader):
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()          # تحميل قائمة العملات زي ما البرنامج بيعمل
+            root.update()
+            widget.reader = reader
+            yield widget
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def _search(page, file_no="55", account="1001", company="10", currency="دولار أمريكي"):
+    page.search_entry.delete(0, "end")
+    page.search_entry.insert(0, file_no)
+    page.account_entry.delete(0, "end")
+    page.account_entry.insert(0, account)
+    page.company_entry.delete(0, "end")
+    page.company_entry.insert(0, company)
+    page.currency_combo.set(currency)
+    page.on_search()
+
+
+def test_the_page_builds_with_its_title_and_the_five_inputs(page):
+    assert isinstance(page, ctk.CTkFrame)
+    assert page.TITLE == "تسجيل الحركة المحاسبية لعملاء البنك (أوراق مالية)"
+    assert page.SEARCH_LABEL == "رقم الملف:"
+    # الخمسة مدخلات: رقم الملف (الأساسي)، اسم الحساب، كود الشركة، العملة، الفرع
+    assert page.search_entry is not None
+    assert page.account_entry is not None
+    assert page.company_entry is not None
+    assert page.currency_combo is not None
+    assert hasattr(page, "branch_combo")
+
+
+def test_the_currency_list_is_loaded_from_the_database(page):
+    assert page._currency_by_name == {"جنيه مصري": "0", "دولار أمريكي": "1"}
+
+
+def test_an_empty_file_number_never_reaches_the_database(page, monkeypatch):
+    warnings = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning",
+                        lambda *a, **k: warnings.append(a), raising=False)
+
+    _search(page, file_no="")
+
+    assert warnings, "مفيش تنبيه للمستخدم"
+    assert page.reader.movement_calls() == []
+
+
+def test_an_empty_account_or_company_never_reaches_the_database(page, monkeypatch):
+    warnings = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning",
+                        lambda *a, **k: warnings.append(a), raising=False)
+
+    _search(page, account="")
+    _search(page, company="")
+
+    assert len(warnings) == 2
+    assert page.reader.movement_calls() == []
+
+
+def test_the_search_binds_the_five_keys(page):
+    _search(page)
+
+    calls = page.reader.movement_calls()
+    assert len(calls) == 1
+    statement, params = calls[0]
+
+    assert params["branch_0"] == "001"
+    assert params["account_0"] == "1001"
+    assert params["file_0"] == "55"
+    assert params["company_0"] == "10"
+    assert params["currency_0"] == "1"
+    assert "1001" not in statement and "55" not in statement
+
+
+def test_the_movements_of_the_file_are_the_ones_shown(page):
+    _search(page)
+
+    rows = page.movement_table.rows
+    assert [row["serial"] for row in rows] == ["1", "2", "3"]
+
+
+def test_the_operation_type_reads_as_addition_and_deduction(page):
+    _search(page)
+
+    assert [row["op_type"] for row in page.movement_table.rows] == ["إضافة", "خصم", "خصم"]
+
+
+def test_a_movement_without_an_update_is_shown_with_its_note(page):
+    """مفيش FSHR = الحالة اللي الورقة بتسميها خطأ — الصف بيفضل ظاهر ومتعلّم."""
+    _search(page)
+
+    second = page.movement_table.rows[1]
+    assert second["update_serial"] == "—"
+    assert "FSHR" in second["note"]
+    # ونفس اليوم اتسجل فيه مرتين، فالملف بيتعلّم كمان
+    assert "تكرر" in second["note"]
+
+
+def test_a_clean_row_has_no_note(page):
+    """الصف اللي يومه متكرر بس ليه تحديث: بيتعلّم بالتكرار بس، والصف السليم «—»."""
+    _search(page)
+
+    assert page.movement_table.rows[0]["note"] == "تكرر في نفس اليوم"
+    assert page.movement_table.rows[2]["note"] == "—"
+
+
+def test_the_dates_and_the_times_are_shown_in_their_places(page):
+    _search(page)
+
+    first = page.movement_table.rows[0]
+    assert first["move_date"] == "2026-12-01"
+    assert first["move_time"] == "13:20"
+    assert first["update_date"] == "2026-12-01"
+    assert first["employee"] == "77"
+
+
+def test_the_file_name_comes_from_the_file_master(page):
+    _search(page)
+
+    assert page._file_name == "ملف أوراق مالية ٥٥"
+    assert page._file_no == "55"
+    assert page._account == "1001"
+    assert page._currency_name == "دولار أمريكي"
+
+
+def test_an_unknown_file_code_still_shows_the_movement(page):
+    """التحقق من الملف مش شرط لعرض الحركة: «غير مسجل» فوق، والصفوف زي ما هي."""
+    _search(page, file_no="77")
+
+    assert page._file_name == "غير مسجل"
+    assert [row["serial"] for row in page.movement_table.rows] == ["5"]
+
+
+def test_the_columns_are_the_ten_asked_for_in_the_asked_order(page):
+    _search(page)
+
+    assert [col.key for col in page.movement_table.columns] == [
+        "op_type", "serial", "move_date", "move_time", "op_code2",
+        "update_serial", "update_date", "update_code2", "employee", "note",
+    ]
+    assert [col.label for col in page.movement_table.columns] == [
+        "نوع العملية", "رقم الحركة", "تاريخ الحركة", "وقت الحركة",
+        "كود الحركة (٢)", "رقم التحديث", "تاريخ التحديث", "كود التحديث (٢)",
+        "كود الموظف", "ملاحظات",
+    ]
+
+
+def test_a_file_with_no_movement_shows_the_empty_state_not_an_error(page):
+    _search(page, file_no="123456")
+
+    assert page._current_df.empty
+    assert not hasattr(page, "movement_table")
+
+
+def test_the_client_name_comes_from_the_branch_basic_data(page):
+    """اسم العميل من البيانات الأساسية بالفرع اللي المستخدم اختاره."""
+    _search(page)
+
+    assert page._client_name == "محمد مجدي"
+    central = [call for call in page.reader.calls if "tbl_client_name" in call[0].lower()]
+    assert central, "الشاشة ماسألتش البيانات الأساسية"
+
+
+def test_a_client_missing_from_basic_data_falls_back_to_the_cancelled_ones(monkeypatch, reader):
+    """مش في الأساسية: الشاشة تروح للملغاة وتعرض الاسم معلّم «حساب ملغي»."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+    reader.cancelled_name = True
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget, account="2002")
+            root.update()
+            assert "ورثة أحمد سمير" in widget._client_name
+            assert "ملغي" in widget._client_name
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_a_branch_without_a_table_stops_the_search_before_any_query(page, monkeypatch):
+    errors = []
+    monkeypatch.setattr("tkinter.messagebox.showerror",
+                        lambda *a, **k: errors.append(a), raising=False)
+    page.app.branch_table_mapping = {}
+
+    _search(page)
+
+    assert errors, "مفيش رسالة للمستخدم"
+    assert page.reader.movement_calls() == []
