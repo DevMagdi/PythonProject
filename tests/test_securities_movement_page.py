@@ -707,8 +707,10 @@ def test_an_addition_updates_the_balance_and_writes_the_history(movement_page, m
     movement_page._apply_movement(object(), CONTEXT, "add", 5, moment)
 
     assert len(steps) == 2
-    update_sql, update_params = steps[0]
-    insert_sql, insert_params = steps[1]
+    insert_sql, insert_params = steps[0]
+    update_sql, update_params = steps[1]
+    assert "INSERT INTO" in insert_sql.upper()
+    assert "UPDATE" in update_sql.upper()
     assert update_params["new_shares"] == 105
     assert insert_params["operation"] == "2"
     assert insert_params["shares"] == 5
@@ -725,8 +727,8 @@ def test_a_deduction_subtracts_after_the_balance_check(movement_page, monkeypatc
 
     movement_page._apply_movement(object(), CONTEXT, "deduct", 40, moment)
 
-    assert steps[0][1]["new_shares"] == 60
-    assert steps[1][1]["operation"] == "4"
+    assert steps[1][1]["new_shares"] == 60
+    assert steps[0][1]["operation"] == "4"
 
 
 def test_a_deduction_over_the_balance_writes_nothing(movement_page, monkeypatch):
@@ -752,6 +754,33 @@ def test_a_zero_balance_never_deducts(movement_page, monkeypatch):
             object(), CONTEXT, "deduct", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
 
     assert steps == []
+
+
+def test_a_key_with_no_balance_row_says_it_is_missing_and_writes_nothing(movement_page, monkeypatch):
+    """مفيش صف رصيد للمفتاح: «مش موجود» ووقف — مفيش إنشاء صف جديد."""
+    reader = WriteReader(balance=None)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+
+    with pytest.raises(MovementRejected) as rejection:
+        movement_page._apply_movement(
+            object(), CONTEXT, "add", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+
+    assert "مش موجود" in str(rejection.value)
+    assert steps == []
+
+
+def test_the_history_row_is_written_before_the_balance(movement_page, monkeypatch):
+    """لو الهيستوري اترفض، الرصيد مايتلمسش — فترتيبه الأول في الترانزاكشن."""
+    reader = WriteReader(balance=100)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+
+    movement_page._apply_movement(
+        object(), CONTEXT, "add", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+
+    assert "INSERT INTO" in steps[0][0].upper()
+    assert steps[1][0].upper().strip().startswith("UPDATE")
 
 
 def test_the_same_movement_twice_in_one_day_is_refused(movement_page, monkeypatch):

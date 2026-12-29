@@ -696,15 +696,14 @@ def securities_client_numbers_by_name(name, branch_code):
 # أسماء الجدولين زي ما محمد كتبهم في النص التاني (الشكل المصحّح: «comapnies» في
 # الأول كانت غلطة كتابة). الجدولين دول بتاعين البرنامج مش مستوردين، فمفيش بادئة
 # TBL_ — زي tbl_brokerageCompanies.
-SECURITIES_BALANCE_TABLE = "tbl_companiestransactionsupdate"
-SECURITIES_HISTORY_TABLE = "tbl_companiestransactionshistory"
+SECURITIES_BALANCE_TABLE = "tbl_companiesTransactionsUpdate"
+SECURITIES_HISTORY_TABLE = "tbl_companiesTransactionsHistory"
 
 # أعمدة جدول الرصيد. اللي محمد سمّاه بالنص: FSHR (رصيد الأسهم). مفاتيح الفلترة
 # اللي قال عليها (الفرع والحساب والملف والشركة والعملة) بنفس أسماء جدول الحركة،
-# والعمودين اللي بينهم خلاف في النصين (الوقت وكود الموظف) في سطرين لوحدهم:
-# - ``move_time``: ورقة الصبح قالت FDATE للتاريخ وFcOD2 «بيحوزه (٢)»، والنص
-#   الجديد بيقول التاريخ والوقت هو FCOD2 — مأخوذ بالنص الأحدث، والتغيير سطر واحد.
-# - ``employee``: الورقة قالت Fmode، والنص الجديد قال FMCODE — مأخوذ بالأحدث.
+# والعمودين اللي كان فيهم خلاف اتحددوا بأجوبة محمد (٢٩ ديسمبر):
+# - ``date``: FDATE — مش FCOD2 (FCOD2 فضل «بيحوزه (٢)» زي الورقة).
+# - ``employee``: FMCOD — مش Fmode ولا FMCODE.
 SECURITIES_BALANCE_COLUMNS = {
     "branch": "NBR",
     "account": "NCLNT",
@@ -712,8 +711,8 @@ SECURITIES_BALANCE_COLUMNS = {
     "company": "NCOMP",
     "currency": "NCUR",
     "shares": "FSHR",
-    "move_time": "FCOD2",
-    "employee": "FMCODE",
+    "date": "FDATE",
+    "employee": "FMCOD",
 }
 
 # أعمدة سجل الحركات — كلها بأسماء محمد حرفيًا.
@@ -780,13 +779,13 @@ def _securities_key_params(branch_code, account, file_no, company_code, currency
 
 
 def securities_balance_update(new_shares, branch_code, account, file_no, company_code,
-                              currency_code, employee_code, move_time):
+                              currency_code, employee_code, move_date):
     """
-    تعديل رصيد الأسهم في صف المفتاح، وتسجيل وقت الحركة وكود الموظف اللي سجلها.
+    تعديل رصيد الأسهم في صف المفتاح، وتسجيل تاريخ الحركة وكود الموظف اللي سجلها.
 
     القيمة الجديدة بتيجي محسوبة من الشاشة بعد التحقق من الرصيد (إضافة = القديم +
     الجديد، خصم = القديم − الجديد)، والشرط هو نفس مفاتيح الفلترة، فالتعديل
-    مايمسّش صف تاني.
+    مايمسّش صف تاني. الأعمدة: FDATE للتاريخ وFMCOD لكود الموظف (أجوبة محمد).
 
     بيرجع (sql, params).
     """
@@ -794,7 +793,7 @@ def securities_balance_update(new_shares, branch_code, account, file_no, company
     sql = f"""
         UPDATE {safe_table(SECURITIES_BALANCE_TABLE)}
         SET {quote_identifier(balance["shares"])} = :new_shares,
-            {quote_identifier(balance["move_time"])} = :move_time,
+            {quote_identifier(balance["date"])} = :move_date,
             {quote_identifier(balance["employee"])} = :employee
         WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
           AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
@@ -804,7 +803,7 @@ def securities_balance_update(new_shares, branch_code, account, file_no, company
     """
     params = _securities_key_params(branch_code, account, file_no, company_code, currency_code)
     params["new_shares"] = int(new_shares)
-    params["move_time"] = move_time
+    params["move_date"] = move_date
     params["employee"] = _text(employee_code)
     return sql, params
 

@@ -440,10 +440,10 @@ def test_the_privilege_script_grants_the_write_screen_its_two_tables():
     script = _text("deploy/sql/least_privilege.sql")
 
     # الأسماء دي هي نفسها ثوابت البايثون (الاختبار اللي تحت بيثبت ده)
-    assert screen_queries.SECURITIES_BALANCE_TABLE == "tbl_companiestransactionsupdate"
-    assert screen_queries.SECURITIES_HISTORY_TABLE == "tbl_companiestransactionshistory"
-    assert "GRANT SELECT, UPDATE ON dbo.tbl_companiestransactionsupdate" in script
-    assert "GRANT SELECT, INSERT ON dbo.tbl_companiestransactionshistory" in script
+    assert screen_queries.SECURITIES_BALANCE_TABLE == "tbl_companiesTransactionsUpdate"
+    assert screen_queries.SECURITIES_HISTORY_TABLE == "tbl_companiesTransactionsHistory"
+    assert "GRANT SELECT, UPDATE ON dbo.tbl_companiesTransactionsUpdate" in script
+    assert "GRANT SELECT, INSERT ON dbo.tbl_companiesTransactionsHistory" in script
     # مفيش DELETE على بيانات البنك
-    assert "DELETE ON dbo.tbl_companiestransactionshistory" not in script
-    assert "DELETE ON dbo.tbl_companiestransactionsupdate" not in script
+    assert "DELETE ON dbo.tbl_companiesTransactionsHistory" not in script
+    assert "DELETE ON dbo.tbl_companiesTransactionsUpdate" not in script

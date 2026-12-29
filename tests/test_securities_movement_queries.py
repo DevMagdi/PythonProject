@@ -441,8 +441,8 @@ def test_the_balance_update_sets_the_new_balance_and_the_movement_stamp():
 
     assert upper.strip().startswith("UPDATE")
     assert "[FSHR] = :NEW_SHARES" in upper
-    assert "[FCOD2] = :MOVE_TIME" in upper
-    assert "[FMCODE] = :EMPLOYEE" in upper
+    assert "[FDATE] = :MOVE_DATE" in upper
+    assert "[FMCOD] = :EMPLOYEE" in upper
     # نفس مفاتيح الفلترة — التعديل مايمسّش صف تاني
     assert "[NBR] IN (:BRANCH_0" in upper
     assert params["new_shares"] == 120

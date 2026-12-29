@@ -408,7 +408,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
         balance_sql, balance_params = screen_queries.securities_balance_row(*keys)
         balance_frame = read(balance_sql, balance_params)
         if balance_frame is None or balance_frame.empty:
-            raise MovementRejected("مفيش رصيد مسجل للمفتاح ده في جدول التحديث")
+            raise MovementRejected("مش موجود — مفيش صف رصيد للمفتاح ده في جدول التحديث")
 
         balance_value = balance_frame["shares"].iloc[0]
         try:
@@ -429,10 +429,12 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         employee = identity.current_identity()["user"]
         steps = [
-            screen_queries.securities_balance_update(
-                new_balance, *keys, employee, moment.strftime("%Y-%m-%d %H:%M:%S")),
+            # الأول الهيستوري (هو الحركة نفسها)، وبعده الرصيد: لو الهيستوري اترفض
+            # أو وقع، الرصيد مايتلمسش — والترانزاكشن بترجّع الاتنين لو حصل خطأ
             screen_queries.securities_history_insert(
                 *keys, shares, operation, day, moment.strftime("%H%M%S"), serial, employee),
+            screen_queries.securities_balance_update(
+                new_balance, *keys, employee, moment.strftime("%Y-%m-%d %H:%M:%S")),
         ]
         # التحديث والإدخال في ترانزاكشن واحدة: يا الاتنين يا ولا حاجة
         self._run_transaction(engine, steps)
