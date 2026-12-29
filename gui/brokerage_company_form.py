@@ -171,25 +171,39 @@ def icon_photos(window):
 
 def apply_window_icon(window, as_default=False):
     """
-    أيقونة النافذة = لوجو بنك فيصل، عن طريق ``iconphoto`` بصور PIL.
+    أيقونة النافذة = لوجو بنك فيصل، بالمساريْن مع بعض:
 
-    مفيش ``iconbitmap`` ولا ملف .ico خالص: مسار الـico في Tk على ويندوز هو
-    اللي بيرمي fatal exception في الاختبارات. و``iconphoto`` هنا بياخد
-    ``ImageTk.PhotoImage`` (ألفا متظبطة)، مش ``tkinter.PhotoImage`` اللي
-    كان بيطلّع البكسل الشفاف ماجنتا.
+    1. ``wm_iconphoto`` بصور PIL (32 و16) — بيغطي التاسك بار، وPIL بيعالج
+       الألفا صح، فمفيش ماجنتا زي ``tkinter.PhotoImage``.
+    2. ``wm_iconbitmap`` بنفس ``logo.ico`` بتاع التطبيق — ده اللي ويندوز
+       بيرسمه في شريط العنوان، وبيتنده بعد iconphoto عشان يكسب في الآخر.
 
-    النداء بيتم على نافذة موجودة وظاهرة بس — أي نداء على نافذة اتقفلت أو
-    لسه ماظهرتش بيرمي في نص الهدم.
+    النداء بيتم على نافذة موجودة وظاهرة بس — النداء على نافذة لسه ماظهرتش
+    (زي ما كان في ``__init__``) هو اللي كان بيعمل fatal exception في الاختبارات.
     """
     if not _window_alive(window):
         return
+
+    # 1) المسار الحديث: صور PIL (بتغطي التاسك بار)
     photos = icon_photos(window)
-    if not photos:
-        return
-    try:
-        window.wm_iconphoto(True, *photos)
-    except Exception:
-        pass
+    if photos:
+        try:
+            window.wm_iconphoto(True, *photos)
+        except Exception:
+            pass
+
+    # 2) المسار الكلاسيكي: نفس ملف .ico اللي التطبيق بيستخدمه — ده اللي ويندوز
+    #    بيرسمه في شريط العنوان، وبيتنده بعد iconphoto عشان يكسب في الآخر
+    ico = asset_path("logo.ico")
+    if ico:
+        try:
+            window.wm_iconbitmap(ico)
+        except Exception:
+            pass
+        try:
+            window._instinct_icon_path = ico  # مرجع للمسار، عشان مايتمسحش
+        except Exception:
+            pass
 
 
 def _font(size, weight="normal"):
