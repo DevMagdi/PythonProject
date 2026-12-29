@@ -23,6 +23,7 @@
 """
 import datetime
 import decimal
+import logging
 import os
 import sys
 
@@ -90,6 +91,8 @@ SECTIONS = (
 )
 
 FIELD_LABELS = {key: label for key, label, _kind, _hint in FIELD_SPECS}
+
+log = logging.getLogger(__name__)
 
 ADD_TITLE = "إضافة شركة جديدة"
 EDIT_TITLE = "تعديل بيانات شركة أوراق مالية موجودة"
@@ -169,41 +172,50 @@ def icon_photos(window):
     return photos
 
 
-def apply_window_icon(window, as_default=False):
+def apply_window_icon(window):
     """
     أيقونة النافذة = لوجو بنك فيصل، بالمساريْن مع بعض:
 
     1. ``wm_iconphoto`` بصور PIL (32 و16) — بيغطي التاسك بار، وPIL بيعالج
        الألفا صح، فمفيش ماجنتا زي ``tkinter.PhotoImage``.
     2. ``wm_iconbitmap`` بنفس ``logo.ico`` بتاع التطبيق — ده اللي ويندوز
-       بيرسمه في شريط العنوان، وبيتنده بعد iconphoto عشان يكسب في الآخر.
+       بيرسمه في شريط العنوان.
 
-    النداء بيتم على نافذة موجودة وظاهرة بس — النداء على نافذة لسه ماظهرتش
+    النداء بيتم على نافذة موجودة وظاهرة بس: النداء على نافذة لسه ماظهرتش
     (زي ما كان في ``__init__``) هو اللي كان بيعمل fatal exception في الاختبارات.
+    أي فشل هنا بيتكتب في اللوج وبيتجاهل — الأيقونة عمرها ما توقف اختبار.
     """
-    if not _window_alive(window):
+    try:
+        if not _window_alive(window):
+            return
+    except Exception:
         return
 
-    # 1) المسار الحديث: صور PIL (بتغطي التاسك بار)
-    photos = icon_photos(window)
+    photos = []
+    try:
+        photos = icon_photos(window)
+    except Exception as error:  # noqa: BLE001
+        log.debug("icon photos failed: %s", error)
+
     if photos:
         try:
             window.wm_iconphoto(True, *photos)
-        except Exception:
-            pass
+        except Exception as error:  # noqa: BLE001
+            log.debug("wm_iconphoto failed: %s", error)
 
-    # 2) المسار الكلاسيكي: نفس ملف .ico اللي التطبيق بيستخدمه — ده اللي ويندوز
-    #    بيرسمه في شريط العنوان، وبيتنده بعد iconphoto عشان يكسب في الآخر
-    ico = asset_path("logo.ico")
+    try:
+        ico = asset_path("logo.ico")
+    except Exception:  # noqa: BLE001
+        ico = None
     if ico:
-        try:
-            window.wm_iconbitmap(ico)
-        except Exception:
-            pass
         try:
             window._instinct_icon_path = ico  # مرجع للمسار، عشان مايتمسحش
         except Exception:
             pass
+        try:
+            window.wm_iconbitmap(ico)
+        except Exception as error:  # noqa: BLE001
+            log.debug("wm_iconbitmap failed: %s", error)
 
 
 def _font(size, weight="normal"):
@@ -444,55 +456,45 @@ class CompanyForm(ctk.CTkToplevel):
                                           wraplength=wrap - 200, anchor="e", height=11)
         self.message_label.pack(fill="x")
 
+    def iconbitmap(self, bitmap=None, default=None):
+        """
+        CTk بيعمل ``after(200, lambda: self.iconbitmap(<أيقونته هو>))`` بعد
+        إنشاء كل Toplevel. بنمنع أيقونته هو بس، فمحتاجينش نستبقها بمؤقّت.
+        """
+        if bitmap and "customtkinter" in str(bitmap).lower():
+            return
+        try:
+            super().iconbitmap(bitmap, default)
+        except Exception as error:  # noqa: BLE001
+            log.debug("iconbitmap override failed: %s", error)
+
     def _set_window_icon(self):
         """
-        أيقونة النافذة = لوجو بنك فيصل.
+        أيقونة النافذة = لوجو بنك فيصل، أول ما النافذة تظهر.
 
-        بتتحط أول ما النافذة تظهر (``<Map>``) — مش في ``__init__``، لأن
-        النافذة ساعتها لسه مش ظاهرة و``iconbitmap`` عليها بيوقع Tk في الاختبارات
-        اللي بتعمل النافذة وتقفلها بسرعة. وأي مؤقّت بيتلغي في ``<Destroy>``
-        فمافيش كولباك بيلمس نافذة مهدومة.
+        مفيش أي مؤقّت: النداء بيتم على ``<Map>`` والنافذة موجودة وظاهرة،
+        فمافيش كولباك ممكن يلمس نافذة مهدومة. وأيقونة CTk الافتراضية بقت
+        no-op من ``iconbitmap`` فوق.
         """
-        self._icon_jobs = []
-        self._icon_reapplied = False
         for sequence, handler in (("<Map>", self._on_window_map),
                                   ("<Destroy>", self._on_window_destroy)):
             try:
                 self.bind(sequence, handler, add="+")
-            except Exception:
-                pass
+            except Exception as error:  # noqa: BLE001
+                log.debug("icon bind failed: %s", error)
 
     def _on_window_map(self, event=None):
-        """أول ما النافذة تبان: الأيقونة، وبعد تمريرة CTk مرة كمان."""
+        """أول ما النافذة تبان — من غير مؤقّتات."""
         if event is not None and getattr(event, "widget", None) is not self:
             return  # <Map> بيوصل كمان من كل ويدجت جوه النافذة — بناخد النافذة بس
         if not _window_alive(self):
             return  # النافذة نفسها لسه مش ظاهرة (اختبار) — مفيش أي لمس للأيقونة
         self._apply_window_icon()
-        if self._icon_reapplied:
-            return
-        self._icon_reapplied = True
-        # CTk بيحط أيقونته الافتراضية بعد 200ms من الإنشاء — بنعيد بعديها
-        for delay in (260, 700):
-            try:
-                self._icon_jobs.append(self.after(delay, self._apply_window_icon))
-            except Exception:
-                pass
 
     def _on_window_destroy(self, event=None):
-        """النافذة بتتقفل: بنلغي أي مؤقّت لسه شغال قبل ما يلمسها."""
+        """النافذة بتتقفل: بنفلت صور الأيقونة (مفيش مؤقّتات تتلغي)."""
         if event is not None and getattr(event, "widget", None) is not self:
             return
-        for job in getattr(self, "_icon_jobs", []):
-            try:
-                self.after_cancel(job)
-            except Exception:
-                pass
-        self._icon_jobs = []
-        self._release_icon_photos()
-
-    def _release_icon_photos(self):
-        """بنفلت صور أيقونة النافذة دي بعد ما تتقفل — صور نافذة البرنامج بتفضل معاها."""
         try:
             self._instinct_icon_photos = None
         except Exception:
@@ -509,7 +511,7 @@ class CompanyForm(ctk.CTkToplevel):
             except Exception:
                 continue
             if root is not None and root is not self and _window_alive(root):
-                apply_window_icon(root, as_default=True)
+                apply_window_icon(root)
 
     def _build_logo(self, master):
         """لوجو بنك فيصل في الهيدر — نفس ملف التطبيق، بنسبة أبعاده زي ما هي."""
@@ -768,8 +770,8 @@ class CompanyLookup(ctk.CTkToplevel):
         self.title(EDIT_TITLE)
         try:
             self.bind("<Map>", self._on_lookup_map, add="+")
-        except Exception:
-            pass
+        except Exception as error:  # noqa: BLE001
+            log.debug("lookup icon bind failed: %s", error)
         self.geometry("520x330")
         self.resizable(False, False)
         self.configure(fg_color=CARD_BG)
@@ -784,6 +786,15 @@ class CompanyLookup(ctk.CTkToplevel):
             self.code_entry.focus_set()
         except Exception:
             pass
+
+    def iconbitmap(self, bitmap=None, default=None):
+        """زي فورم الشركة: أيقونة CTk الافتراضية بتتجاهل."""
+        if bitmap and "customtkinter" in str(bitmap).lower():
+            return
+        try:
+            super().iconbitmap(bitmap, default)
+        except Exception as error:  # noqa: BLE001
+            log.debug("lookup iconbitmap override failed: %s", error)
 
     def _on_lookup_map(self, event=None):
         """أيقونة نافذة البحث أول ما تبان — من غير ما ناخد <Map> بتاع الويدجتس جواها."""
