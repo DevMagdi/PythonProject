@@ -340,9 +340,16 @@ def brokerage_company_rows(company_code):
 # والملف والشركة والعملة في جدول الحركة، وكود واسم الملف في FSPCOMPM) مكتوبة
 # على نفس نمط الحقول اللي سمّاها، وكل واحدة سطر لوحده: لو اسم العمود عند البنك
 # مختلف، بيتغيّر من السطر بتاعه هنا بس، والاستعلام والاختبارات بيمشوا عليه.
-SECURITIES_MOVEMENT_TABLE = "FSPFTRPT"
-SECURITIES_UPDATE_TABLE = "FSPFIWPM"
-SECURITIES_FILE_TABLE = "FSPCOMPM"
+# أسماء الجداول في SQL Server = "TBL_" + اسم فولدر الاستيراد (etl.py سطر 307-308:
+# `folder_clean = re.sub(r'[^\w]+', '_', os.path.basename(self.root_folder))` بعدها
+# `f"TBL_{folder_clean}"`)، وكل جدول البرنامج بيقراه كده (TBL_client_name،
+# TBL_Branches، tbl_cheques_and_promissory_notes، tbl_brokerageCompanies...).
+# أسماء الورقة (FSPFTRPT / FSPFIWPM / FSPCOMPM) هي أسماء ملفات AS/400، فالاسم في
+# SQL Server هو نفس الاسم ببادئة TBL_. اسم الفولدر نفسه هو اللي لسه محتاج تأكيد
+# (لو الفولدر عند العميل اسمه مختلف، البادئة هي اللي بتتغيّر هنا وبس).
+SECURITIES_MOVEMENT_TABLE = "TBL_FSPFTRPT"
+SECURITIES_UPDATE_TABLE = "TBL_FSPFIWPM"
+SECURITIES_FILE_TABLE = "TBL_FSPCOMPM"
 
 SECURITIES_MOVEMENT_COLUMNS = {
     "branch": "NBR",
@@ -379,20 +386,6 @@ SECURITIES_MOVEMENT_DISPLAY = (
 SECURITIES_OPERATION_ADD = "2"
 SECURITIES_OPERATION_DEDUCT = "4"
 
-def _column(mapping, key):
-    """
-    اسم عمود من الخريطة، بيتحقق ويتقفل بأقواس عبر ``quote_identifier``.
-
-    نفس حارس أسماء الجداول: مينفعش اسم فيه ``;`` أو ``]`` أو أي حرف يسمح بحقن
-    SQL يدخل نص الاستعلام، والخريطة نفسها ثوابت في الكود مش مدخل مستخدم.
-    """
-    try:
-        name = mapping[key]
-    except KeyError:  # خريطة ناقصة = عيب في الكود نفسه
-        raise ValueError(f"عمود غير معروف: {key}")
-    return quote_identifier(name)
-
-
 def securities_movement_rows(branch_code, account, file_no, company_code, currency_code):
     """
     حركة أوراق مالية لعميل في فرع، على ملف وشركة وعملة واحدة.
@@ -401,9 +394,17 @@ def securities_movement_rows(branch_code, account, file_no, company_code, curren
     والفروع في نفس الداتابيز: 55 و000055 نفس الملف)، وكل احتمال باراميتر مربوط
     عشان الاستعلام يمشي على الفهرس بدل ما يمسح الجدول.
 
-    التحديث بيتوصل بالحركة عن طريق رقم الحركة (NSHR = FSHR) بـLEFT JOIN: الحركة
-    اللي ملهاش تحديث هي نفسها الحالة اللي الورقة بتقول عليها «خطأ» (مفيش FSHR)،
-    فلازم تظهر في النتيجة عشان الموظف يشوفها — INNER JOIN كان هيخبّيها.
+    التحديث بيتوصل بالحركة عن طريق رقم الحركة (NSHR = FSHR) بـOUTER APPLY مع
+    ``ROW_NUMBER`` — نفس نمط شاشة الشيكات والكمبيالات:
+
+    - الحركة اللي ملهاش تحديث (مفيش FSHR) هي الحالة اللي الورقة بتقول عليها
+      «خطأ»، ولازم تظهر في النتيجة — JOIN عادي كان هيخبّيها.
+    - ``ROW_NUMBER() ... WHERE row_no = 1`` بيمنع تكرار صف الحركة لو رقم التحديث
+      متسجل أكتر من مرة: JOIN عادي كان بيطلّع الحركة الواحدة كذا مرة.    - الترتيب ``FDATE DESC`` بيختار آخر تحديث للحركة.
+
+    ملاحظة عن الفرع: الورقة ماسمّتش أي عمود فرع في جدول التحديث، فمفيش شرط فرع
+    جوه الـAPPLY (زي ``tbl_asher`` في شاشة الشيكات بالظبط). لو الـDBA أكد اسم
+    عمود الفرع في FSPFIWPM، بيتضاف هنا وفي ``SECURITIES_UPDATE_COLUMNS`` بس.
     """
     movement = SECURITIES_MOVEMENT_COLUMNS
     update = SECURITIES_UPDATE_COLUMNS
@@ -415,13 +416,30 @@ def securities_movement_rows(branch_code, account, file_no, company_code, curren
             m.{quote_identifier(movement["date"])} AS move_date,
             m.{quote_identifier(movement["time"])} AS move_time,
             m.{quote_identifier(movement["op_code2"])} AS op_code2,
-            u.{quote_identifier(update["serial"])} AS update_serial,
-            u.{quote_identifier(update["date"])} AS update_date,
-            u.{quote_identifier(update["code2"])} AS update_code2,
-            u.{quote_identifier(update["employee"])} AS employee
+            u.update_serial AS update_serial,
+            u.update_date AS update_date,
+            u.update_code2 AS update_code2,
+            u.employee AS employee
         FROM {safe_table(SECURITIES_MOVEMENT_TABLE)} AS m
-        LEFT JOIN {safe_table(SECURITIES_UPDATE_TABLE)} AS u
-               ON u.{quote_identifier(update["serial"])} = m.{quote_identifier(movement["serial"])}
+        OUTER APPLY (
+            SELECT numbered.update_serial AS update_serial,
+                   numbered.update_date AS update_date,
+                   numbered.update_code2 AS update_code2,
+                   numbered.employee AS employee
+            FROM (
+                SELECT u.{quote_identifier(update["serial"])} AS update_serial,
+                       u.{quote_identifier(update["date"])} AS update_date,
+                       u.{quote_identifier(update["code2"])} AS update_code2,
+                       u.{quote_identifier(update["employee"])} AS employee,
+                       ROW_NUMBER() OVER (
+                           ORDER BY u.{quote_identifier(update["date"])} DESC,
+                                    u.{quote_identifier(update["serial"])}
+                       ) AS row_no
+                FROM {safe_table(SECURITIES_UPDATE_TABLE)} AS u
+                WHERE u.{quote_identifier(update["serial"])} = m.{quote_identifier(movement["serial"])}
+            ) AS numbered
+            WHERE numbered.row_no = 1
+        ) AS u
         WHERE m.{quote_identifier(movement["branch"])} IN (:branch_0, :branch_1, :branch_2)
           AND m.{quote_identifier(movement["account"])} IN (:account_0, :account_1, :account_2, :account_3)
           AND m.{quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
@@ -476,6 +494,23 @@ def _plain_code(value):
     return text
 
 
+_ARABIC_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+
+def normalize_number_text(value):
+    """
+    نص الأرقام بأرقام إنجليزية — أو نص فاضي لو فيه أي حرف تاني.
+
+    المستخدم ممكن يكتب الرقم بأرقام عربية هندية (٠١٢) والكيبورد العربي شغال،
+    والداتابيز مخزّنة أرقام إنجليزية. القيمة اللي فيها حروف بترجع "" عشان
+    الشاشة تعرف إنها اسم مش رقم.
+    """
+    text = "" if value is None else str(value).strip().translate(_ARABIC_DIGITS)
+    if text.endswith(".0"):
+        text = text[:-2]
+    return text if text.isdigit() else ""
+
+
 def securities_operation_label(code):
     """نوع العملية زي ما المستخدم بيتوقعها: (٢) إضافة، (٤) خصم، وأي كود تاني زي ما هو."""
     text = _plain_code(code)
@@ -494,26 +529,10 @@ def securities_day_key(value):
     text = _plain_code(value)
     if not text:
         return ""
-    digits = "".join(character for character in text[:8] if character.isdigit())
-    if len(digits) == 8:
-        return digits
+    digits = "".join(character for character in text if character.isdigit())
+    if len(digits) >= 8:
+        return digits[:8]
     return text.split(" ")[0].split("T")[0]
-
-
-def securities_duplicate_days(dates):
-    """
-    الأيام اللي الملف اتسجل فيها أكتر من مرة.
-
-    ده اللي الورقة بتقول عليه «بيرجع تكرر الملف لو نفس اليوم»: الحركة بتتسجل
-    في FSPFTRPT، ولو الملف اتسجل مرتين في نفس اليوم يبان على طول في الشاشة.
-    """
-    counts = {}
-    for value in dates or ():
-        key = securities_day_key(value)
-        if not key:
-            continue
-        counts[key] = counts.get(key, 0) + 1
-    return {key for key, count in counts.items() if count > 1}
 
 
 def securities_row_note(has_update, duplicated):
@@ -527,3 +546,86 @@ def securities_row_note(has_update, duplicated):
     if duplicated:
         notes.append("تكرر في نفس اليوم")
     return " · ".join(notes) or "—"
+
+
+def securities_duplicate_day_query(file_no):
+    """
+    أيام الملف اللي اتسجلت فيها حركة أكتر من مرة — للملف اللي المستخدم كتبه.
+
+    الاستعلام ده مستقل عن استعلام الحركة: الحركة نفسها مسقّفة (أول 5000 صف)
+    وفيها فلتر على الشركة والعملة والحساب، فالتكرار اللي بره الفلتر أو بعد
+    السقف كان هيضيع. هنا التجميع على يوم الحركة للملف لوحده، والنتيجة صفوف
+    قليلة (يوم لكل تكرار) مش محتاجة سقف.
+
+    ``CAST AS date`` بتخلّي التجميع على اليوم سواء العمود تاريخ أو فيه وقت،
+    و``CONVERT(..., 112)`` بيرجّعه YYYYMMDD زي ``securities_day_key``.
+    """
+    movement = SECURITIES_MOVEMENT_COLUMNS
+    day_expression = f"CONVERT(char(8), CAST({quote_identifier(movement['date'])} AS date), 112)"
+    sql = f"""
+        SELECT {day_expression} AS day_key, COUNT(*) AS movements
+        FROM {safe_table(SECURITIES_MOVEMENT_TABLE)}
+        WHERE {quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+        GROUP BY {day_expression}
+        HAVING COUNT(*) > 1
+    """
+    params = _variant_params(
+        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS)
+    return sql, params
+
+
+def name_search_patterns(name):
+    """
+    صيغتا البحث بالاسم — نفس صيغ شاشة «بحث عن عميل» بالظبط.
+
+    المستخدم بيكتب الاسم بمسافات أو ملزوق، والهمزات والياء والتاء المربوطة
+    بتتكتب بأشكال مختلفة في الداتابيز، فبندوّر بصيغة ملزوقة (BNAME_SHRINK) وصيغة
+    بالكلمات المتباعدة، وكل حرف بيتكتب بـ[] على أشكاله.
+    """
+    clean = " ".join(str(name or "").split())
+    if not clean:
+        return None, None
+    spaced = clean.replace(" ", "%")
+    shrunk = clean.replace(" ", "")
+
+    def normalize(text):
+        for pattern, replacement in (
+            (r"[يى]", "[يى]"),
+            (r"[اأإآ]", "[اأإآ]"),
+            (r"[هة]", "[هة]"),
+            (r"[وؤ]", "[وؤ]"),
+            (r"[ئ]", "[ئي]"),
+        ):
+            text = re.sub(pattern, replacement, text)
+        return text
+
+    return normalize(shrunk), normalize(spaced)
+
+
+def securities_client_number_by_name(name, branch_code):
+    """
+    رقم العميل من الاسم — نفس مسار شاشة «بحث عن عميل».
+
+    المدخل في خانة «اسم الحساب» ممكن يكون رقم (بيتبعت زي ما هو) أو اسم. الاسم
+    بيتحوّل لرقم من ``TBL_Search_Names`` (العمود الملزوق اللي الشاشة بتدور فيه)
+    مربوط بـ``TBL_client_name``، ومقيّد بالفرع اللي المستخدم اختاره — عشان اسم
+    متكرر في فرعين مايجيبش عميل فرع تاني.
+
+    بيرجع (sql, params)؛ الشاشة بتاخد أول صف (TOP 1) وبتعرض الرقم اللي اتحل له.
+    """
+    shrunk, spaced = name_search_patterns(name)
+    sql = f"""
+        SELECT TOP 1 orig.BCLNT AS client_no, orig.BNAME AS client_name
+        FROM [dbo].[TBL_Search_Names] AS search
+        INNER JOIN [dbo].[TBL_client_name] AS orig
+            ON search.BCLNT = orig.BCLNT
+        WHERE (search.BNAME_SHRINK LIKE :name_shrunk OR search.BNAME_SHRINK LIKE :name_spaced)
+          AND orig.BBR IN (:branch_0, :branch_1, :branch_2)
+        ORDER BY orig.BCLNT
+    """
+    params = {}
+    params.update(_variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code), BRANCH_NUMBER_SLOTS))
+    params["name_shrunk"] = f"{shrunk}%" if shrunk else ""
+    params["name_spaced"] = f"%{spaced}%" if spaced else ""
+    return sql, params

@@ -73,6 +73,8 @@ MOVEMENTS = pd.DataFrame([
 # البيانات الأساسية: عميل موجود في الجدول المركزي، وعميل تاني ملغي في جدول الفرع.
 CENTRAL = pd.DataFrame([{"BBR": "001", "BCLNT": "1001", "BNAME": "محمد مجدي",
                          "BADRS3": "شارع النيل", "BADRS4": "القاهرة"}])
+# نفس العميل زي ما شاشة البحث بالاسم بترجّعه (BCLNT + الاسم)
+CLIENTS = pd.DataFrame([{"BCLNT": "1001", "BNAME": "محمد مجدي"}])
 CANCELLED = pd.DataFrame([{"EBNAME": "ورثة أحمد سمير", "EBADRS1": None, "EBADRS2": None,
                            "EBADRS3": "شارع الجيش", "EBADRS4": "طنطا"}])
 
@@ -80,9 +82,11 @@ CANCELLED = pd.DataFrame([{"EBNAME": "ورثة أحمد سمير", "EBADRS1": No
 class FakeReader:
     """بديل query_cap.read_sql: بيرد على العملات والبيانات الأساسية والملف والحركة."""
 
-    def __init__(self, cancelled_name=False):
+    def __init__(self, cancelled_name=False, fail_file_lookup=False, duplicate_days=("20261201",)):
         self.calls = []
         self.cancelled_name = cancelled_name
+        self.fail_file_lookup = fail_file_lookup
+        self.duplicate_days = tuple(duplicate_days)
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
         statement = str(sql)
@@ -92,6 +96,16 @@ class FakeReader:
 
         if "tbl_currency" in low:
             return CURRENCIES.copy()
+
+        # تحويل الاسم لرقم عميل (نفس مسار شاشة «بحث عن عميل») — قبل فرع
+        # tbl_client_name لأن استعلام الاسم بيعدي عليه هو كمان
+        if "tbl_search_names" in low:
+            wanted = str(params.get("name_shrunk") or "")
+            if not wanted.startswith("محمد"):
+                return CLIENTS.iloc[0:0].rename(
+                    columns={"BCLNT": "client_no", "BNAME": "client_name"})
+            return CLIENTS.rename(
+                columns={"BCLNT": "client_no", "BNAME": "client_name"}).reset_index(drop=True)
 
         # المسار المشترك للأسماء: المركزي، بعدين جدول الفرع، بعدين الملغاة
         if "tbl_client_name" in low:
@@ -104,7 +118,16 @@ class FakeReader:
         if "where bclnt" in low:
             return pd.DataFrame(columns=["BNAME"])
 
+        # عدّ التكرار: استعلام لوحده على الملف — لازم يتشاف قبل استعلام الحركة
+        if "day_key" in low:
+            return pd.DataFrame(
+                [{"day_key": day, "movements": 2} for day in self.duplicate_days],
+                columns=["day_key", "movements"],
+            )
+
         if "fspcompm" in low:
+            if self.fail_file_lookup:
+                raise RuntimeError("قاعدة البيانات مش متاحة")
             codes = {params.get(f"file_{index}") for index in range(4)}
             rows = FILE_MASTER[FILE_MASTER["file_code"].isin(codes)]
             return rows.reset_index(drop=True)
@@ -121,7 +144,15 @@ class FakeReader:
 
     def movement_calls(self):
         return [(statement, params) for statement, params in self.calls
-                if "fspftrpt" in statement.lower()]
+                if "fspftrpt" in statement.lower() and "day_key" not in statement.lower()]
+
+    def duplicate_calls(self):
+        return [(statement, params) for statement, params in self.calls
+                if "day_key" in statement.lower()]
+
+    def name_calls(self):
+        return [(statement, params) for statement, params in self.calls
+                if "tbl_search_names" in statement.lower()]
 
 
 class FakeApp:
@@ -321,6 +352,101 @@ def test_a_file_with_no_movement_shows_the_empty_state_not_an_error(page):
 
     assert page._current_df.empty
     assert not hasattr(page, "movement_table")
+
+
+def test_the_duplicate_flag_comes_from_its_own_query_not_from_the_shown_rows(page):
+    """
+    التكرار بيتحسب باستعلام لوحده على الملف (مش من الصفحة المسقّفة ولا من صفوف
+    الفلتر)، والصفوف بتاخد العلامة منه.
+    """
+    _search(page)
+
+    calls = page.reader.duplicate_calls()
+    assert len(calls) == 1
+    _statement, params = calls[0]
+    assert params["file_0"] == "55"
+    assert "20261201" in page._duplicated_days
+    assert "تكرر" in page.movement_table.rows[0]["note"]
+
+
+def test_the_screen_still_works_when_no_day_is_duplicated(monkeypatch, reader):
+    """مفيش يوم متكرر: مفيش علامة، والحركة زي ما هي."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+    reader.duplicate_days = ()
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget)
+            root.update()
+            assert widget.movement_table.rows[0]["note"] == "—"
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_a_typed_name_is_resolved_to_the_client_number(page):
+    """«اسم الحساب» بيقبل اسم: بيتحوّل لرقم العميل بنفس مسار شاشة البحث بالاسم."""
+    _search(page, account="محمد مجدي")
+
+    assert page.reader.name_calls(), "الشاشة ماسألتش عن الاسم"
+    _statement, params = page.reader.movement_calls()[0]
+    assert params["account_0"] == "1001"
+    assert page._client_no == "1001"
+    assert page._account == "محمد مجدي"
+
+
+def test_a_number_is_never_sent_to_the_name_search(page):
+    _search(page, account="1001")
+
+    assert page.reader.name_calls() == []
+
+
+def test_a_name_with_no_client_stops_the_search_with_a_message(page):
+    _search(page, account="اسم مش موجود")
+
+    assert page.reader.movement_calls() == []
+    assert page._client_no == "—"
+
+
+def test_a_failed_file_lookup_is_not_reported_as_not_registered(monkeypatch, reader):
+    """فشل قراءة الملف حاجة، والملف غير المسجل حاجة تانية — الشاشة بتفرق بينهم."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+    reader.fail_file_lookup = True
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget)
+            root.update()
+            assert widget._file_name == "تعذر جلب اسم الملف"
+            # والحركة نفسها بتتعرض برضه
+            assert widget.movement_table.rows
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
 
 
 def test_the_client_name_comes_from_the_branch_basic_data(page):

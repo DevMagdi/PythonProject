@@ -22,10 +22,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGE = os.path.join(ROOT, "gui", "pages", "securities_movement.py")
 PAYLOAD = "' OR 1=1; DROP TABLE FSPFTRPT --"
 
-DISPLAYED = [
-    "op_code", "serial", "move_date", "move_time", "op_code2",
-    "update_serial", "update_date", "update_code2", "employee",
-]
+# نفس القايمة اللي في الموديول — مش نسخة تانية منها
+DISPLAYED = list(screen_queries.SECURITIES_MOVEMENT_DISPLAY)
 
 LABELS = [
     "نوع العملية",
@@ -72,7 +70,8 @@ def test_the_query_filters_on_the_five_keys_the_user_asked_for():
     where = sql.split("WHERE", 1)[1]
     for key in ("branch", "account", "file", "company", "currency"):
         assert f":{key}_0" in where, key
-    assert sql.count("WHERE") == 1
+    # الحركة، وجوه APPLY التحديث، واختيار أول صف للتحديث
+    assert sql.count("WHERE") == 3
     assert params["branch_0"] == "001"
     assert params["account_0"] == "1001"
     assert params["file_0"] == "55"
@@ -122,13 +121,19 @@ def test_a_blank_value_never_becomes_the_word_none():
 # الحركة والتحديث
 # ---------------------------------------------------------------------------
 def test_the_update_is_joined_on_the_movement_serial_and_never_drops_a_row():
-    """الحركة اللي ملهاش تحديث (مفيش FSHR) لازم تفضل في النتيجة — LEFT JOIN."""
+    """
+    الحركة اللي ملهاش تحديث (مفيش FSHR) لازم تفضل في النتيجة، والحركة الواحدة
+    لازم تطلع مرة واحدة حتى لو رقم التحديث متكرر — OUTER APPLY مع TOP 1.
+    """
     sql, _params = _movements()
     upper = sql.upper()
 
-    assert "LEFT JOIN" in upper
-    assert "FSHR" in sql.upper() and "NSHR" in sql.upper()
-    assert "ON U.[FSHR] = M.[NSHR]" in upper
+    assert "OUTER APPLY" in upper
+    assert "ROW_NUMBER() OVER" in upper
+    assert "WHERE NUMBERED.ROW_NO = 1" in upper
+    assert "WHERE U.[FSHR] = M.[NSHR]" in upper
+    # مفيش JOIN عادي ممكن يضاعف الصفوف أو يخبّي حركة ملهاش تحديث
+    assert " LEFT JOIN " not in upper
     assert "RIGHT JOIN" not in upper and "INNER JOIN" not in upper
 
 
@@ -152,17 +157,29 @@ def test_there_is_no_select_star_and_no_nolock():
     assert "nolock" not in sql.lower()
 
 
-def test_the_table_names_come_from_one_constant_each():
-    assert screen_queries.SECURITIES_MOVEMENT_TABLE == "FSPFTRPT"
-    assert screen_queries.SECURITIES_UPDATE_TABLE == "FSPFIWPM"
-    assert screen_queries.SECURITIES_FILE_TABLE == "FSPCOMPM"
+def test_the_table_names_are_the_imported_tbl_names_from_the_etl():
+    """
+    الجداول اللي البرنامج بيقراها كلها "TBL_" + اسم فولدر الاستيراد
+    (etl.py: table_name = f"TBL_{folder_clean}")، والورقة سمّت ملفات AS/400
+    (FSPFTRPT...) — فاسم الجدول هو نفس الاسم ببادئة TBL_.
+    """
+    assert screen_queries.SECURITIES_MOVEMENT_TABLE == "TBL_FSPFTRPT"
+    assert screen_queries.SECURITIES_UPDATE_TABLE == "TBL_FSPFIWPM"
+    assert screen_queries.SECURITIES_FILE_TABLE == "TBL_FSPCOMPM"
 
     sql, _params = _movements()
-    assert "[dbo].[FSPFTRPT]" in sql
-    assert "[dbo].[FSPFIWPM]" in sql
+    assert "[dbo].[TBL_FSPFTRPT]" in sql
+    assert "[dbo].[TBL_FSPFIWPM]" in sql
 
     file_sql, _file_params = _file_row()
-    assert "[dbo].[FSPCOMPM]" in file_sql
+    assert "[dbo].[TBL_FSPCOMPM]" in file_sql
+
+
+def test_every_table_constant_carries_the_import_prefix():
+    for table in (screen_queries.SECURITIES_MOVEMENT_TABLE,
+                  screen_queries.SECURITIES_UPDATE_TABLE,
+                  screen_queries.SECURITIES_FILE_TABLE):
+        assert table.upper().startswith("TBL_"), table
 
 
 def test_every_physical_column_name_is_a_plain_identifier():
@@ -230,19 +247,35 @@ def test_the_operation_type_reads_as_the_user_wrote_it(code, expected):
     assert screen_queries.securities_operation_label(code) == expected
 
 
-def test_the_same_file_twice_on_one_day_is_marked():
-    dates = ["20261201", "20261201", "20261202"]
-    assert screen_queries.securities_duplicate_days(dates) == {"20261201"}
+def test_the_duplicate_day_query_counts_the_file_alone_and_outside_the_cap():
+    """
+    التكرار بيتحسب باستعلام لوحده على الملف، مش من صفوف الشاشة المسقّفة ولا من
+    الفلتر الحالي على الحساب والشركة والعملة.
+    """
+    sql, params = screen_queries.securities_duplicate_day_query("55")
+    upper = sql.upper()
+
+    assert "GROUP BY" in upper and "HAVING COUNT(*) > 1" in upper
+    assert "[NFILE] IN (:FILE_0, :FILE_1, :FILE_2, :FILE_3)" in upper
+    assert "TOP (" not in upper and " TOP " not in upper
+    # مفيش فلتر حساب/شركة/عملة جوه عدّ التكرار
+    for column in ("NCLNT", "NCOMP", "NCUR", "NBR"):
+        assert column not in upper, column
+    assert params["file_0"] == "55"
 
 
-def test_the_duplicate_check_reads_the_day_not_the_whole_value():
-    """تاريخ فيه وقت (20261201 13:20) نفس اليوم بتاع 20261201."""
-    dates = ["20261201 13:20", "20261201"]
-    assert screen_queries.securities_duplicate_days(dates) == {"20261201"}
+def test_the_duplicate_day_query_binds_the_file_code():
+    sql, params = screen_queries.securities_duplicate_day_query(PAYLOAD)
+    assert PAYLOAD not in sql
+    assert PAYLOAD in params.values()
 
 
-def test_a_day_that_appears_once_is_not_a_duplicate():
-    assert screen_queries.securities_duplicate_days(["20261201", "20261202", ""]) == set()
+def test_the_duplicate_day_key_reads_the_day_not_the_whole_value():
+    """تاريخ فيه وقت (20261201 13:20) أو بصيغة 2026-12-01 نفس اليوم."""
+    assert screen_queries.securities_day_key("20261201 13:20") == "20261201"
+    assert screen_queries.securities_day_key("2026-12-01") == "20261201"
+    assert screen_queries.securities_day_key("20261201") == "20261201"
+    assert screen_queries.securities_day_key(None) == ""
 
 
 def test_the_note_says_what_is_wrong_with_the_row():
@@ -290,3 +323,51 @@ def test_the_screen_is_registered_and_sits_in_the_securities_section():
 
     groups = {group: [key for _label, key in items] for group, items in main_window.MENU_STRUCTURE}
     assert groups["الأوراق المالية"] == ["brokerage_companies", "securities_movement"]
+
+
+# ---------------------------------------------------------------------------
+# «اسم الحساب»: رقم أو اسم
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize("typed, expected", [
+    ("1001", "1001"),
+    (" 1001 ", "1001"),
+    ("١٠٠١", "1001"),
+    ("1001.0", "1001"),
+    ("محمد مجدي", ""),
+    ("1001A", ""),
+    ("", ""),
+    (None, ""),
+])
+def test_a_typed_value_counts_as_a_number_only_when_it_is_one(typed, expected):
+    assert screen_queries.normalize_number_text(typed) == expected
+
+
+def test_a_typed_name_is_resolved_through_the_customer_search_path():
+    """
+    الاسم بيتحوّل لرقم من TBL_Search_Names زي شاشة «بحث عن عميل»، ومقيّد بالفرع.
+    """
+    sql, params = screen_queries.securities_client_number_by_name("محمد مجدي", "001")
+    upper = sql.upper()
+
+    assert "TBL_SEARCH_NAMES" in upper and "TBL_CLIENT_NAME" in upper
+    assert "BNAME_SHRINK LIKE :NAME_SHRUNK" in upper
+    assert "ORIG.BBR IN (:BRANCH_0, :BRANCH_1, :BRANCH_2)" in upper
+    assert "TOP 1" in upper
+    assert params["name_shrunk"].startswith("محمد")
+    assert params["name_spaced"].startswith("%")
+    assert params["branch_0"] == "001"
+
+
+def test_the_name_patterns_normalize_the_letters_like_the_customer_screen():
+    shrunk, spaced = screen_queries.name_search_patterns("أحمد  علي")
+    assert "%" not in shrunk and " " not in shrunk
+    assert "%" in spaced
+    assert "[اأإآ]" in shrunk and "[يى]" in shrunk
+
+
+def test_the_name_is_bound_and_never_pasted_into_the_sql():
+    sql, params = screen_queries.securities_client_number_by_name(PAYLOAD, "001")
+    assert PAYLOAD not in sql
+    assert "OR 1=1" not in sql
+    # الاسم بيتقص منه المسافات قبل ما يتحوّل لصيغة البحث، فبنقارن بالشكل الملزوق
+    assert PAYLOAD.replace(" ", "") in params["name_shrunk"]

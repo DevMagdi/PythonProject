@@ -57,11 +57,13 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._file_no = "—"
         self._file_name = "—"
         self._account = "—"
+        self._client_no = "—"
         self._client_name = "—"
         self._company = "—"
         self._branch_label = "—"
         self._currency_name = "—"
         self._more = False
+        self._duplicated_days = set()
         # الاسم -> الكود، من نفس القائمة اللي في القائمة: مفيش استعلام وقت البحث
         self._currency_by_name = {}
         self._currencies_loaded = False
@@ -223,6 +225,9 @@ class SecuritiesMovementPage(BaseInquiryPage):
             if not engine:
                 raise Exception(DB_UNAVAILABLE_MESSAGE)
 
+            # خانة «اسم الحساب» ممكن تكون رقم أو اسم: الاسم بيتحوّل لرقم الأول
+            client_no = self._resolve_account(engine, account, branch_code)
+
             def read_named(sql_text, params):
                 return query_cap.read_sql(text(sql_text), engine, params=params)
 
@@ -230,9 +235,9 @@ class SecuritiesMovementPage(BaseInquiryPage):
             # نفس المسار المشترك اللي كل الشاشات بتستخدمه.
             try:
                 client_name = statement_balance.client_display_name(
-                    read_named, table_name, account, str(branch_code).strip(),
+                    read_named, table_name, client_no, str(branch_code).strip(),
                     fix=self.fix_arabic_name,
-                    client_variants=statement_balance.client_number_variants(account),
+                    client_variants=statement_balance.client_number_variants(client_no),
                     branch_variants=statement_balance.branch_number_variants(branch_code),
                 )
             except Exception as cl_err:
@@ -240,16 +245,54 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 client_name = statement_balance.CLIENT_UNKNOWN
 
             file_name = self._file_name_of(engine, file_no)
+            duplicated_days = self._duplicate_days(engine, file_no)
 
             sql, params = screen_queries.securities_movement_rows(
-                branch_code, account, file_no, company_code, currency_code
+                branch_code, client_no, file_no, company_code, currency_code
             )
             df = query_cap.read_sql(text(sql), engine, params=params)
             # علامة «فيه أكتر» بتتقرا بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
             more = query_cap.LAST_RESULT_MORE["more"]
-            return client_name, file_name, df, more
+            return client_no, client_name, file_name, duplicated_days, df, more
 
         self.run_async(work, self._on_data_loaded)
+
+    def _resolve_account(self, engine, account, branch_code):
+        """
+        رقم العميل من خانة «اسم الحساب».
+
+        المستخدم بيكتب رقم (بيتبعت زي ما هو)، أو اسم — والاسم بيتحوّل لرقم بنفس
+        مسار شاشة «بحث عن عميل» (``securities_client_number_by_name``) مقيّد
+        بالفرع المختار. الأرقام العربية الهندية (٠١٢...) بتتحوّل لأرقام عادية
+        الأول، وإلا كانت هتتعامل كاسم.
+        """
+        digits = screen_queries.normalize_number_text(account)
+        if digits:
+            return digits
+
+        sql, params = screen_queries.securities_client_number_by_name(account, branch_code)
+        frame = query_cap.read_sql(text(sql), engine, params=params)
+        if frame is None or frame.empty:
+            raise ValueError(
+                "مفيش عميل بالاسم ده في الفرع المحدد — اكتب رقم الحساب أو راجع الفرع"
+            )
+        return screen_queries.normalize_number_text(frame["client_no"].tolist()[0]) or str(
+            frame["client_no"].tolist()[0]).strip()
+
+    def _duplicate_days(self, engine, file_no):
+        """
+        أيام الملف اللي اتسجلت فيها حركة أكتر من مرة — استعلام صغير على الملف
+        لوحده، مش محسوب من الصفحة المسقّفة ولا من صفوف الفلتر الحالي.
+        """
+        try:
+            sql, params = screen_queries.securities_duplicate_day_query(file_no)
+            frame = query_cap.read_sql(text(sql), engine, params=params)
+        except Exception as exc:  # noqa: BLE001 - العلامة مش شرط لعرض الحركة
+            logging.warning("تعذر حساب تكرار الملف %s: %s", file_no, exc)
+            return set()
+        if frame is None or frame.empty:
+            return set()
+        return {screen_queries.securities_day_key(value) for value in frame["day_key"].tolist()} - {""}
 
     def _file_name_of(self, engine, file_no):
         """
@@ -263,7 +306,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
             frame = query_cap.read_sql(text(sql), engine, params=params)
         except Exception as exc:  # noqa: BLE001 - التحقق مش شرط لعرض الحركة
             logging.warning("تعذر جلب اسم الملف %s: %s", file_no, exc)
-            return "غير معروف"
+            return "تعذر جلب اسم الملف"
 
         if frame is None or frame.empty:
             return "غير مسجل"
@@ -277,9 +320,11 @@ class SecuritiesMovementPage(BaseInquiryPage):
         return "غير مسجل"
 
     def _on_data_loaded(self, result):
-        client_name, file_name, self._current_df, self._more = result
+        client_no, client_name, file_name, duplicated_days, self._current_df, self._more = result
+        self._client_no = client_no
         self._client_name = client_name
         self._file_name = file_name
+        self._duplicated_days = duplicated_days
         self._render_page()
 
     # =========================================================
@@ -294,9 +339,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         self._render_header()
 
-        duplicated_days = screen_queries.securities_duplicate_days(
-            self._current_df["move_date"].tolist()
-        )
+        duplicated_days = self._duplicated_days
 
         rows = []
         for _, row in self._current_df.iterrows():
@@ -360,7 +403,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         grid = ctk.CTkFrame(header, fg_color="transparent")
         grid.pack(fill="x", padx=10, pady=(6, 10))
-        for col in range(7):
+        for col in range(8):
             grid.grid_columnconfigure(col, weight=1)
 
         boxes = (
@@ -369,6 +412,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
             ("اسم الملف", self._file_name, FIB_GREEN),
             ("رقم الملف", self._file_no, TEXT_DARK),
             ("اسم العميل", self._client_name, FIB_GREEN),
+            ("رقم العميل", self._client_no, TEXT_DARK),
             ("اسم الحساب", self._account, TEXT_DARK),
             ("الفرع", self._branch_label, TEXT_DARK),
         )
