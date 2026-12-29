@@ -1,0 +1,53 @@
+name: windows-test-log
+
+# Opt-in only: runs the brokerage page tests on Windows and keeps the full log.
+on:
+  workflow_dispatch:
+
+jobs:
+  test-log:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: write        # عشان اللوج يتكوميت على البرانش لو حبينا
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest pytest-xdist
+
+      - name: Run the page tests with full tracebacks
+        shell: pwsh
+        run: |
+          $env:PYTHONFAULTHANDLER = "1"
+          $env:PYTHONUNBUFFERED = "1"
+          python -X faulthandler -m pytest tests/test_brokerage_companies_page.py -vv --tb=long -p no:cacheprovider 2>&1 | Tee-Object -FilePath windows-test-log.txt
+          "exit_code=$LASTEXITCODE" | Out-File -Append -FilePath windows-test-log.txt
+          exit 0
+
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-test-log
+          path: windows-test-log.txt
+          if-no-files-found: warn
+
+      - name: Commit the log to the branch
+        if: always()
+        shell: bash
+        run: |
+          git config user.name "ci-log"
+          git config user.email "ci-log@users.noreply.github.com"
+          mkdir -p ci-logs
+          cp windows-test-log.txt ci-logs/windows-test-log-$(date -u +%Y%m%dT%H%M%SZ).txt
+          git add ci-logs
+          git commit -m "ci: windows test log" || echo "nothing to commit"
+          git push || echo "push failed (read-only token)"
