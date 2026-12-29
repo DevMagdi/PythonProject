@@ -126,18 +126,30 @@ def asset_path(name):
     return None
 
 
+def _window_alive(window):
+    """النافذة لسه موجودة وظاهرة؟ بنسأل Tk قبل أي نداء عليه."""
+    try:
+        return bool(window.winfo_exists()) and bool(window.winfo_viewable())
+    except Exception:
+        return False
+
+
 def apply_window_icon(window, as_default=False):
     """
     أيقونة النافذة = لوجو بنك فيصل من ``logo.ico`` بس.
 
     مفيش ``iconphoto`` ولا ``PhotoImage``: Tk على ويندوز بيحوّل صورة
     iconphoto لأيقونة، والبكسل الشفاف بيطلع ماجنتا وبيترسم جوه النافذة.
-    ``iconbitmap`` بياخد ملف .ico بمقاساته (16…256) وبيحطه في شريط العنوان.
 
-    ``as_default=True`` معناها أيقونة افتراضية للنوافذ اللي هتتفتح بعد كده —
-    لازم كمان نداء عادي على النافذة نفسها، لأن ``-default`` لوحدها مابتغيّرش
-    أيقونة نافذة موجودة أصلاً.
+    النداء بيتم على نافذة موجودة وظاهرة بس — نداء ``iconbitmap`` على نافذة
+    اتقفلت أو لسه ماظهرتش بيرمي Tcl في نص الهدم، وده اللي كان بيوقّع الاختبارات.
+
+    ``as_default=True`` معناها أيقونة افتراضية للنوافذ اللي هتتفتح بعد كده،
+    ولازم معاها نداء عادي على النافذة نفسها (``-default`` لوحدها مابتغيّرش
+    أيقونة نافذة موجودة).
     """
+    if not _window_alive(window):
+        return
     ico = asset_path("logo.ico")
     if not ico:
         return
@@ -398,29 +410,55 @@ class CompanyForm(ctk.CTkToplevel):
         """
         أيقونة النافذة = لوجو بنك فيصل.
 
-        CTk بيعيد ضبط أيقونة النافذة وهو بيظبط لون شريط العنوان على ويندوز،
-        فبنحطها فورًا، وبعد تمريرة اللون، وعند أول <Map>.
+        بتتحط أول ما النافذة تظهر (``<Map>``) — مش في ``__init__``، لأن
+        النافذة ساعتها لسه مش ظاهرة و``iconbitmap`` عليها بيوقع Tk في الاختبارات
+        اللي بتعمل النافذة وتقفلها بسرعة. وأي مؤقّت بيتلغي في ``<Destroy>``
+        فمافيش كولباك بيلمس نافذة مهدومة.
         """
-        self._apply_window_icon()
-        for delay in (120, 350, 900):
+        self._icon_jobs = []
+        self._icon_reapplied = False
+        for sequence, handler in (("<Map>", self._on_window_map),
+                                  ("<Destroy>", self._on_window_destroy)):
             try:
-                self.after(delay, self._apply_window_icon)
+                self.bind(sequence, handler, add="+")
             except Exception:
                 pass
-        try:
-            self.bind("<Map>", lambda _event: self._apply_window_icon(), add="+")
-        except Exception:
-            pass
+
+    def _on_window_map(self, _event=None):
+        """أول ما النافذة تبان: الأيقونة، وبعد تمريرة CTk مرة كمان."""
+        self._apply_window_icon()
+        if self._icon_reapplied:
+            return
+        self._icon_reapplied = True
+        # CTk بيحط أيقونته الافتراضية بعد 200ms من الإنشاء — بنعيد بعديها
+        for delay in (260, 700):
+            try:
+                self._icon_jobs.append(self.after(delay, self._apply_window_icon))
+            except Exception:
+                pass
+
+    def _on_window_destroy(self, event=None):
+        """النافذة بتتقفل: بنلغي أي مؤقّت لسه شغال قبل ما يلمسها."""
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        for job in getattr(self, "_icon_jobs", []):
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._icon_jobs = []
 
     def _apply_window_icon(self):
         """الأيقونة على النافذة دي، وعلى نافذة البرنامج كأيقونة افتراضية."""
+        if not _window_alive(self):
+            return
         apply_window_icon(self)
         for getter in ("_root", "winfo_toplevel"):
             try:
                 root = getattr(self, getter)()
             except Exception:
                 continue
-            if root is not None and root is not self:
+            if root is not None and root is not self and _window_alive(root):
                 apply_window_icon(root, as_default=True)
 
     def _build_logo(self, master):
@@ -678,12 +716,10 @@ class CompanyLookup(ctk.CTkToplevel):
         self._busy = False
 
         self.title(EDIT_TITLE)
-        apply_window_icon(self, as_default=True)
-        for delay in (120, 350):
-            try:
-                self.after(delay, lambda: apply_window_icon(self, as_default=True))
-            except Exception:
-                pass
+        try:
+            self.bind("<Map>", lambda _event: apply_window_icon(self, as_default=True), add="+")
+        except Exception:
+            pass
         self.geometry("520x330")
         self.resizable(False, False)
         self.configure(fg_color=CARD_BG)
