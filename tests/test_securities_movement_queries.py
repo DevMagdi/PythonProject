@@ -320,6 +320,28 @@ def test_the_screen_shows_the_columns_with_their_labels():
         assert f'"{label}"' in source, label
 
 
+def test_the_company_name_query_uses_the_repo_brokerage_table():
+    """
+    اسم الشركة من نفس جدول شاشة «تسجيل شركات الأوراق المالية» اللي في الريبو
+    (``BROKERAGE_COMPANIES_TABLE``)، مش اسم تاني مكتوب بالإيد.
+    """
+    sql, params = screen_queries.securities_company_row("10")
+
+    assert screen_queries.BROKERAGE_COMPANIES_TABLE == "tbl_brokerageCompanies"
+    assert "[dbo].[tbl_brokerageCompanies]" in sql
+    assert _selected_columns(sql) == ["company_code", "company_name"]
+    assert "*" not in sql.split("FROM", 1)[0]
+    assert "[ccom] IN (:company_0, :company_1, :company_2, :company_3)" in sql
+    assert params["company_0"] == "10"
+    assert "000010" in params.values()
+
+
+def test_the_company_code_is_bound_and_never_pasted_into_the_sql():
+    sql, params = screen_queries.securities_company_row(PAYLOAD)
+    assert PAYLOAD not in sql
+    assert PAYLOAD in params.values()
+
+
 def test_the_screen_is_registered_and_sits_in_the_securities_section():
     pytest.importorskip("tkinter", reason="tkinter مش متاح على الجهاز ده")
     from gui.pages import PAGE_REGISTRY

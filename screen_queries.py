@@ -376,6 +376,14 @@ SECURITIES_FILE_COLUMNS = {
     "name": "PNAME",
 }
 
+# شركة الأوراق المالية: نفس جدول وأعمدة شاشة «تسجيل شركات الأوراق المالية»
+# (``BROKERAGE_COMPANIES_TABLE`` و``brokerage_company_rows``) — الكود ccom والاسم
+# cname. مش بنكتب اسم الجدول تاني: الثابت المشترك هو المصدر.
+SECURITIES_COMPANY_COLUMNS = {
+    "code": "ccom",
+    "name": "cname",
+}
+
 # الأعمدة اللي الشاشة بتعرضها من جدول الحركة، بأسمائها في نتيجة الاستعلام
 SECURITIES_MOVEMENT_DISPLAY = (
     "op_code", "serial", "move_date", "move_time", "op_code2",
@@ -479,6 +487,30 @@ def securities_file_row(file_no):
     """
     params = _variant_params(
         "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS)
+    return sql, params
+
+
+def securities_company_row(company_code):
+    """
+    اسم شركة الأوراق المالية من كود الشركة — نفس جدول شاشة «تسجيل شركات الأوراق
+    المالية» (``BROKERAGE_COMPANIES_TABLE``، الاسم في الريبو `tbl_brokerageCompanies`).
+
+    الكود مش فريد في الجدول ده (الشركة الواحدة ليها أكتر من سجل بأسماء مختلفة)،
+    والورقة بتقول إن ده طبيعي: بناخد صف واحد بس — الأول بالاسم عشان الاختيار
+    يبقى ثابت مش عشوائي — والشاشة بتعرض الاسم ده.
+
+    بيرجع (sql, params)؛ مفيش صف = الكود مش مسجل، والشاشة بتقولها صريح.
+    """
+    company = SECURITIES_COMPANY_COLUMNS
+    sql = f"""
+        SELECT {quote_identifier(company["code"])} AS company_code,
+               {quote_identifier(company["name"])} AS company_name
+        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        WHERE {quote_identifier(company["code"])} IN (:company_0, :company_1, :company_2, :company_3)
+        ORDER BY {quote_identifier(company["name"])}
+    """
+    params = _variant_params(
+        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
     return sql, params
 
 

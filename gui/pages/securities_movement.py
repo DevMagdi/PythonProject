@@ -60,6 +60,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._client_no = "—"
         self._client_name = "—"
         self._company = "—"
+        self._company_name = "—"
         self._branch_label = "—"
         self._currency_name = "—"
         self._more = False
@@ -245,6 +246,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 client_name = statement_balance.CLIENT_UNKNOWN
 
             file_name = self._file_name_of(engine, file_no)
+            company_name = self._company_name_of(engine, company_code)
             duplicated_days = self._duplicate_days(engine, file_no, branch_code)
 
             sql, params = screen_queries.securities_movement_rows(
@@ -253,7 +255,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
             df = query_cap.read_sql(text(sql), engine, params=params)
             # علامة «فيه أكتر» بتتقرا بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
             more = query_cap.LAST_RESULT_MORE["more"]
-            return client_no, client_name, file_name, duplicated_days, df, more
+            return client_no, client_name, company_name, file_name, duplicated_days, df, more
 
         self.run_async(work, self._on_data_loaded)
 
@@ -304,6 +306,33 @@ class SecuritiesMovementPage(BaseInquiryPage):
             return set()
         return {screen_queries.securities_day_key(value) for value in frame["day_key"].tolist()} - {""}
 
+    def _company_name_of(self, engine, company_code):
+        """
+        اسم شركة الأوراق المالية من كود الشركة — نفس جدول شاشة «تسجيل شركات
+        الأوراق المالية» (``screen_queries.BROKERAGE_COMPANIES_TABLE``).
+
+        الكود ممكن يقابل أكتر من صف (طبيعي في الجدول ده)، فبناخد الأول بالاسم.
+        فشل القراءة غير «الكود مش مسجل»: الأول «تعذر جلب اسم الشركة»، والتاني
+        «غير مسجلة» — الاتنين بيتقالوا صريح مش بيتسابوا فاضي.
+        """
+        try:
+            sql, params = screen_queries.securities_company_row(company_code)
+            frame = query_cap.read_sql(text(sql), engine, params=params)
+        except Exception as exc:  # noqa: BLE001 - الاسم مش شرط لعرض الحركة
+            logging.warning("تعذر جلب اسم الشركة %s: %s", company_code, exc)
+            return "تعذر جلب اسم الشركة"
+
+        if frame is None or frame.empty:
+            return "غير مسجلة"
+
+        for value in frame["company_name"].tolist():
+            if pd.isna(value):
+                continue
+            name = str(value).strip()
+            if name:
+                return self.fix_arabic_name(name)
+        return "غير مسجلة"
+
     def _file_name_of(self, engine, file_no):
         """
         اسم الملف من ``FSPCOMPM`` — تحقق من كود الملف زي ما الورقة بتقول.
@@ -330,9 +359,11 @@ class SecuritiesMovementPage(BaseInquiryPage):
         return "غير مسجل"
 
     def _on_data_loaded(self, result):
-        client_no, client_name, file_name, duplicated_days, self._current_df, self._more = result
+        (client_no, client_name, company_name, file_name,
+         duplicated_days, self._current_df, self._more) = result
         self._client_no = client_no
         self._client_name = client_name
+        self._company_name = company_name
         self._file_name = file_name
         self._duplicated_days = duplicated_days
         self._render_page()
@@ -413,11 +444,12 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         grid = ctk.CTkFrame(header, fg_color="transparent")
         grid.pack(fill="x", padx=10, pady=(6, 10))
-        for col in range(8):
+        for col in range(9):
             grid.grid_columnconfigure(col, weight=1)
 
         boxes = (
             ("العملة", self._currency_name, TEXT_DARK),
+            ("اسم الشركة", self._company_name, FIB_GREEN),
             ("كود الشركة", self._company, TEXT_DARK),
             ("اسم الملف", self._file_name, FIB_GREEN),
             ("رقم الملف", self._file_no, TEXT_DARK),

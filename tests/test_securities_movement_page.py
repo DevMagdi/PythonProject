@@ -75,6 +75,8 @@ CENTRAL = pd.DataFrame([{"BBR": "001", "BCLNT": "1001", "BNAME": "محمد مج�
                          "BADRS3": "شارع النيل", "BADRS4": "القاهرة"}])
 # نفس العميل زي ما شاشة البحث بالاسم بترجّعه (BCLNT + الاسم)
 CLIENTS = pd.DataFrame([{"BCLNT": "1001", "BNAME": "محمد مجدي"}])
+# شركة الأوراق المالية زي ما جدول الشركات بيرجّعها (ccom -> cname)
+COMPANIES = pd.DataFrame([{"company_code": "10", "company_name": "شركة النيل للأوراق المالية"}])
 CANCELLED = pd.DataFrame([{"EBNAME": "ورثة أحمد سمير", "EBADRS1": None, "EBADRS2": None,
                            "EBADRS3": "شارع الجيش", "EBADRS4": "طنطا"}])
 
@@ -83,12 +85,14 @@ class FakeReader:
     """بديل query_cap.read_sql: بيرد على العملات والبيانات الأساسية والملف والحركة."""
 
     def __init__(self, cancelled_name=False, fail_file_lookup=False,
-                 duplicate_days=("20261201",), ambiguous_name=False):
+                 duplicate_days=("20261201",), ambiguous_name=False,
+                 fail_company_lookup=False):
         self.calls = []
         self.cancelled_name = cancelled_name
         self.fail_file_lookup = fail_file_lookup
         self.duplicate_days = tuple(duplicate_days)
         self.ambiguous_name = ambiguous_name
+        self.fail_company_lookup = fail_company_lookup
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
         statement = str(sql)
@@ -127,6 +131,13 @@ class FakeReader:
                 columns=["day_key", "movements"],
             )
 
+        if "brokeragecompanies" in low:
+            if self.fail_company_lookup:
+                raise RuntimeError("قاعدة البيانات مش متاحة")
+            codes = {params.get(f"company_{index}") for index in range(4)}
+            rows = COMPANIES[COMPANIES["company_code"].isin(codes)]
+            return rows.reset_index(drop=True)
+
         if "fspcompm" in low:
             if self.fail_file_lookup:
                 raise RuntimeError("قاعدة البيانات مش متاحة")
@@ -155,6 +166,10 @@ class FakeReader:
     def name_calls(self):
         return [(statement, params) for statement, params in self.calls
                 if "tbl_search_names" in statement.lower()]
+
+    def company_calls(self):
+        return [(statement, params) for statement, params in self.calls
+                if "brokeragecompanies" in statement.lower()]
 
 
 class FakeApp:
@@ -333,6 +348,80 @@ def test_an_unknown_file_code_still_shows_the_movement(page):
 
     assert page._file_name == "غير مسجل"
     assert [row["serial"] for row in page.movement_table.rows] == ["5"]
+
+
+def test_the_company_name_comes_from_the_brokerage_companies_table(page):
+    """اسم الشركة بيتجاب بكود الشركة من نفس جدول شاشة شركات الأوراق المالية."""
+    _search(page)
+
+    assert page._company_name == "شركة النيل للأوراق المالية"
+    calls = page.reader.company_calls()
+    assert len(calls) == 1
+    _statement, params = calls[0]
+    assert params["company_0"] == "10"
+
+
+def test_an_unregistered_company_code_is_said_plainly(monkeypatch, reader):
+    """كود شركة مالوش صف: «غير مسجلة» صريح، والحركة بتتعرض زي ما هي."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget, company="99")
+            root.update()
+            assert widget._company_name == "غير مسجلة"
+            assert widget.movement_table.rows
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_a_failed_company_lookup_is_not_reported_as_unregistered(monkeypatch, reader):
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+    reader.fail_company_lookup = True
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget)
+            root.update()
+            assert widget._company_name == "تعذر جلب اسم الشركة"
+            assert widget.movement_table.rows
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_the_company_name_sits_next_to_the_file_name_in_the_header(page):
+    _search(page)
+
+    titles = [box for box in page.__dict__ if box.startswith("_company_name")]
+    assert titles == ["_company_name"]
+    assert page._file_name == "ملف أوراق مالية ٥٥"
+    assert page._company_name == "شركة النيل للأوراق المالية"
 
 
 def test_the_columns_are_the_ten_asked_for_in_the_asked_order(page):
