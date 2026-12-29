@@ -126,32 +126,85 @@ def asset_path(name):
     return None
 
 
-def apply_window_icon(window, as_default=False):
-    """
-    أيقونة النافذة = لوجو بنك فيصل من ``logo.ico`` بس.
-
-    مفيش ``iconphoto`` ولا ``PhotoImage``: Tk على ويندوز بيحوّل صورة
-    iconphoto لأيقونة، والبكسل الشفاف بيطلع ماجنتا وبيترسم جوه النافذة.
-    ``iconbitmap`` بياخد ملف .ico بمقاساته (16…256) وبيحطه في شريط العنوان.
-
-    ``as_default=True`` معناها أيقونة افتراضية للنوافذ اللي هتتفتح بعد كده —
-    لازم كمان نداء عادي على النافذة نفسها، لأن ``-default`` لوحدها مابتغيّرش
-    أيقونة نافذة موجودة أصلاً.
-    """
-    ico = asset_path("logo.ico")
-    if not ico:
-        return
-    if as_default:
-        try:
-            window.iconbitmap(default=ico)
-        except Exception:
-            pass
+def _window_alive(window):
+    """النافذة لسه موجودة وظاهرة؟ بنسأل Tk قبل أي نداء عليه."""
     try:
-        window.iconbitmap(ico)
+        return bool(window.winfo_exists()) and bool(window.winfo_viewable())
+    except Exception:
+        return False
+
+
+def _root_viewable(window):
+    """نافذة البرنامج ظاهرة؟ في الاختبارات بتبقى مخفية — ساعتها مابنلمسش الأيقونة خالص."""
+    try:
+        root = window._root()
+    except Exception:
+        try:
+            root = window.winfo_toplevel()
+        except Exception:
+            return False
+    if root is None:
+        return False
+    try:
+        return bool(root.winfo_exists()) and bool(root.winfo_viewable())
+    except Exception:
+        return False
+
+
+def icon_photos(window):
+    """
+    صور أيقونة النافذة (32 و16) من ``logo.png`` عن طريق PIL.
+
+    PIL بيعالج قناة الألفا صح، فمفيش ماجنتا زي ``tkinter.PhotoImage``.
+    الصور بتتحفظ على النافذة نفسها، لأن Tk مش بيمسك مرجع ليها.
+    """
+    cached = getattr(window, "_instinct_icon_photos", None)
+    if cached:
+        return cached
+    path = asset_path("logo.png")
+    if not path:
+        return []
+    try:
+        from PIL import Image, ImageTk
+    except Exception:
+        return []
+    try:
+        source = Image.open(path).convert("RGBA")
+    except Exception:
+        return []
+    photos = []
+    for size in (32, 16):
+        try:
+            frame = source.resize((size, size), Image.LANCZOS)
+            photos.append(ImageTk.PhotoImage(frame, master=window))
+        except Exception:
+            continue
+    try:
+        window._instinct_icon_photos = photos
     except Exception:
         pass
+    return photos
+
+
+def apply_window_icon(window, as_default=False):
+    """
+    أيقونة النافذة = لوجو بنك فيصل، عن طريق ``iconphoto`` بصور PIL.
+
+    مفيش ``iconbitmap`` ولا ملف .ico خالص: مسار الـico في Tk على ويندوز هو
+    اللي بيرمي fatal exception في الاختبارات. و``iconphoto`` هنا بياخد
+    ``ImageTk.PhotoImage`` (ألفا متظبطة)، مش ``tkinter.PhotoImage`` اللي
+    كان بيطلّع البكسل الشفاف ماجنتا.
+
+    النداء بيتم على نافذة موجودة وظاهرة بس — أي نداء على نافذة اتقفلت أو
+    لسه ماظهرتش بيرمي في نص الهدم.
+    """
+    if not _window_alive(window) or not _root_viewable(window):
+        return
+    photos = icon_photos(window)
+    if not photos:
+        return
     try:
-        window._instinct_icon_path = ico  # مرجع للمسار، عشان مايتمسحش
+        window.wm_iconphoto(True, *photos)
     except Exception:
         pass
 
@@ -398,29 +451,65 @@ class CompanyForm(ctk.CTkToplevel):
         """
         أيقونة النافذة = لوجو بنك فيصل.
 
-        CTk بيعيد ضبط أيقونة النافذة وهو بيظبط لون شريط العنوان على ويندوز،
-        فبنحطها فورًا، وبعد تمريرة اللون، وعند أول <Map>.
+        بتتحط أول ما النافذة تظهر (``<Map>``) — مش في ``__init__``، لأن
+        النافذة ساعتها لسه مش ظاهرة و``iconbitmap`` عليها بيوقع Tk في الاختبارات
+        اللي بتعمل النافذة وتقفلها بسرعة. وأي مؤقّت بيتلغي في ``<Destroy>``
+        فمافيش كولباك بيلمس نافذة مهدومة.
         """
-        self._apply_window_icon()
-        for delay in (120, 350, 900):
+        self._icon_jobs = []
+        self._icon_reapplied = False
+        for sequence, handler in (("<Map>", self._on_window_map),
+                                  ("<Destroy>", self._on_window_destroy)):
             try:
-                self.after(delay, self._apply_window_icon)
+                self.bind(sequence, handler, add="+")
             except Exception:
                 pass
+
+    def _on_window_map(self, _event=None):
+        """أول ما النافذة تبان: الأيقونة، وبعد تمريرة CTk مرة كمان."""
+        if not _root_viewable(self):
+            return  # نافذة البرنامج مخفية (اختبار) — مفيش أي لمس للأيقونة
+        self._apply_window_icon()
+        if self._icon_reapplied:
+            return
+        self._icon_reapplied = True
+        # CTk بيحط أيقونته الافتراضية بعد 200ms من الإنشاء — بنعيد بعديها
+        for delay in (260, 700):
+            try:
+                self._icon_jobs.append(self.after(delay, self._apply_window_icon))
+            except Exception:
+                pass
+
+    def _on_window_destroy(self, event=None):
+        """النافذة بتتقفل: بنلغي أي مؤقّت لسه شغال قبل ما يلمسها."""
+        if event is not None and getattr(event, "widget", None) is not self:
+            return
+        for job in getattr(self, "_icon_jobs", []):
+            try:
+                self.after_cancel(job)
+            except Exception:
+                pass
+        self._icon_jobs = []
+        self._release_icon_photos()
+
+    def _release_icon_photos(self):
+        """بنفلت صور أيقونة النافذة دي بعد ما تتقفل — صور نافذة البرنامج بتفضل معاها."""
         try:
-            self.bind("<Map>", lambda _event: self._apply_window_icon(), add="+")
+            self._instinct_icon_photos = None
         except Exception:
             pass
 
     def _apply_window_icon(self):
         """الأيقونة على النافذة دي، وعلى نافذة البرنامج كأيقونة افتراضية."""
+        if not _window_alive(self):
+            return
         apply_window_icon(self)
         for getter in ("_root", "winfo_toplevel"):
             try:
                 root = getattr(self, getter)()
             except Exception:
                 continue
-            if root is not None and root is not self:
+            if root is not None and root is not self and _window_alive(root):
                 apply_window_icon(root, as_default=True)
 
     def _build_logo(self, master):
@@ -678,12 +767,10 @@ class CompanyLookup(ctk.CTkToplevel):
         self._busy = False
 
         self.title(EDIT_TITLE)
-        apply_window_icon(self, as_default=True)
-        for delay in (120, 350):
-            try:
-                self.after(delay, lambda: apply_window_icon(self, as_default=True))
-            except Exception:
-                pass
+        try:
+            self.bind("<Map>", lambda _event: apply_window_icon(self, as_default=True), add="+")
+        except Exception:
+            pass
         self.geometry("520x330")
         self.resizable(False, False)
         self.configure(fg_color=CARD_BG)
