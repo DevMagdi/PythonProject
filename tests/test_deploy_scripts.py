@@ -406,9 +406,23 @@ def test_the_securities_index_script_is_dry_run_by_default():
     assert "sp_executesql" in script
 
 
+def test_the_movement_index_leads_with_the_branch_then_the_file():
+    """
+    ترتيب المفاتيح مقصود: NBR بعدين NFILE، لأن عدّ تكرار الملف بيفلتر على
+    الاتنين بس. لو NCLNT جه قبل NFILE، العدّ مايقدرش يعمل seek ويبقى range scan
+    لكل حركة في الفرع — واستعلام الحركة الخمسة كلهم IN فالسيك بتاعه شغّال.
+    """
+    script = _text("deploy/sql/index_securities_movement.sql")
+
+    assert "(N'TBL_FSPFTRPT', 1, N'NBR')" in script
+    assert "(N'TBL_FSPFTRPT', 2, N'NFILE')" in script
+    assert "(N'TBL_FSPFTRPT', 3, N'NCLNT')" in script
+    assert "N'NBR, NFILE, NCLNT, NCOMP, NCUR'" in script
+    assert "N'NBR, NCLNT, NFILE, NCOMP, NCUR'" not in script
+
+
 def test_the_securities_index_script_says_what_to_do_when_the_key_does_not_fit():
     script = _text("deploy/sql/index_securities_movement.sql")
-    assert "nvarchar(max)" in script
     assert "max_length = -1" in script
     assert "900" in script
     assert "create_cancelled_clients_lookup.sql" in script

@@ -24,8 +24,12 @@
     باراميتر مربوط:
         WHERE m.NBR IN (...) AND m.NCLNT IN (...) AND m.NFILE IN (...)
           AND m.NCOMP IN (...) AND m.NCUR IN (...)
-    وترتيب المفاتيح هنا هو نفس ترتيب الشرط، والـIN على أول عمود لسه seek: كل
-    احتمال بيتترجم إلى seek صغير على نفس الفهرس، والنتايج بتتجمع.
+    وترتيب المفاتيح هنا مقصود: الفرع الأول بعدين رقم الملف، لأن استعلام الشاشة
+    التاني (عدّ تكرار الملف — ``securities_duplicate_day_query``) بيفلتر على
+    الفرع والملف بس. لو NCLNT جه قبل NFILE، عدّ التكرار مايقدرش يعمل seek:
+    بيمسح كل حركة الفرع (range scan) في كل بحث. بالترتيب ده الاتنين بياخدوا
+    seek: عدّ التكرار على أول عمودين، واستعلام الحركة على الخمسة كلهم (كلهم
+    IN، فالسيرفر بيجمع seeks صغيرة على نفس الفهرس).
   - الأعمدة اللي الشاشة بتعرضها بتروح INCLUDE، فالاستعلام ياخد بياناته من
     الفهرس نفسه (covering index) بدل ما يرجع للجدول لكل صف.
   - من غير الفهارس، كل بحث بيمسح حركة كل العملاء في الفرع كله ويقصّها بالـTOP.
@@ -64,8 +68,8 @@ DECLARE @keys TABLE (tbl sysname NOT NULL, ordinal int NOT NULL, name sysname NO
                      PRIMARY KEY (tbl, ordinal));
 INSERT INTO @keys (tbl, ordinal, name) VALUES
     (N'TBL_FSPFTRPT', 1, N'NBR'),
-    (N'TBL_FSPFTRPT', 2, N'NCLNT'),
-    (N'TBL_FSPFTRPT', 3, N'NFILE'),
+    (N'TBL_FSPFTRPT', 2, N'NFILE'),
+    (N'TBL_FSPFTRPT', 3, N'NCLNT'),
     (N'TBL_FSPFTRPT', 4, N'NCOMP'),
     (N'TBL_FSPFTRPT', 5, N'NCUR'),
     (N'TBL_FSPFIWPM', 1, N'FSHR'),
@@ -91,8 +95,8 @@ DECLARE @plan TABLE (
 );
 INSERT INTO @plan (tbl, index_name, key_list, include_list) VALUES
     (N'TBL_FSPFTRPT',
-     N'IX_SecuritiesMovement_NBR_NCLNT_NFILE_NCOMP_NCUR',
-     N'NBR, NCLNT, NFILE, NCOMP, NCUR',
+     N'IX_SecuritiesMovement_NBR_NFILE_NCLNT_NCOMP_NCUR',
+     N'NBR, NFILE, NCLNT, NCOMP, NCUR',
      N'NCOD, NSHR, NDATE, NTIM, NCOD2'),
     (N'TBL_FSPFIWPM',
      N'IX_SecuritiesUpdate_FSHR',
