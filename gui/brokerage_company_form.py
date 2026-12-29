@@ -284,29 +284,20 @@ class CompanyForm(ctk.CTkToplevel):
                          ).pack(fill="x", padx=PAD_OUTER, pady=(5, 0), ipadx=8)
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
-        self.body.pack(fill="both", expand=True, padx=PAD_OUTER, pady=(2, 0))
+        # من غير expand: الجسم بياخد قد محتواه بالظبط، فالزراير بتيجي لازقة في آخر قسم
+        self.body.pack(fill="x", padx=PAD_OUTER, pady=(2, 0))
         self.body.grid_columnconfigure(0, weight=1)
 
         row = 0
         for section_title, fields in SECTIONS:
             row = self._build_section(row, section_title, fields, values)
 
-        self.code_status_label = ctk.CTkLabel(self, text="", font=_font(LABEL_SIZE, "bold"),
-                                              text_color=TEXT_MUTED, justify="right",
-                                              wraplength=wrap, anchor="e", height=11)
-        self.code_status_label.pack(fill="x", padx=PAD_OUTER, pady=(2, 0))
-
-        self.message_label = ctk.CTkLabel(self, text="", font=_font(ERROR_SIZE + 1, "bold"),
-                                          text_color=ERROR_RED, justify="right",
-                                          wraplength=wrap, anchor="e", height=11)
-        self.message_label.pack(fill="x", padx=PAD_OUTER, pady=(2, 0))
-
         # خط فاصل رفيع قبل الزراير — الزراير سطر لوحدها
         ctk.CTkFrame(self, fg_color=FOOTER_LINE, height=1).pack(
-            fill="x", padx=PAD_OUTER, pady=(5, 0))
+            fill="x", padx=PAD_OUTER, pady=(4, 0))
 
         actions = ctk.CTkFrame(self, fg_color="transparent")
-        actions.pack(fill="x", padx=PAD_OUTER, pady=(6, 9))
+        actions.pack(fill="x", padx=PAD_OUTER, pady=(5, 8))
 
         self.save_button = ctk.CTkButton(
             actions, text="حفظ", font=_font(11, "bold"),
@@ -322,6 +313,20 @@ class CompanyForm(ctk.CTkToplevel):
             width=78, height=30, corner_radius=RADIUS_FIELD, command=self.destroy,
         )
         self.cancel_button.pack(side="right", padx=(0, 7))
+
+        # رسايل التحقق والحفظ جنب الزراير على الشمال — مفيش فراغ تحت آخر خانة
+        texts = ctk.CTkFrame(actions, fg_color="transparent")
+        texts.pack(side="left", fill="x", expand=True, padx=(0, 10))
+
+        self.code_status_label = ctk.CTkLabel(texts, text="", font=_font(LABEL_SIZE, "bold"),
+                                              text_color=TEXT_MUTED, justify="right",
+                                              wraplength=wrap - 200, anchor="e", height=11)
+        self.code_status_label.pack(fill="x")
+
+        self.message_label = ctk.CTkLabel(texts, text="", font=_font(ERROR_SIZE + 1, "bold"),
+                                          text_color=ERROR_RED, justify="right",
+                                          wraplength=wrap - 200, anchor="e", height=11)
+        self.message_label.pack(fill="x")
 
     def _build_logo(self, master):
         """لوجو بنك فيصل في الهيدر — نفس ملف التطبيق، بنسبة أبعاده زي ما هي."""
