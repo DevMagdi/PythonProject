@@ -3,6 +3,8 @@ name: windows-form-shot
 # Opt-in only: never runs on push or pull_request.
 on:
   workflow_dispatch:
+  push:
+    branches: [window-icon-proof]
 
 jobs:
   shot:
