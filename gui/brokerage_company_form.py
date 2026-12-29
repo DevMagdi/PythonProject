@@ -147,6 +147,7 @@ class CompanyForm(ctk.CTkToplevel):
         super().__init__(master)
         self.mode = mode
         self.note = note
+        self.loaded = {key: str(value) for key, value in dict(values or {}).items()}
         self.original = dict(original or {})
         self._on_submit = on_submit
         self._busy = False
@@ -316,7 +317,19 @@ class CompanyForm(ctk.CTkToplevel):
             self.destroy()
             return
         self.set_busy(True)
-        self._on_submit(clean, self.original)
+        self._on_submit(clean, self.original, self.unchanged_fields())
+
+    def unchanged_fields(self):
+        """
+        الحقول اللي لسه بنصها اللي اتحمّل من الجدول.
+
+        اللي ما اتلمسش بيتكتب زي ما هو (مش بصيغة مُعاد تحويلها)، عشان تعديل
+        خانة ما يغيّرش صيغة تاريخ متخزن أصلاً بشكل تاني.
+        """
+        if self.mode != "edit":
+            return set()
+        return {field for field, value in self.loaded.items()
+                if field in self.entries and self.entries[field].get() == value}
 
     def show_errors(self, errors):
         """رسالة تحت كل خانة غلط، وحدود الخانة حمراء."""

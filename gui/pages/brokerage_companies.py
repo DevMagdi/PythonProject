@@ -41,6 +41,12 @@ RADIUS_FIELD = 10
 BORDER_SOFT = "#E2E8F0"
 
 
+def _is_sql_server(engine):
+    """المحرك على SQL Server؟ (الاختبارات بتشغّل SQLite)."""
+    dialect = getattr(engine, "dialect", None)
+    return str(getattr(dialect, "name", "")).lower() == "mssql"
+
+
 def _font(size, weight="normal"):
     """خط واحد لكل الشاشة: Segoe UI اللي بييجي مع ويندوز."""
     return ("Segoe UI", size, weight)
@@ -163,20 +169,54 @@ class BrokerageCompaniesPage(BaseInquiryPage):
                                 on_submit=self._submit_new_company)
         return self.form
 
-    def _submit_new_company(self, clean, _original=None):
+    def _submit_new_company(self, clean, _original=None, _unchanged=None):
         """حفظ شركة جديدة — الإدخال في الخلفية، والفورم هو اللي بيعرض النتيجة."""
         form = self.form
 
         def work():
+            engine = None
+            connection = None
+            transaction = None
             try:
                 engine = self.get_engine()
+                connection = engine.connect()
+                transaction = connection.begin()
+                if _is_sql_server(engine):
+                    # من غيرها أي trigger في الجدول بيرجّع rowcount = -1
+                    connection.exec_driver_sql("SET NOCOUNT ON")
+
                 sql, params = screen_queries.brokerage_company_insert(clean)
-                with engine.begin() as connection:
-                    inserted = connection.execute(text(sql), params).rowcount
-                return ("inserted", inserted)
+                inserted = connection.execute(text(sql), params).rowcount
+
+                # التأكيد الحقيقي: السجل موجود في الجدول؟ (rowcount لوحده مش دليل)
+                count_sql, count_params = screen_queries.brokerage_company_record_count(clean)
+                matches = connection.execute(text(count_sql), count_params).scalar()
+
+                if inserted == 0:
+                    # الجملة نفسها رفضت الإدخال: السجل موجود بالفعل
+                    transaction.rollback()
+                    return ("duplicate",)
+                if int(matches or 0) < 1:
+                    transaction.rollback()
+                    return ("unverified",
+                            "السيرفر قال إن السجل اتكتب، لكن السجل مش موجود في الجدول. "
+                            "مفيش حاجة اتسجلت — كلّم الأدمن.")
+                transaction.commit()
+                return ("inserted", int(matches or 0))
             except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
+                if transaction is not None:
+                    try:
+                        transaction.rollback()
+                    except Exception:
+                        pass
                 logging.exception("فشل تسجيل شركة أوراق مالية: %s", error)
                 return ("error", str(error))
+            finally:
+                if connection is not None:
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
 
         self.run_async(work, lambda result: self._on_insert_done(form, clean, result))
 
@@ -184,6 +224,18 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         kind = result[0] if result else "error"
         if kind == "error":
             self._form_failed(form, result[1])
+            return
+        if kind == "duplicate":
+            # الجملة نفسها اللي رفضت الإدخال: نفس الكود والاسم والكوبون وتاريخ السعر
+            self._form_failed(
+                form,
+                "السجل ده مسجل بالفعل لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر. "
+                "لو عايز تغيّر بياناته استخدم «تعديل بيانات شركة أوراق مالية موجودة».")
+            self._log_step("إضافة مرفوضة: السجل مكرر", clean.get("company_code", ""))
+            return
+        if kind == "unverified":
+            self._form_failed(form, result[1])
+            self._log_step("إضافة غير مؤكدة", clean.get("company_code", ""))
             return
         if kind != "inserted":
             return
@@ -218,6 +270,10 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         def work():
             try:
                 engine = self.get_engine()
+                # سقف الصفوف (query_cap) مش مستخدم هنا بقصد: القراءة بكود شركة
+                # واحدة وبترجّع سجلات الشركة نفسها (عشرات، مش حركة ملايين)،
+                # والشاشة محتاجة **كل** السجلات عشان تختار الأحدث — أي TOP كان
+                # ممكن يخفي أحدث سجل بصمت، وده أسوأ من السقف اللي بيمنعه.
                 sql, params = screen_queries.brokerage_company_records(code)
                 with engine.connect() as connection:
                     rows = [dict(row) for row in
@@ -253,40 +309,80 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         self.lookup = None
         self._log_step("تحميل آخر سجل شركة للتعديل",
                        f"{code} — {len(rows)} سجل")
-        self._open_edit_form(latest)
+        self._open_edit_form(latest, total=len(rows))
 
-    def _open_edit_form(self, row):
+    def _open_edit_form(self, row, total=1):
+        note = f"آخر سجل: {record_note(row)}"
+        if total > 1:
+            note = f"{note} — الكود ده ليه {total} سجلات، وده آخرهم"
         self.form = CompanyForm(
             self.winfo_toplevel(), mode="edit",
             values=form_values_from_row(row),
             original=dict(row or {}),
-            note=record_note(row),
+            note=note,
             on_submit=self._submit_company_edit,
         )
         return self.form
 
-    def _submit_company_edit(self, clean, original):
+    def _submit_company_edit(self, clean, original, unchanged=()):
+        """تعديل السجل المحمّل — كله في ترانزاكشن واحدة، والكوميت بعد التأكيد بس."""
         form = self.form
+        values = dict(clean)
+
+        # خانة تاريخ ما اتلمستش بتتكتب زي ما كانت بالظبط: "20261201 13:20"
+        # مايتبدّلش بـ"20261201" لمجرد إن الموظف عدّل خانة تانية.
+        for field in screen_queries.BROKERAGE_DATE_FIELDS:
+            if field in (unchanged or ()):
+                column = dict(screen_queries.BROKERAGE_FORM_FIELDS)[field]
+                raw = screen_queries.brokerage_row_value(original, column)
+                if raw is not None:
+                    values[field] = raw
 
         def work():
+            engine = None
+            connection = None
+            transaction = None
             try:
                 engine = self.get_engine()
-                conflict_sql, conflict_params = screen_queries.brokerage_company_conflicts(
-                    clean, original)
+                connection = engine.connect()
+                transaction = connection.begin()
+                if _is_sql_server(engine):
+                    connection.exec_driver_sql("SET NOCOUNT ON")
+
                 update_sql, update_params = screen_queries.brokerage_company_update(
-                    clean, original)
-                with engine.begin() as connection:
-                    conflicts = connection.execute(
-                        text(conflict_sql), conflict_params).scalar()
-                    if int(conflicts or 0) > 0:
-                        return ("conflict", int(conflicts))
-                    updated = connection.execute(text(update_sql), update_params).rowcount
-                return ("updated", updated)
+                    values, original)
+                updated = connection.execute(text(update_sql), update_params).rowcount
+
+                count_sql, count_params = screen_queries.brokerage_company_record_count(values)
+                matches = int(connection.execute(text(count_sql), count_params).scalar() or 0)
+
+                if updated not in (1, -1) or matches < 1:
+                    # مش صف واحد بالظبط، أو السجل مش موجود بعد التعديل: مفيش كوميت
+                    transaction.rollback()
+                    if updated == 0:
+                        if matches >= 1:
+                            return ("conflict", matches)
+                        return ("stale", updated)
+                    return ("ambiguous", updated)
+
+                transaction.commit()
+                return ("updated", matches)
             except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
+                if transaction is not None:
+                    try:
+                        transaction.rollback()
+                    except Exception:
+                        pass
                 logging.exception("فشل تعديل شركة أوراق مالية: %s", error)
                 return ("error", str(error))
+            finally:
+                if connection is not None:
+                    try:
+                        connection.close()
+                    except Exception:
+                        pass
 
-        self.run_async(work, lambda result: self._on_edit_done(form, clean, result))
+        self.run_async(work, lambda result: self._on_edit_done(form, values, result))
 
     def _on_edit_done(self, form, clean, result):
         kind = result[0] if result else "error"
@@ -299,21 +395,19 @@ class BrokerageCompaniesPage(BaseInquiryPage):
                 "فيه سجل تاني لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر، "
                 "فالتعديل كان هيعمل تكرار. غيّر رقم الكوبون أو تاريخ السعر.")
             return
+        if kind == "stale":
+            self._form_failed(
+                form,
+                "مفيش سجل مطابق للبيانات اللي اتقرت — يبدو إن حد عدّل السجل أو مسحه "
+                "في نفس الوقت. مفيش حاجة اتعدلت، ابحث بالكود تاني.")
+            return
+        if kind == "ambiguous":
+            self._form_failed(
+                form,
+                f"السيرفر قال إن {result[1]} سجل اتأثروا، والصح صف واحد بس. "
+                "اترجع كل حاجة والتعديل ماحصلش — كلّم الأدمن (فيه سجلات مكررة في الجدول).")
+            return
         if kind != "updated":
-            return
-
-        updated = result[1]
-        if updated == 0:
-            self._form_failed(
-                form,
-                "مفيش سجل مطابق للبيانات اللي اتقرت — يبدو إن حد عدّل السجل في نفس الوقت. "
-                "ابحث بالكود تاني وعدّل من جديد.")
-            return
-        if updated > 1:
-            self._form_failed(
-                form,
-                f"فيه {updated} سجلات مطابقة تمامًا، والتعديل كان هيطولهم كلهم. "
-                "مفيش حاجة اتعدلت — كلّم الأدمن.")
             return
 
         self._log_step("تم تعديل بيانات شركة أوراق مالية",

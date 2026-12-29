@@ -362,6 +362,8 @@ BROKERAGE_MAX_DECIMALS = 4
 
 _AMOUNT_PATTERN = re.compile(r"\d+(?:\.\d{1,%d})?" % BROKERAGE_MAX_DECIMALS)
 _DATE_PATTERN = re.compile(r"(\d{4})[-/]?(\d{2})[-/]?(\d{2})")
+# 31/12/2026 و31-12-2026: اليوم الأول (العرف المصري)، والسنة أربع أرقام في الآخر
+_DAY_FIRST_PATTERN = re.compile(r"(\d{1,2})[-/](\d{1,2})[-/](\d{4})")
 
 
 def _english_digits(value):
@@ -386,14 +388,18 @@ def brokerage_parse_date(value):
     """
     تاريخ من نص المستخدم → ``YYYYMMDD`` زي ما الجدول بيخزنه، أو None.
 
-    بيقبل 20261231 و2026-12-31 و2026/12/31، ويرفض أي تاريخ مش موجود
-    (20260231 مثلاً) قبل ما يوصل للسيرفر.
+    بيقبل 20261231 و2026-12-31 و2026/12/31 و31/12/2026 و31-12-2026، ويرفض
+    أي تاريخ مش موجود (20260231 مثلاً) قبل ما يوصل للسيرفر.
     """
     text = _english_digits(value).replace(" ", "")
     match = _DATE_PATTERN.fullmatch(text)
-    if not match:
-        return None
-    year, month, day = (int(part) for part in match.groups())
+    if match:
+        year, month, day = (int(part) for part in match.groups())
+    else:
+        day_first = _DAY_FIRST_PATTERN.fullmatch(text)
+        if not day_first:
+            return None
+        day, month, year = (int(part) for part in day_first.groups())
     try:
         moment = datetime.date(year, month, day)
     except ValueError:
@@ -478,15 +484,40 @@ def brokerage_company_records(company_code):
     return sql, params
 
 
+BROKERAGE_CODE_IN = "ccom IN (:code_0, :code_1, :code_2, :code_3)"
+BROKERAGE_NAME_MATCH = "cname = :company_name"
+
+# تعريف التكرار: نفس الشركة (الكود بأي شكل + الاسم) **ونفس رقم الكوبون**،
+# ولو تاريخ السعر مكتوب لازم يتطابق كمان. الكوبون شرط: لو مفيش كوبون ولا
+# تاريخ، السجلين مش ممكن يتفرّقوا، فمنع التاني كان هيمنع سجل مشروع.
+BROKERAGE_DUPLICATE_PARTS = (
+    "ccom IN (:code_0, :code_1, :code_2, :code_3)",
+    "cname = :company_name",
+    ":coupon_no IS NOT NULL",
+    "CNO = :coupon_no",
+    "(:price_date IS NULL OR CDAT = :price_date)",
+)
+
+# تعريف «نفس السجل» بعد الكتابة (كود + اسم + كوبون + تاريخ السعر، والـNULL
+# بيتطابق مع NULL) — بيتقرا بيه السجل بعد الحفظ للتأكيد.
+BROKERAGE_IDENTITY_PARTS = (
+    "ccom IN (:code_0, :code_1, :code_2, :code_3)",
+    "cname = :company_name",
+    "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))",
+    "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))",
+)
+
+
+def _brokerage_code_params(values):
+    """باراميترات الكود بكل أشكاله المتخزنة (1001 و001001 و0001001)."""
+    return _variant_params(
+        "code", statement_balance.client_number_variants(values.get("company_code")),
+        COMPANY_CODE_SLOTS)
+
+
 def brokerage_company_insert(values):
     """
     إضافة شركة جديدة — إدخال واحد، والتكرار محسوم جوه نفس الجملة.
-
-    السجل بيتعتبر مكرر لو نفس الشركة (الكود بأي شكل من أشكاله المتخزنة + الاسم)
-    ليها سجل بنفس رقم الكوبون ونفس تاريخ السعر. الكود لوحده مش مفتاح: الشركة
-    الواحدة ليها أكتر من سجل بأسماء مختلفة وبأكوابين وتواريخ مختلفة (زي ما
-    شاشة العرض وترتيبها بيفترضوا)، فمنع الكود أو الاسم لوحده كان هيمنع تسجيل
-    سجل جديد مشرووع لنفس الشركة.
 
     ``WHERE NOT EXISTS`` جوه جملة الإدخال نفسها: الفحص والإدخال بيحصلوا في
     خطوة واحدة على السيرفر، فمستخدمين الاتنين بيضغطوا حفظ في نفس اللحظة
@@ -496,12 +527,7 @@ def brokerage_company_insert(values):
     """
     columns = [column for _field, column in BROKERAGE_FORM_FIELDS]
     placeholders = [f":{field}" for field, _column in BROKERAGE_FORM_FIELDS]
-    duplicate = " AND ".join((
-        "ccom IN (:code_0, :code_1, :code_2, :code_3)",
-        "cname = :company_name",
-        "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))",
-        "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))",
-    ))
+    duplicate = " AND ".join(BROKERAGE_DUPLICATE_PARTS)
     sql = f"""
         INSERT INTO {safe_table(BROKERAGE_COMPANIES_TABLE)}
             ({", ".join(columns)})
@@ -513,9 +539,27 @@ def brokerage_company_insert(values):
         )
     """
     params = dict(values)
-    params.update(_variant_params(
-        "code", statement_balance.client_number_variants(values.get("company_code")),
-        COMPANY_CODE_SLOTS))
+    params.update(_brokerage_code_params(values))
+    return sql, params
+
+
+def brokerage_company_record_count(values):
+    """
+    عدد السجلات اللي بتطابق قيم الفورم بالظبط (كود + اسم + كوبون + تاريخ السعر).
+
+    بعد الحفظ الشاشة بتقرا الرقم ده: أكبر من صفر معناها إن السجل اللي المفروض
+    اتكتب موجود فعلًا في الجدول — تأكيد حقيقي مش مجرد ``rowcount``.
+
+    بيرجع (sql, params).
+    """
+    identity = " AND ".join(BROKERAGE_IDENTITY_PARTS)
+    sql = f"""
+        SELECT COUNT(*) AS matches
+        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        WHERE {identity}
+    """
+    params = dict(values)
+    params.update(_brokerage_code_params(values))
     return sql, params
 
 
@@ -527,12 +571,15 @@ def _brokerage_original_params(original):
 
 def brokerage_company_update(values, original):
     """
-    تعديل سجل شركة موجود — بيوصل للسجل بالظبط اللي اتقرا.
+    تعديل سجل شركة موجود — بيوصل للسجل بالظبط اللي اتقرا، وبشرط واحد.
 
     الجدول مفيهوش مفتاح أساسي معروف، والكود مش فريد، فالتعديل بيطابق **كل**
     الأعمدة العشرة زي ما اتقرت (والـNULL بيتطابق مع الـNULL). كده مستحيل
     يتعدل سجل تاني بالغلط، ولو حد عدّل السجل في نفس اللحظة مفيش صف بيتطابق
     والشاشة بتقول للموظف يبحث تاني.
+
+    التكرار محسوم جوه نفس الجملة (``NOT EXISTS``): التعديل ما بينجحش لو
+    هيخلّي سجل تاني بنفس الكوبون وتاريخ السعر، فمفيش فجوة بين فحص وكتابة.
 
     بيرجع (sql, params).
     """
@@ -543,48 +590,23 @@ def brokerage_company_update(values, original):
         f"({column} = :orig_{field} OR ({column} IS NULL AND :orig_{field} IS NULL))"
         for field, column in BROKERAGE_FORM_FIELDS
     )
+    duplicate = " AND ".join(BROKERAGE_DUPLICATE_PARTS)
     sql = f"""
         UPDATE {safe_table(BROKERAGE_COMPANIES_TABLE)}
         SET {assignments}
         WHERE {match}
+          AND NOT EXISTS (
+              SELECT 1
+              FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+              WHERE {duplicate}
+                AND NOT ({match})
+          )
     """
     params = dict(values)
     params.update(_brokerage_original_params(original))
+    params.update(_brokerage_code_params(values))
     return sql, params
 
-
-def brokerage_company_conflicts(values, original):
-    """
-    عدد السجلات التانية اللي هتبقى مكررة بعد التعديل.
-
-    نفس تعريف التكرار بتاع الإضافة: نفس الكود ونفس الاسم ونفس رقم الكوبون
-    ونفس تاريخ السعر. السجل اللي بيتعدل نفسه مستثنى (هو اللي بيطابق قيمه
-    الأصلية)، فصفر = التعديل آمن.
-
-    بيرجع (sql, params).
-    """
-    match = " AND ".join(
-        f"({column} = :orig_{field} OR ({column} IS NULL AND :orig_{field} IS NULL))"
-        for field, column in BROKERAGE_FORM_FIELDS
-    )
-    duplicate = " AND ".join((
-        "ccom IN (:code_0, :code_1, :code_2, :code_3)",
-        "cname = :company_name",
-        "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))",
-        "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))",
-    ))
-    sql = f"""
-        SELECT COUNT(*) AS conflicts
-        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-        WHERE {duplicate}
-          AND NOT ({match})
-    """
-    params = dict(values)
-    params.update(_brokerage_original_params(original))
-    params.update(_variant_params(
-        "code", statement_balance.client_number_variants(values.get("company_code")),
-        COMPANY_CODE_SLOTS))
-    return sql, params
 
 
 def brokerage_row_value(row, column, default=None):

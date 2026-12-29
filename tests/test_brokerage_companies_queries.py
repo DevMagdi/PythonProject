@@ -197,7 +197,8 @@ def test_the_screen_runs_the_save_in_the_background():
     """الحفظ والقراءة في خيط، زي باقي الشاشات — الواجهة مايتعلّقش."""
     source = _source()
     assert "self.run_async(work" in source
-    assert "engine.begin()" in source
+    assert "connection.begin()" in source
+    assert "transaction.rollback()" in source
 
 
 def test_the_screen_is_registered_and_has_its_own_menu_group():
@@ -270,11 +271,15 @@ def test_dates_are_accepted_in_the_shapes_people_type_and_stored_as_eight_digits
     assert screen_queries.brokerage_parse_date("20261231") == "20261231"
     assert screen_queries.brokerage_parse_date("2026-12-31") == "20261231"
     assert screen_queries.brokerage_parse_date("2026/01/05") == "20260105"
+    # اليوم الأول كمان: العرف المصري في الكتابة
+    assert screen_queries.brokerage_parse_date("31/12/2026") == "20261231"
+    assert screen_queries.brokerage_parse_date("31-12-2026") == "20261231"
+    assert screen_queries.brokerage_parse_date("5/1/2027") == "20270105"
     assert screen_queries.brokerage_parse_date("٢٠٢٦١٢٣١") == "20261231"
 
 
 def test_impossible_dates_are_rejected_before_they_reach_the_server():
-    for bad in ("20260231", "20261301", "2026-02-30", "31-12-2026", "2026", ""):
+    for bad in ("20260231", "20261301", "2026-02-30", "2026", "", "2026-31-12"):
         assert screen_queries.brokerage_parse_date(bad) is None, bad
 
 
@@ -342,8 +347,10 @@ def test_the_insert_refuses_a_duplicate_inside_the_same_statement():
     assert "WHERE NOT EXISTS" in sql
     assert sql.count("tbl_brokerageCompanies") == 2
     assert "cname = :company_name" in sql
-    assert "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))" in sql
-    assert "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))" in sql
+    # الشرط بيربط الكوبون: من غيره السجلين مش ممكن يتفرّقوا فمفيش منع
+    assert ":coupon_no IS NOT NULL" in sql
+    assert "CNO = :coupon_no" in sql
+    assert "(:price_date IS NULL OR CDAT = :price_date)" in sql
 
 
 def test_the_duplicate_check_matches_every_stored_shape_of_the_code():
@@ -395,12 +402,17 @@ def test_the_update_matches_the_original_row_on_every_column_and_treats_null_as_
     assert params["orig_price_date"] == "20261101"
 
 
-def test_the_conflict_query_ignores_the_row_being_edited():
-    sql, params = screen_queries.brokerage_company_conflicts(_clean(), ORIGINAL)
+def test_the_update_carries_the_duplicate_check_inside_the_same_statement():
+    """
+    فحص التكرار جوه جملة التعديل نفسها: مفيش فجوة بين فحص وكتابة، والتعديل
+    اللي هيعمل تكرار بيرجع صفر صفوف ومابيتنفذش.
+    """
+    sql, params = screen_queries.brokerage_company_update(_clean(), ORIGINAL)
 
-    assert "SELECT COUNT(*) AS conflicts" in sql
+    assert "AND NOT EXISTS" in sql
     assert "AND NOT (" in sql
     assert params["orig_company_name"] == "شركة النيل"
+    assert sql.count("tbl_brokerageCompanies") == 2
 
 
 # ---------------------------------------------------------------------------

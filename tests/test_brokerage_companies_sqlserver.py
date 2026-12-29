@@ -127,11 +127,9 @@ def test_the_edit_updates_the_loaded_row_only(engine):
     original = read_all(engine)[0]
 
     values = clean(coupon_no="4", price_date="20261228", market_usd="14.5")
-    conflicts_sql, conflicts_params = screen_queries.brokerage_company_conflicts(values, original)
     update_sql, update_params = screen_queries.brokerage_company_update(values, original)
 
     with engine.begin() as connection:
-        assert connection.execute(text(conflicts_sql), conflicts_params).scalar() == 0
         assert connection.execute(text(update_sql), update_params).rowcount == 1
 
     rows = {row["CNO"]: row for row in read_all(engine)}

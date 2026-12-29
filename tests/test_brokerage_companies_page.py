@@ -118,7 +118,11 @@ def pump(root, condition, timeout=8.0):
     deadline = time.time() + timeout
 
     def poll():
-        if condition() or time.time() > deadline:
+        try:
+            done = bool(condition())
+        except Exception:  # الفورم اتقفل في نص الانتظار
+            done = False
+        if done or time.time() > deadline:
             root.quit()
             return
         root.after(20, poll)
@@ -256,7 +260,10 @@ def test_the_same_record_twice_is_refused_and_nothing_is_written(screen):
     screen.root.update()
     fill(page.form, dict(NEW_COMPANY, company_code="003003"))
     page.form._save()
-    assert pump(screen.root, lambda: "مسجل بالفعل" in page.form.message_label.cget("text"))
+    assert pump(screen.root,
+                lambda: page.form is not None
+                and "مسجل بالفعل" in page.form.message_label.cget("text")), \
+        "الفورم ماقالش إن السجل مكرر"
 
     assert len([row for row in read_rows(screen.engine) if row["ccom"].lstrip("0") == "3003"]) == 1
     assert "مسجل بالفعل" in page.form.message_label.cget("text")
@@ -400,5 +407,41 @@ def test_a_record_deleted_after_the_lookup_is_not_updated(screen):
         connection.execute(text("DELETE FROM [tbl_brokerageCompanies] WHERE ccom = '2002'"))
 
     page.form._save()
-    assert pump(screen.root, lambda: "مفيش سجل مطابق" in page.form.message_label.cget("text"))
+    assert pump(screen.root,
+                lambda: page.form is not None
+                and "مفيش سجل مطابق" in page.form.message_label.cget("text")), \
+        "التعديل على سجل مش موجود مرفضش"
     assert not [row for row in read_rows(screen.engine) if row["ccom"] == "2002"]
+
+
+def test_two_identical_rows_are_never_both_updated(screen):
+    """
+    صفين متطابقين تمامًا: التعديل بيلاقي اتنين، فلازم يترجع كله ومايتعدلش
+    ولا واحد — مش يتكتبوا الاتنين وبعدين يقول «مفيش حاجة اتعدلت».
+    """
+    page = screen.page
+    duplicated = {
+        "ccom": "5005", "cname": "شركة مكررة", "c1d": 3, "c1p": 144,
+        "c2d": 3.5, "c2p": 168, "cdat": "20261201", "cno": "7",
+        "cdatl": "20261101", "camt": 2.5,
+    }
+    with screen.engine.begin() as connection:
+        connection.execute(text(INSERT_SEED), duplicated)
+        connection.execute(text(INSERT_SEED), duplicated)
+
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "5005")
+    page.lookup.submit()
+    assert pump(screen.root, lambda: page.form is not None)
+
+    fill(page.form, {"market_usd": "99"})
+    page.form._save()
+    assert pump(screen.root,
+                lambda: page.form is not None
+                and "2 سجل" in page.form.message_label.cget("text")), \
+        "التعديل على صفين متطابقين مرفضش"
+
+    rows = [row for row in read_rows(screen.engine) if row["ccom"] == "5005"]
+    assert len(rows) == 2
+    assert all(float(row["CAMT2D"]) == 3.5 for row in rows), "الصفين اتعدلوا!"
