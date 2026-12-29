@@ -24,6 +24,7 @@ def test_table_and_columns_are_exactly_the_ones_he_named():
         "branch": "SBR",
         "client": "SCLNT",
         "name": "SNAME",
+        "account": "SCLNT",
         "address1": "SADRS1",
         "address2": "SADRS2",
         "address3": "SADRS3",
@@ -40,6 +41,8 @@ def test_branch_page_filters_on_the_branch_and_pages_on_the_server():
     sql, params = screen_queries.mudarabasukuk_rows("001", None, offset=200, limit=100)
 
     assert "[SBR] IN (:branch_0, :branch_1, :branch_2)" in sql
+    # رقم الحساب بييجي مع الصفوف في الوضعين (عمود في جدول الفرع، وتفصيلة للعميل)
+    assert "SELECT [SNAME], [SCLNT]" in sql
     assert "OFFSET :offset ROWS FETCH NEXT :limit ROWS ONLY" in sql
     assert "ORDER BY [SCLNT], [SDATE] DESC" in sql
     assert params["offset"] == 200

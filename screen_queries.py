@@ -1192,6 +1192,7 @@ MUDARABASUKUK_COLUMNS = {
     "branch": "SBR",
     "client": "SCLNT",
     "name": "SNAME",
+    "account": "SCLNT",
     "address1": "SADRS1",
     "address2": "SADRS2",
     "address3": "SADRS3",
@@ -1205,7 +1206,7 @@ MUDARABASUKUK_COLUMNS = {
 
 # الأعمدة اللي بترجع من السيرفر، بنفس ترتيب اللي محمد سمّاهم.
 MUDARABASUKUK_SELECT = (
-    "name", "address1", "address2", "address3", "address4",
+    "name", "account", "address1", "address2", "address3", "address4",
     "date", "count_5k", "count_10k", "count_100k", "amount",
 )
 

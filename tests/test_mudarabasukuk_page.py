@@ -129,6 +129,19 @@ class Dialogs:
         return "ok"
 
 
+def labels_of(widget):
+    """كل النصوص الظاهرة تحت ويدجت — بتمشي على الشجرة كلها."""
+    found = []
+    for child in widget.winfo_children():
+        try:
+            if child.__class__.__name__ == "CTkLabel":
+                found.append(child.cget("text"))
+        except Exception:
+            pass
+        found.extend(labels_of(child))
+    return found
+
+
 def pump(root, condition, timeout=10.0):
     """بيشغّل حلقة Tk الحقيقية لحد ما الشرط يتحقق (القراءة في خيط)."""
     deadline = time.time() + timeout
@@ -222,6 +235,13 @@ def test_a_client_number_gives_one_client_detail(screen):
     assert page._totals["client_count"] == 1
     # العنوان مجمّع من مقاطعه
     assert page._client_address == "١٢ شارع القصر العيني · القاهرة"
+    # رقم الحساب اللي اتدوّر عليه ظاهر في تفاصيل العميل
+    texts = labels_of(page.results_scroll)
+    assert "رقم الحساب" in texts
+    assert CLIENT in texts
+    # عناوين الفئات زي ما هي، من غير أي كلمة زيادة
+    for label in ("فئة ٥ الاف", "فئة ١٠ الاف", "فئة ١٠٠ الف"):
+        assert label in texts
     # مفيش سجل من الفرع التاني ولا من عميل تاني
     assert all(row["amount"] != 999999 for row in rows)
 
@@ -238,6 +258,9 @@ def test_branch_only_gives_everyone_in_the_branch_in_pages(screen):
 
     first_page = page.branch_table.rows
     assert first_page[0]["name"]  # الاسم موجود في جدول الفرع
+    # رقم الحساب عمود في جدول الفرع، ونفس القيمة اللي بنفلتر بيها
+    assert all(row["account"] for row in first_page)
+    assert CLIENT in {row["account"] for row in first_page}
     assert all(row["amount"] != 999999 for row in first_page)
 
     page._go_page(1)
@@ -285,6 +308,4 @@ def test_a_branch_with_no_rows_says_so(screen):
     assert page._df.empty
     assert page._rows_total == 0
     assert page._pages == 1
-    labels = [widget.cget("text") for widget in page.results_scroll.winfo_children()
-              if hasattr(widget, "cget")]
-    assert page.EMPTY_MESSAGE in labels
+    assert page.EMPTY_MESSAGE in labels_of(page.results_scroll)

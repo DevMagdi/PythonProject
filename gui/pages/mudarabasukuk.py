@@ -16,7 +16,7 @@
 - الترقيم والفلترة على السيرفر. الفرع ممكن يكون فيه ١٠٠ ألف صك، فمفيش أي
   قراءة للفرع كله في الذاكرة: الشاشة بتجيب صفحة واحدة (١٠٠ سجل) في المرة.
 - الأعمدة المعروضة هي اللي محمد سمّاها بالحرف: الاسم، مقاطع العنوان الأربعة،
-  تاريخ الشراء، فئة ٥ آلاف، فئة ١٠ آلاف، فئة ١٠٠ ألف، والمبلغ.
+  تاريخ الشراء، فئة ٥ الاف، فئة ١٠ الاف، فئة ١٠٠ الف، والمبلغ.
 - اسم العميل بيمر على تقسيم الأسماء المشترك (``fix_arabic_name``) زي باقي
   الشاشات، والتاريخ بيتعرض ``YYYY-MM-DD``.
 - الاستعلامات في ``screen_queries`` بقيم مربوطة — مفيش اسم جدول ولا عمود هنا.
@@ -76,20 +76,21 @@ class MudarabasukukPage(BaseInquiryPage):
     # أعمدة جدول العميل: تاريخ الشراء والفئات والمبلغ
     CLIENT_COLUMNS = (
         column("purchase_date", "تاريخ الشراء", DATE, 130),
-        column("count_5k", "فئة ٥ آلاف", NUMBER, 120),
-        column("count_10k", "فئة ١٠ آلاف", NUMBER, 120),
-        column("count_100k", "فئة ١٠٠ ألف", NUMBER, 120),
+        column("count_5k", "فئة ٥ الاف", NUMBER, 120),
+        column("count_10k", "فئة ١٠ الاف", NUMBER, 120),
+        column("count_100k", "فئة ١٠٠ الف", NUMBER, 120),
         column("amount", "المبلغ", MONEY, 150),
     )
 
     # أعمدة جدول الفرع: الاسم والعنوان معاهم لأن ده عرض «كل عملاء الفرع»
     BRANCH_COLUMNS = (
-        column("name", "الاسم", TEXT, 260, min_width=200, weight=3),
-        column("address", "العنوان", TEXT, 300, min_width=200, weight=3),
+        column("name", "الاسم", TEXT, 240, min_width=190, weight=3),
+        column("account", "رقم الحساب", TEXT, 130, min_width=110, weight=1),
+        column("address", "العنوان", TEXT, 280, min_width=190, weight=3),
         column("purchase_date", "تاريخ الشراء", DATE, 120, min_width=100, weight=1),
-        column("count_5k", "فئة ٥ آلاف", NUMBER, 110, min_width=90, weight=1),
-        column("count_10k", "فئة ١٠ آلاف", NUMBER, 110, min_width=90, weight=1),
-        column("count_100k", "فئة ١٠٠ ألف", NUMBER, 110, min_width=90, weight=1),
+        column("count_5k", "فئة ٥ الاف", NUMBER, 110, min_width=90, weight=1),
+        column("count_10k", "فئة ١٠ الاف", NUMBER, 110, min_width=90, weight=1),
+        column("count_100k", "فئة ١٠٠ الف", NUMBER, 110, min_width=90, weight=1),
         column("amount", "المبلغ", MONEY, 140, min_width=110, weight=1),
     )
 
@@ -308,6 +309,7 @@ class MudarabasukukPage(BaseInquiryPage):
             if with_name:
                 row["name"] = self.fix_arabic_name(
                     screen_queries.mudarabasukuk_client_name(record)) or "—"
+                row["account"] = self._account_text(record.get(columns["account"]))
                 row["address"] = screen_queries.mudarabasukuk_address(record) or "—"
             rows.append(row)
         return rows
@@ -345,10 +347,11 @@ class MudarabasukukPage(BaseInquiryPage):
         facts.pack(fill="x", padx=16, pady=(8, 12))
         boxes = (
             ("إجمالي المبلغ", self._money(self._totals.get("amount_total"))),
-            ("فئة ١٠٠ ألف", self._count_text(self._totals.get("count_100k"))),
-            ("فئة ١٠ آلاف", self._count_text(self._totals.get("count_10k"))),
-            ("فئة ٥ آلاف", self._count_text(self._totals.get("count_5k"))),
+            ("فئة ١٠٠ الف", self._count_text(self._totals.get("count_100k"))),
+            ("فئة ١٠ الاف", self._count_text(self._totals.get("count_10k"))),
+            ("فئة ٥ الاف", self._count_text(self._totals.get("count_5k"))),
             ("عدد الصكوك المسجلة", f"{len(rows):,}"),
+            ("رقم الحساب", self._account_text(first.get(screen_queries.MUDARABASUKUK_COLUMNS["account"]))),
         )
         for title, value in boxes:
             cell = ctk.CTkFrame(facts, fg_color="transparent")
@@ -471,8 +474,19 @@ class MudarabasukukPage(BaseInquiryPage):
 
     @staticmethod
     def _count_text(value):
+        """عدد الصكوك في الفئة — رقم بس، من غير أي كلمة حواليه."""
         number = screen_queries.mudarabasukuk_number(value, 0)
-        return f"{int(number):,} صك"
+        return f"{int(number):,}"
+
+    @staticmethod
+    def _account_text(value, default="—"):
+        """رقم الحساب زي ما هو في الجدول (SCLNT)، والفاضي «—»."""
+        if value is None:
+            return default
+        text_value = str(value).strip()
+        if text_value.endswith(".0"):
+            text_value = text_value[:-2]
+        return text_value or default
 
     def clear_results(self):
         for widget in self.results_scroll.winfo_children():
