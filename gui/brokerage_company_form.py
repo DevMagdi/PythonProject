@@ -24,6 +24,7 @@
 import datetime
 import decimal
 import os
+import sys
 
 import customtkinter as ctk
 
@@ -92,6 +93,67 @@ FIELD_LABELS = {key: label for key, label, _kind, _hint in FIELD_SPECS}
 
 ADD_TITLE = "إضافة شركة جديدة"
 EDIT_TITLE = "تعديل بيانات شركة أوراق مالية موجودة"
+
+
+def asset_path(name):
+    """
+    مسار ملف من أصول التطبيق (لوجو وغيره): من المصدر أو من نسخة Nuitka.
+
+    بنجرّب مسار التطبيق (نفس منطق ``resource_path``)، وبعده جنب الملف ده،
+    وجنب الـexe، والمجلد اللي البرنامج اتشغل منه.
+    """
+    candidates = []
+    try:
+        from gui.constants import resource_path
+
+        candidates.append(resource_path(name))
+    except Exception:
+        pass
+    here = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(os.path.dirname(here), name))
+    candidates.append(os.path.join(here, name))
+    for base in (os.path.dirname(os.path.abspath(sys.argv[0] or "")),
+                 os.path.dirname(os.path.abspath(sys.executable or "")),
+                 os.getcwd()):
+        if base:
+            candidates.append(os.path.join(base, name))
+    for candidate in candidates:
+        try:
+            if candidate and os.path.exists(candidate):
+                return candidate
+        except Exception:
+            continue
+    return None
+
+
+def apply_window_icon(window, as_default=False):
+    """
+    أيقونة النافذة = لوجو بنك فيصل من ``logo.ico`` بس.
+
+    مفيش ``iconphoto`` ولا ``PhotoImage``: Tk على ويندوز بيحوّل صورة
+    iconphoto لأيقونة، والبكسل الشفاف بيطلع ماجنتا وبيترسم جوه النافذة.
+    ``iconbitmap`` بياخد ملف .ico بمقاساته (16…256) وبيحطه في شريط العنوان.
+
+    ``as_default=True`` معناها أيقونة افتراضية للنوافذ اللي هتتفتح بعد كده —
+    لازم كمان نداء عادي على النافذة نفسها، لأن ``-default`` لوحدها مابتغيّرش
+    أيقونة نافذة موجودة أصلاً.
+    """
+    ico = asset_path("logo.ico")
+    if not ico:
+        return
+    if as_default:
+        try:
+            window.iconbitmap(default=ico)
+        except Exception:
+            pass
+    try:
+        window.iconbitmap(ico)
+    except Exception:
+        pass
+    try:
+        window._instinct_icon_path = ico  # مرجع للمسار، عشان مايتمسحش
+    except Exception:
+        pass
 
 
 def _font(size, weight="normal"):
@@ -196,6 +258,7 @@ class CompanyForm(ctk.CTkToplevel):
         title = ADD_TITLE if mode == "add" else EDIT_TITLE
 
         self.title(title)
+        self._set_window_icon()
         self.geometry(f"{FORM_WIDTH}x480")
         self.minsize(400, 320)
         self.configure(fg_color=FORM_BG)
@@ -330,6 +393,35 @@ class CompanyForm(ctk.CTkToplevel):
                                           text_color=ERROR_RED, justify="right",
                                           wraplength=wrap - 200, anchor="e", height=11)
         self.message_label.pack(fill="x")
+
+    def _set_window_icon(self):
+        """
+        أيقونة النافذة = لوجو بنك فيصل.
+
+        CTk بيعيد ضبط أيقونة النافذة وهو بيظبط لون شريط العنوان على ويندوز،
+        فبنحطها فورًا، وبعد تمريرة اللون، وعند أول <Map>.
+        """
+        self._apply_window_icon()
+        for delay in (120, 350, 900):
+            try:
+                self.after(delay, self._apply_window_icon)
+            except Exception:
+                pass
+        try:
+            self.bind("<Map>", lambda _event: self._apply_window_icon(), add="+")
+        except Exception:
+            pass
+
+    def _apply_window_icon(self):
+        """الأيقونة على النافذة دي، وعلى نافذة البرنامج كأيقونة افتراضية."""
+        apply_window_icon(self)
+        for getter in ("_root", "winfo_toplevel"):
+            try:
+                root = getattr(self, getter)()
+            except Exception:
+                continue
+            if root is not None and root is not self:
+                apply_window_icon(root, as_default=True)
 
     def _build_logo(self, master):
         """لوجو بنك فيصل في الهيدر — نفس ملف التطبيق، بنسبة أبعاده زي ما هي."""
@@ -586,6 +678,12 @@ class CompanyLookup(ctk.CTkToplevel):
         self._busy = False
 
         self.title(EDIT_TITLE)
+        apply_window_icon(self, as_default=True)
+        for delay in (120, 350):
+            try:
+                self.after(delay, lambda: apply_window_icon(self, as_default=True))
+            except Exception:
+                pass
         self.geometry("520x330")
         self.resizable(False, False)
         self.configure(fg_color=CARD_BG)
