@@ -8,6 +8,8 @@ jobs:
   shot:
     runs-on: windows-latest
     timeout-minutes: 20
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -24,10 +26,16 @@ jobs:
       - name: Capture the form windows
         run: python tools/windows_form_shot.py
 
-      - name: Upload screenshots
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-form-shots
-          path: shots/*.png
-          if-no-files-found: warn
+      - name: Commit screenshots to proof branch
+        if: success()
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add shots/*.png
+          if git diff --cached --quiet; then
+            echo 'No screenshot changes to publish.'
+          else
+            git commit -m 'ci: windows form shots'
+            git push origin HEAD:"$GITHUB_REF_NAME"
+          fi
