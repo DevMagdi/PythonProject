@@ -5,7 +5,8 @@
 الشاشة بتفتح على زرارين (طلب محمد في الفويس، 29 ديسمبر):
 
 1. «إضافة شركة جديدة» — فورم بالحقول العشرة، والحفظ في جدول الشركات
-   (``screen_queries.BROKERAGE_COMPANIES_TABLE``).
+   (``screen_queries.SAVED_COMPANIES_TABLE``)، وقراءة أحدث سجل من جدول الشركات
+   (``screen_queries.COMPANIES_BROKERAGE_TABLE``).
 2. «تعديل بيانات شركة أوراق مالية موجودة» — نافذة كود الشركة، وبمجرد ما الكود
    يتكتب الشاشة بتقرا سجلات الشركة وتحمّل **آخر سجل** ليها (الأحدث في تاريخ
    السعر) في نفس الفورم، والموظف يعدّل ويحفظ.
@@ -22,15 +23,19 @@
 """
 import logging
 
+import datetime
+
 import customtkinter as ctk
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from tkinter import messagebox
 
+import identity
 import screen_queries
 
 from gui.base_inquiry_page import BaseInquiryPage
 from gui.brokerage_company_form import (
-    ADD_TITLE, EDIT_TITLE, CompanyForm, CompanyLookup, form_values_from_row, record_note,
+    ADD_TITLE, EDIT_TITLE, CompanyForm, CompanyLookup, form_values_from_row,
+    saved_record_note,
 )
 from gui.constants import (
     BG_MAIN, CARD_BG, FIB_GOLD, FIB_GOLD_TEXT, FIB_GREEN, FIB_GREEN_DARK, TEXT_DARK, TEXT_MUTED,
@@ -160,48 +165,108 @@ class BrokerageCompaniesPage(BaseInquiryPage):
     # =========================================================
     def open_add_form(self):
         self.form = CompanyForm(self.winfo_toplevel(), mode="add",
-                                on_submit=self._submit_new_company)
+                                on_submit=self._submit_new_company,
+                                on_code_check=self._check_company_code)
         return self.form
 
-    def _submit_new_company(self, clean, _original=None, _unchanged=None):
-        """حفظ شركة جديدة — الإدخال في الخلفية، والفورم هو اللي بيعرض النتيجة."""
+    def _check_company_code(self, code):
+        """
+        الكود مسجل في جدول الشركات عند البنك؟
+
+        قراءة بس من ``Tbl_companiesBrokerage``: لو موجود بنجيب الاسم منه
+        ونعرضه في الفورم، ولو مش موجود بنقول إنها هتتضاف. الحفظ في الحالتين
+        بيفضل في جدول السجلات.
+        """
         form = self.form
+
+        def work():
+            try:
+                engine = self.get_engine()
+                exists_sql, exists_params = screen_queries.company_code_exists(code)
+                name_sql, name_params = screen_queries.company_name_rows(code)
+                with engine.connect() as connection:
+                    exists = int(connection.execute(
+                        text(exists_sql), exists_params).scalar() or 0)
+                    rows = [dict(row) for row in
+                            connection.execute(text(name_sql), name_params).mappings().all()]
+                name = ""
+                for row in rows:
+                    candidate = screen_queries.brokerage_row_value(row, "CNAME")
+                    if candidate and str(candidate).strip():
+                        name = self.fix_arabic_name(str(candidate).strip())
+                        break
+                return ("checked", bool(exists or rows), name)
+            except Exception as error:  # noqa: BLE001 - التحقق مش شرط للحفظ
+                logging.exception("فشل التحقق من كود الشركة %s: %s", code, error)
+                return ("error", str(error))
+
+        self.run_async(work, lambda result: self._on_code_checked(form, code, result))
+
+    def _on_code_checked(self, form, code, result):
+        if form is None or result is None:
+            return
+        kind = result[0]
+        if kind == "error":
+            form.code_check_failed()
+            return
+        if kind != "checked":
+            return
+        exists, name = result[1], result[2]
+        form.code_checked(exists=exists, name=name)
+
+    def _submit_new_company(self, clean, _original=None, _unchanged=None):
+        """إضافة شركة: صف جديد في جدول السجلات (tbl_Savedcompaniesbrokerage)."""
+        self._save_new_record(clean, self.form, screen_queries.SAVED_COMPANIES_TABLE)
+
+    # =========================================================
+    # 💾 الحفظ: إضافة صف جديد دايمًا (مفيش UPDATE ولا DELETE)
+    # =========================================================
+    def _save_new_record(self, values, form, table):
+        moment = datetime.datetime.now()
+        try:
+            user_code = identity.current_identity().get("user") or ""
+        except Exception:
+            user_code = ""
+        if user_code in ("", "Unknown_User"):
+            user_code = None
 
         def work():
             connection = None
             transaction = None
             try:
                 engine = self.get_engine()
+
+                missing = self._missing_columns(engine, table)
+                if missing is None:
+                    return ("missing_table", table)
+                if missing:
+                    return ("missing_columns", missing)
+
                 connection = engine.connect()
                 transaction = connection.begin()
 
-                count_sql, count_params = screen_queries.brokerage_company_record_count(clean)
-                before = int(connection.execute(text(count_sql), count_params).scalar() or 0)
-
-                sql, params = screen_queries.brokerage_company_insert(clean)
+                sql, params = screen_queries.saved_company_insert(
+                    values, moment, user_code, table)
                 connection.execute(text(sql), params)
 
-                # التأكيد الوحيد المعتمد: عدد السجلات المطابقة قبل وبعد.
-                # rowcount مش دليل (ODBC بيرجّع -1 مع أي trigger أو NOCOUNT).
-                after = int(connection.execute(text(count_sql), count_params).scalar() or 0)
+                # التأكيد: الصف اللي اتكتب موجود فعلًا (مش rowcount)
+                count_sql, count_params = screen_queries.saved_company_write_count(
+                    params, table)
+                written = int(connection.execute(
+                    text(count_sql), count_params).scalar() or 0)
+                if written != 1:
+                    transaction.rollback()
+                    return ("unverified", written)
 
-                if after <= before:
-                    transaction.rollback()
-                    return ("duplicate",)
-                if after - before > 1:
-                    transaction.rollback()
-                    return ("unverified",
-                            "السجل اتكتب أكتر من مرة في نفس اللحظة. اترجع كله — "
-                            "راجع السجل في الجدول قبل ما تحفظ تاني.")
                 transaction.commit()
-                return ("inserted", after - before)
+                return ("saved", written)
             except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
                 if transaction is not None:
                     try:
                         transaction.rollback()
                     except Exception:
                         pass
-                logging.exception("فشل تسجيل شركة أوراق مالية: %s", error)
+                logging.exception("فشل حفظ سجل شركة أوراق مالية: %s", error)
                 return ("error", str(error))
             finally:
                 if connection is not None:
@@ -210,61 +275,77 @@ class BrokerageCompaniesPage(BaseInquiryPage):
                     except Exception:
                         pass
 
-        self.run_async(work, lambda result: self._on_insert_done(form, clean, result))
+        self.run_async(work, lambda result: self._on_save_done(form, values, result))
 
-    def _on_insert_done(self, form, clean, result):
+    @staticmethod
+    def _missing_columns(engine, table):
+        """
+        أعمدة جدول السجلات الحقيقية من metadata الداتابيز.
+
+        على SQL Server دي بتتقرا من ``sys.columns`` عن طريق الـinspector.
+        بترجع None لو الجدول نفسه مش موجود، وقايمة الأعمدة الناقصة لو موجود.
+        """
+        try:
+            present = [column["name"] for column in inspect(engine).get_columns(table)]
+        except Exception:
+            return None
+        return screen_queries.saved_company_missing_columns(present)
+
+    def _on_save_done(self, form, values, result):
         kind = result[0] if result else "error"
-        if kind == "error":
-            self._form_failed(form, result[1])
-            return
-        if kind == "duplicate":
-            # الجملة نفسها اللي رفضت الإدخال: نفس الكود والاسم والكوبون وتاريخ السعر
+        if kind == "missing_table":
             self._form_failed(
                 form,
-                "السجل ده مسجل بالفعل لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر. "
-                "لو عايز تغيّر بياناته استخدم «تعديل بيانات شركة أوراق مالية موجودة».")
-            self._log_step("إضافة مرفوضة: السجل مكرر", clean.get("company_code", ""))
+                f"الجدول {result[1]} مش موجود في قاعدة البيانات. "
+                "مفيش حاجة اتسجلت — راجع اسم الجدول مع الأدمن.")
+            return
+        if kind == "missing_columns":
+            self._form_failed(
+                form,
+                "الجدول ناقص أعمدة لازم للحفظ: " + "، ".join(result[1]) +
+                ". مفيش حاجة اتسجلت — الأعمدة دي لازم تتضاف في الداتابيز الأول.")
             return
         if kind == "unverified":
-            self._form_failed(form, result[1])
-            self._log_step("إضافة غير مؤكدة", clean.get("company_code", ""))
+            self._form_failed(
+                form,
+                f"السجل مش موجود في الجدول بعد الحفظ (عدد الصفوف {result[1]}). "
+                "مفيش حاجة اتسجلت — كلّم الأدمن.")
             return
-        if kind != "inserted":
+        if kind != "saved":
+            self._form_failed(form, result[1] if len(result) > 1 else "خطأ غير معروف")
             return
 
-        self._log_step("تم تسجيل شركة أوراق مالية",
-                       f"{clean.get('company_code', '')} — {clean.get('company_name', '')}")
+        name = values.get("company_name", "")
+        self._log_step("تم حفظ سجل شركة أوراق مالية",
+                       f"{values.get('company_code', '')} — {name}")
         if form is not None:
             form.saved()
         self.form = None
-        messagebox.showinfo("تم", f"تم تسجيل شركة «{clean.get('company_name', '')}».")
+        messagebox.showinfo("تم", f"تم حفظ بيانات شركة «{name}» كسجل جديد.")
 
     # =========================================================
-    # ✏️ تعديل شركة موجودة
+    # ✏️ تعديل شركة موجودة: بنحمّل أحدث سجل ونحفظ سجل جديد
     # =========================================================
     def open_edit_lookup(self):
         self.lookup = CompanyLookup(self.winfo_toplevel(), on_lookup=self._lookup_company)
         return self.lookup
 
     def _lookup_company(self, code):
-        """قراءة سجلات الشركة بكودها — القراءة في الخلفية، والنافذة بتستنى."""
         lookup = self.lookup
         self._last_lookup_code = code
 
         def work():
             try:
                 engine = self.get_engine()
-                # سقف الصفوف (query_cap) مش مستخدم هنا بقصد: القراءة بكود شركة
-                # واحدة وبترجّع سجلات الشركة نفسها (عشرات، مش حركة ملايين)،
-                # والشاشة محتاجة **كل** السجلات عشان تختار الأحدث — أي TOP كان
-                # ممكن يخفي أحدث سجل بصمت، وده أسوأ من السقف اللي بيمنعه.
-                sql, params = screen_queries.brokerage_company_records(code)
+                sql, params = screen_queries.company_records(
+                    screen_queries.COMPANIES_BROKERAGE_TABLE, code)
                 with engine.connect() as connection:
                     rows = [dict(row) for row in
                             connection.execute(text(sql), params).mappings().all()]
+
                 return ("rows", rows)
             except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
-                logging.exception("فشل قراءة شركة أوراق مالية بالكود %s: %s", code, error)
+                logging.exception("فشل قراءة سجلات الشركة %s: %s", code, error)
                 return ("error", str(error))
 
         self.run_async(work, lambda result: self._on_lookup_done(lookup, code, result))
@@ -284,21 +365,20 @@ class BrokerageCompaniesPage(BaseInquiryPage):
                 lookup.not_found(code)
             return
 
-        latest = screen_queries.brokerage_latest_row(rows)
+        newest = screen_queries.saved_company_newest(rows)
         if lookup is not None:
             try:
                 lookup.destroy()
             except Exception:
                 pass
         self.lookup = None
-        self._log_step("تحميل آخر سجل شركة للتعديل",
-                       f"{code} — {len(rows)} سجل")
-        self._open_edit_form(latest, total=len(rows))
+        self._log_step("تحميل أحدث سجل شركة للتعديل", f"{code} — {len(rows)} سجل")
+        self._open_edit_form(newest, total=len(rows))
 
     def _open_edit_form(self, row, total=1):
-        note = f"آخر سجل: {record_note(row)}"
+        note = saved_record_note(row)
         if total > 1:
-            note = f"{note} — الكود ده ليه {total} سجلات، وده آخرهم"
+            note = f"{note} — الكود ده ليه {total} سجل محفوظ، وده أحدثهم"
         self.form = CompanyForm(
             self.winfo_toplevel(), mode="edit",
             values=form_values_from_row(row),
@@ -309,109 +389,15 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         return self.form
 
     def _submit_company_edit(self, clean, original, unchanged=()):
-        """تعديل السجل المحمّل — كله في ترانزاكشن واحدة، والكوميت بعد التأكيد بس."""
-        form = self.form
         values = dict(clean)
-
-        # خانة تاريخ ما اتلمستش بتتكتب زي ما كانت بالظبط: "20261201 13:20"
-        # مايتبدّلش بـ"20261201" لمجرد إن الموظف عدّل خانة تانية.
+        # خانة تاريخ ما اتلمستش بتتنقل زي ما كانت بالظبط (مش بصيغة مُعاد تحويلها)
         for field in screen_queries.BROKERAGE_DATE_FIELDS:
             if field in (unchanged or ()):
                 column = dict(screen_queries.BROKERAGE_FORM_FIELDS)[field]
                 raw = screen_queries.brokerage_row_value(original, column)
                 if raw is not None:
                     values[field] = raw
-
-        original_values = screen_queries.brokerage_values_from_row(original)
-        unchanged_save = screen_queries.brokerage_values_match(values, original)
-
-        def work():
-            connection = None
-            transaction = None
-            try:
-                engine = self.get_engine()
-                connection = engine.connect()
-                transaction = connection.begin()
-
-                original_sql, original_params = screen_queries.brokerage_company_record_count(
-                    original_values)
-                new_sql, new_params = screen_queries.brokerage_company_record_count(values)
-
-                # ١) السجل اللي اتقرا لازم يكون واحد بالظبط قبل أي كتابة
-                loaded = int(connection.execute(text(original_sql), original_params).scalar() or 0)
-                if loaded != 1:
-                    transaction.rollback()
-                    return ("ambiguous", loaded) if loaded > 1 else ("stale", loaded)
-
-                update_sql, update_params = screen_queries.brokerage_company_update(
-                    values, original)
-                connection.execute(text(update_sql), update_params)
-
-                # ٢) بعد التعديل: السجل الجديد موجود مرة واحدة، ونسخته القديمة
-                # اختفت (إلا لو الموظف حفظ من غير أي تغيير — ده مش فشل)
-                now_new = int(connection.execute(text(new_sql), new_params).scalar() or 0)
-                still_old = 0
-                if not unchanged_save:
-                    row_sql, row_params = screen_queries.brokerage_company_row_count(original)
-                    still_old = int(connection.execute(text(row_sql), row_params).scalar() or 0)
-
-                if still_old != 0 or now_new != 1:
-                    transaction.rollback()
-                    if now_new >= 1:
-                        return ("conflict", now_new)
-                    return ("stale", now_new)
-
-                transaction.commit()
-                return ("updated", now_new)
-            except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
-                if transaction is not None:
-                    try:
-                        transaction.rollback()
-                    except Exception:
-                        pass
-                logging.exception("فشل تعديل شركة أوراق مالية: %s", error)
-                return ("error", str(error))
-            finally:
-                if connection is not None:
-                    try:
-                        connection.close()
-                    except Exception:
-                        pass
-
-        self.run_async(work, lambda result: self._on_edit_done(form, values, result))
-
-    def _on_edit_done(self, form, clean, result):
-        kind = result[0] if result else "error"
-        if kind == "error":
-            self._form_failed(form, result[1])
-            return
-        if kind == "conflict":
-            self._form_failed(
-                form,
-                "فيه سجل تاني لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر، "
-                "فالتعديل كان هيعمل تكرار. غيّر رقم الكوبون أو تاريخ السعر.")
-            return
-        if kind == "stale":
-            self._form_failed(
-                form,
-                "مفيش سجل مطابق للبيانات اللي اتقرت — يبدو إن حد عدّل السجل أو مسحه "
-                "في نفس الوقت. مفيش حاجة اتعدلت، ابحث بالكود تاني.")
-            return
-        if kind == "ambiguous":
-            self._form_failed(
-                form,
-                f"فيه {result[1]} سجلات مطابقة تمامًا للسجل اللي اتقرا، والتعديل كان "
-                "هيطولهم كلهم. مفيش حاجة اتعدلت — كلّم الأدمن (سجلات مكررة في الجدول).")
-            return
-        if kind != "updated":
-            return
-
-        self._log_step("تم تعديل بيانات شركة أوراق مالية",
-                       f"{clean.get('company_code', '')} — {clean.get('company_name', '')}")
-        if form is not None:
-            form.saved()
-        self.form = None
-        messagebox.showinfo("تم", f"تم تعديل بيانات شركة «{clean.get('company_name', '')}».")
+        self._save_new_record(values, self.form, screen_queries.COMPANIES_BROKERAGE_TABLE)
 
     # =========================================================
     # ⚠️ الأخطاء والسجل

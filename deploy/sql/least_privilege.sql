@@ -197,11 +197,19 @@ IF OBJECT_ID(N'dbo.tbl_companiestransactionUpdate') IS NOT NULL
 ELSE
     PRINT N'تحذير: جدول tbl_companiestransactionUpdate مش موجود — راجع اسمه مع العميل قبل الشاشة.';
 GO
-/* جدول شركات الأوراق المالية: قراءة الاسم بس، والكود ccom. */
-IF OBJECT_ID(N'dbo.tbl_companiesBrokerage') IS NOT NULL
-    GRANT SELECT ON dbo.tbl_companiesBrokerage TO FGS_RUNTIME;
+/* جداول شركات الأوراق المالية: شاشة «تسجيل شركات الأوراق المالية».
+   - Tbl_companiesBrokerage: قراءة + إضافة سجل جديد (التعديل بيسجل سجل جديد).
+   - tbl_Savedcompaniesbrokerage: قراءة + إضافة سجل جديد (الإضافة).
+   مفيش UPDATE ومفيش DELETE: كل حفظ بيسجل سجل جديد والتاريخ بيتحفظ. */
+IF OBJECT_ID(N'dbo.Tbl_companiesBrokerage') IS NOT NULL
+    GRANT SELECT, INSERT ON dbo.Tbl_companiesBrokerage TO FGS_RUNTIME;
 ELSE
-    PRINT N'تحذير: جدول tbl_companiesBrokerage مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+    PRINT N'تحذير: جدول Tbl_companiesBrokerage مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+GO
+IF OBJECT_ID(N'dbo.tbl_Savedcompaniesbrokerage') IS NOT NULL
+    GRANT SELECT, INSERT ON dbo.tbl_Savedcompaniesbrokerage TO FGS_RUNTIME;
+ELSE
+    PRINT N'تحذير: جدول tbl_Savedcompaniesbrokerage مش موجود — راجع اسمه مع العميل قبل الشاشة.';
 GO
 
 /* قائمة العملات: من غيرها البحث مابيبدأش أصلاً (العملة جزء من المفتاح). */

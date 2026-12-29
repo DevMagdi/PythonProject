@@ -2,27 +2,28 @@
 """
 دورة كاملة لشاشة شركات الأوراق المالية على SQL Server حقيقي.
 
-بيتشغّل بس لما ``FGS_SQLSERVER_DSN`` يكون متظبط. الـ CI بيظبطه على service
+بيتشغّل بس لما ``FGS_SQLSERVER_DSN`` يكون متظبط. الـCI بيظبطه على service
 container (وظيفة ``sqlserver`` في ``.github/workflows/tests.yml``)، ومن غيره
 الاختبار بيتخطى بسببه المكتوب بدل ما يفشل فشلًا كاذب على جهاز مفيهوش سيرفر.
 
 اللي بيتثبت على السيرفر الحقيقي (مش على نص SQL):
-1. الإضافة بتكتب صف واحد بأعمدة الجدول العشرة وبالعشريات زي ما اتكتبت.
-2. نفس السجل تاني → ``rowcount`` صفر (الفحص جوه جملة الإدخال نفسها).
-3. نفس الكود بكوبون وتاريخ مختلف → مسموح (الشركة ليها أكتر من سجل).
-4. التعديل بيطابق السجل الأصلي بكل أعمده ويعدّل صف واحد بس.
-5. سجل اتشال بعد القراءة → صفر صفوف، ومفيش تعديل بالغلط.
-6. NULL بيتطابق مع NULL في شرط التعديل (سجل بخانات فاضية بيتعدل عادي).
+1. الإضافة بتكتب صف جديد في جدول السجلات بتاريخ ووقت الحركة بصيغة الشاشة.
+2. الإضافة لكود موجود في جدول الشركات بتتسجل برضه (مش خطأ).
+3. التعديل بيقرا **أحدث** سجل للكود من جدول الشركات، والحفظ بيضيف صف جديد
+   بتاريخ ووقت أحدث — والسجلات القديمة مابتتلمسش (مفيش UPDATE ولا DELETE).
+4. الأعمدة بتتحقق من ``sys.columns`` الحقيقي قبل أي كتابة.
+5. مفيش صف بيتكتب لو العملية اتأكدت إنها مش موجودة.
 
-الجدول بيتعمل باسمه في الاختبار (``TBL_BROKERAGE_TEST``) ومابيلمسش جدول
-البنك، والاسم بيتحط في الثابت اللي الشاشة بتقرا منه قبل أي استعلام.
+الجداول بتتعمل باسمها في الاختبار (``TBL_SAVEDCOMPANIESBROKERAGE_TEST``
+و``TBL_COMPANIESBROKERAGE_TEST``) ومابتلمسش جداول البنك.
 """
+import datetime
 import decimal
 import os
 
 import pytest
 import sqlalchemy as sa
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 
 import screen_queries
 
@@ -36,30 +37,55 @@ pytestmark = pytest.mark.skipif(
     ),
 )
 
-TABLE = "TBL_BROKERAGE_TEST"
+SAVED = "TBL_SAVEDCOMPANIESBROKERAGE_TEST"
+COMPANIES = "TBL_COMPANIESBROKERAGE_TEST"
 
-DROP_TABLE = "IF OBJECT_ID(N'dbo.TBL_BROKERAGE_TEST', N'U') IS NOT NULL DROP TABLE dbo.TBL_BROKERAGE_TEST"
-CREATE_TABLE = (
-    "CREATE TABLE dbo.TBL_BROKERAGE_TEST ("
-    " ccom NVARCHAR(50) NULL, cname NVARCHAR(200) NULL,"
-    " CAMT1D DECIMAL(18,4) NULL, CAMT1P DECIMAL(18,4) NULL,"
-    " CAMT2D DECIMAL(18,4) NULL, CAMT2P DECIMAL(18,4) NULL,"
-    " CDAT NVARCHAR(8) NULL, CNO NVARCHAR(50) NULL, CDATL NVARCHAR(8) NULL,"
-    " CAMT DECIMAL(18,4) NULL)"
+COLUMNS = (
+    " CCOM NVARCHAR(50) NULL, CDATE NVARCHAR(8) NULL, CTIM NVARCHAR(6) NULL,"
+    " CNAME NVARCHAR(200) NULL, CAMT1D DECIMAL(18,4) NULL, CAMT1P DECIMAL(18,4) NULL,"
+    " CAMT2D DECIMAL(18,4) NULL, CAMT2P DECIMAL(18,4) NULL, CDAT NVARCHAR(8) NULL,"
+    " CNO NVARCHAR(50) NULL, CDATL NVARCHAR(8) NULL, CAMT DECIMAL(18,4) NULL,"
+    " CMCOD NVARCHAR(50) NULL"
 )
-COUNT_ROWS = "SELECT COUNT(*) FROM dbo.TBL_BROKERAGE_TEST"
+
+DROP_SAVED = "IF OBJECT_ID(N'dbo.TBL_SAVEDCOMPANIESBROKERAGE_TEST', N'U') IS NOT NULL DROP TABLE dbo.TBL_SAVEDCOMPANIESBROKERAGE_TEST"
+DROP_COMPANIES = "IF OBJECT_ID(N'dbo.TBL_COMPANIESBROKERAGE_TEST', N'U') IS NOT NULL DROP TABLE dbo.TBL_COMPANIESBROKERAGE_TEST"
+CREATE_SAVED = "CREATE TABLE dbo.TBL_SAVEDCOMPANIESBROKERAGE_TEST (" + COLUMNS + ")"
+CREATE_COMPANIES = "CREATE TABLE dbo.TBL_COMPANIESBROKERAGE_TEST (" + COLUMNS + ")"
+
+INSERT_ROW = (
+    "INSERT INTO dbo.TBL_COMPANIESBROKERAGE_TEST"
+    " (CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT, CMCOD)"
+    " VALUES (:ccom, :cdate, :ctim, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno, :cdatl, :camt, :cmcod)"
+)
+
+READ_SAVED = "SELECT * FROM dbo.TBL_SAVEDCOMPANIESBROKERAGE_TEST ORDER BY CDATE, CTIM"
+READ_COMPANIES = "SELECT * FROM dbo.TBL_COMPANIESBROKERAGE_TEST ORDER BY CDATE, CTIM"
+
+MOMENT = datetime.datetime(2026, 12, 29, 16, 5, 9)
 
 
 @pytest.fixture()
 def engine(monkeypatch):
     engine = sa.create_engine(DSN, future=True)
     with engine.begin() as connection:
-        connection.execute(text(DROP_TABLE))
-        connection.execute(text(CREATE_TABLE))
-    monkeypatch.setattr(screen_queries, "BROKERAGE_COMPANIES_TABLE", TABLE)
+        connection.execute(text(DROP_SAVED))
+        connection.execute(text(DROP_COMPANIES))
+        connection.execute(text(CREATE_SAVED))
+        connection.execute(text(CREATE_COMPANIES))
+        for cdate, ctim, market in (("20261101", "090000", 12.5), ("20261215", "101500", 13.75)):
+            connection.execute(text(INSERT_ROW), {
+                "ccom": "001001", "cdate": cdate, "ctim": ctim,
+                "cname": "شركة النيل للأوراق المالية", "c1d": 10, "c1p": 480,
+                "c2d": market, "c2p": 660, "cdat": cdate, "cno": "1",
+                "cdatl": "20261001", "camt": 7.25, "cmcod": "e01",
+            })
+    monkeypatch.setattr(screen_queries, "SAVED_COMPANIES_TABLE", SAVED)
+    monkeypatch.setattr(screen_queries, "COMPANIES_BROKERAGE_TABLE", COMPANIES)
     yield engine
     with engine.begin() as connection:
-        connection.execute(text(DROP_TABLE))
+        connection.execute(text(DROP_SAVED))
+        connection.execute(text(DROP_COMPANIES))
 
 
 def clean(**overrides):
@@ -79,88 +105,59 @@ def clean(**overrides):
     return screen_queries.brokerage_company_clean(values)[0]
 
 
-def insert(engine, values):
-    sql, params = screen_queries.brokerage_company_insert(values)
+def save(engine, values, table, moment=MOMENT, user_code="e07"):
+    sql, params = screen_queries.saved_company_insert(values, moment, user_code, table)
+    count_sql, count_params = screen_queries.saved_company_write_count(params, table)
     with engine.begin() as connection:
-        return connection.execute(text(sql), params).rowcount
+        connection.execute(text(sql), params)
+        return connection.execute(text(count_sql), count_params).scalar()
 
 
-def read_all(engine):
+def rows(engine, statement):
     with engine.connect() as connection:
-        return [dict(row) for row in connection.execute(
-            text("SELECT * FROM dbo.TBL_BROKERAGE_TEST")).mappings()]
+        return [dict(row) for row in connection.execute(text(statement)).mappings()]
 
 
-def test_a_new_company_is_written_with_all_ten_columns(engine):
-    assert insert(engine, clean()) == 1
-
-    rows = read_all(engine)
-    assert len(rows) == 1
-    row = {key.lower(): value for key, value in rows[0].items()}
-    assert row["cname"] == "شركة الأمل للأوراق المالية"
-    assert row["ccom"] == "3003"
-    assert row["camt1d"] == decimal.Decimal("10.2500")
-    assert row["camt2p"] == decimal.Decimal("552.0000")
-    assert row["cdat"] == "20261228"
-    assert row["cno"] == "4"
-    assert row["cdatl"] == "20261201"
-    assert row["camt"] == decimal.Decimal("7.7500")
+def test_the_columns_really_exist_on_the_test_tables(engine):
+    present = [column["name"] for column in inspect(engine).get_columns(SAVED)]
+    assert screen_queries.saved_company_missing_columns(present) == []
 
 
-def test_the_same_record_twice_is_refused_on_the_server(engine):
-    assert insert(engine, clean()) == 1
-    assert insert(engine, clean()) == 0
-    assert len(read_all(engine)) == 1
+def test_adding_a_company_writes_one_new_row(engine):
+    assert save(engine, clean(), SAVED) == 1
+
+    saved = rows(engine, READ_SAVED)
+    assert len(saved) == 1
+    assert saved[0]["CCOM"] == "3003"
+    assert saved[0]["CDATE"] == "20261229"
+    assert saved[0]["CTIM"] == "160509"
+    assert saved[0]["CMCOD"] == "e07"
+    assert saved[0]["CAMT1D"] == decimal.Decimal("10.2500")
 
 
-def test_another_coupon_for_the_same_company_is_allowed(engine):
-    assert insert(engine, clean()) == 1
-    assert insert(engine, clean(coupon_no="5", price_date="2027-01-10")) == 1
-    assert len(read_all(engine)) == 2
+def test_adding_a_company_that_already_exists_still_writes(engine):
+    assert save(engine, clean(company_code="1001"), SAVED) == 1
+    assert len(rows(engine, READ_SAVED)) == 1
 
 
-def test_the_edit_updates_the_loaded_row_only(engine):
-    assert insert(engine, clean()) == 1
-    assert insert(engine, clean(coupon_no="5", price_date="2027-01-10")) == 1
+def test_editing_loads_the_newest_record_and_inserts_a_new_one(engine):
+    before = rows(engine, READ_COMPANIES)
+    newest = screen_queries.saved_company_newest(before)
+    assert newest["CDATE"] == "20261215" and newest["CTIM"] == "101500"
 
-    # الصف زي ما رجع من السيرفر (بحالة الأحرف اللي بيستخدمها) — الشرط بيلاقيها
-    original = read_all(engine)[0]
+    values = clean(company_name=newest["CNAME"], company_code=newest["CCOM"],
+                   market_usd="14.5")
+    assert save(engine, values, COMPANIES) == 1
 
-    values = clean(coupon_no="4", price_date="20261228", market_usd="14.5")
-    update_sql, update_params = screen_queries.brokerage_company_update(values, original)
-
-    with engine.begin() as connection:
-        assert connection.execute(text(update_sql), update_params).rowcount == 1
-
-    rows = {row["CNO"]: row for row in read_all(engine)}
-    assert rows["4"]["CAMT2D"] == decimal.Decimal("14.5000")
-    assert rows["5"]["CAMT2D"] == decimal.Decimal("11.5000")
+    after = rows(engine, READ_COMPANIES)
+    assert len(after) == len(before) + 1
+    assert after[-1]["CAMT2D"] == decimal.Decimal("14.5000")
+    assert (after[-1]["CDATE"], after[-1]["CTIM"]) > (newest["CDATE"], newest["CTIM"])
+    assert [row["CAMT2D"] for row in after[:len(before)]] == [row["CAMT2D"] for row in before]
 
 
-def test_a_row_deleted_after_the_read_is_not_updated(engine):
-    assert insert(engine, clean()) == 1
-    # الصف زي ما رجع من السيرفر (بحالة الأحرف اللي بيستخدمها) — الشرط بيلاقيها
-    original = read_all(engine)[0]
-
-    with engine.begin() as connection:
-        connection.execute(text("DELETE FROM dbo.TBL_BROKERAGE_TEST"))
-
-    update_sql, update_params = screen_queries.brokerage_company_update(clean(), original)
-    with engine.begin() as connection:
-        assert connection.execute(text(update_sql), update_params).rowcount == 0
-
-
-def test_a_row_with_empty_columns_still_matches_itself(engine):
-    """NULL = NULL في شرط التعديل: سجل من غير مبالغ ولا تواريخ بيتعدل عادي."""
-    assert insert(engine, clean(nominal_usd="", nominal_egp="", market_usd="", market_egp="",
-                                price_date="", last_coupon_date="", coupon_net="",
-                                coupon_no="")) == 1
-    # الصف زي ما رجع من السيرفر (بحالة الأحرف اللي بيستخدمها) — الشرط بيلاقيها
-    original = read_all(engine)[0]
-
-    values = clean(coupon_net="9.5")
-    update_sql, update_params = screen_queries.brokerage_company_update(values, original)
-    with engine.begin() as connection:
-        assert connection.execute(text(update_sql), update_params).rowcount == 1
-
-    assert read_all(engine)[0]["CAMT"] == decimal.Decimal("9.5000")
+def test_the_write_count_is_zero_when_nothing_was_written(engine):
+    _sql, params = screen_queries.saved_company_insert(clean(), MOMENT, None, SAVED)
+    count_sql, count_params = screen_queries.saved_company_write_count(params, SAVED)
+    with engine.connect() as connection:
+        assert connection.execute(text(count_sql), count_params).scalar() == 0

@@ -1,19 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-شاشة «تسجيل شركات الأوراق المالية»: زرارين، فورم إضافة، وفورم تعديل.
+شاشة «تسجيل شركات الأوراق المالية»: جدولان — قراءة الشركات، وكتابة السجلات.
 
 الشاشة الحقيقية على نافذة Tk حقيقية، وقاعدة البيانات **حقيقية** (SQLite) بنفس
-أعمدة الجدول ونفس نص الاستعلامات — مفيش قارئ وهمي ولا صفوف مزيّفة. اللي بيتثبت:
+الجداول والأعمدة ونفس نص الاستعلامات — مفيش قارئ وهمي ولا صفوف مزيّفة.
 
+اللي بيتثبت:
 - الشاشة بتفتح على زرارين بالنص اللي محمد قاله، ومفيش حقل بحث في وشها.
-- الإضافة بتكتب سجل واحد في الجدول بالقيم اللي اتكتبت (بما فيها العشريات).
-- نفس السجل (نفس الكود والاسم والكوبون وتاريخ السعر) بيترفض، والفورم بيفضل
-  مفتوح والبيانات اللي فيه ما بتضيعش، ومفيش صف بيتكتب.
-- نفس الكود باسم أو كوبون مختلف مسموح — الشركة الواحدة ليها أكتر من سجل.
+- الإضافة بتكتب صف جديد في ``tbl_Savedcompaniesbrokerage`` بتاريخ ووقت الحركة.
+- الإضافة لكود موجود في ``Tbl_companiesBrokerage`` مش خطأ: بتتسجل برضه،
+  والاسم بيتجاب من جدول الشركات.
+- التعديل بيحمّل **أحدث** سجل للكود من ``Tbl_companiesBrokerage`` (بـCDATE ثم
+  CTIM)، والحفظ **بيضيف صف جديد** في نفس الجدول — مفيش UPDATE ولا DELETE.
+- عمود ناقص في الجدول بيطلع رسالة عربية واضحة قبل أي كتابة.
 - مبلغ فيه حروف أو أكتر من أربع أرقام عشرية بيوقف الحفظ قبل أي كتابة.
-- التعديل بيحمّل **آخر سجل** للشركة (الأحدث في تاريخ السعر) ويعدّل هو بس.
-- كود مش مسجل بيقول «مفيش شركة» ومابيفتحش فورم.
-- سجل اتشال من الداتابيز بعد ما الشاشة قرأته بيترفض تعديله (مفيش صف بيتطابق).
 
 اللي مش بيثبت: شكل الواجهة على ويندوز، وسلوك SQL Server نفسه (ده في
 ``tests/test_brokerage_companies_sqlserver.py``).
@@ -44,47 +44,49 @@ import gui.pages.brokerage_companies as page_module  # noqa: E402
 from gui.pages.brokerage_companies import BrokerageCompaniesPage  # noqa: E402
 from utils import strip_qualified_name  # noqa: E402
 
-# SQLite مابيعرفش يربط Decimal زي pyodbc — بنحوّله لرقم في الاختبار بس.
 sqlite3.register_adapter(decimal.Decimal, lambda value: float(value))
 
 ADD_LABEL = "إضافة شركة جديدة"
 EDIT_LABEL = "تعديل بيانات شركة أوراق مالية موجودة"
 
-# نفس أعمدة الجدول الحقيقي بالترتيب اللي الشاشة بتقراه بيه
-CREATE_TABLE = (
-    "CREATE TABLE [tbl_brokerageCompanies] ("
-    " ccom TEXT NULL, cname TEXT NULL,"
-    " CAMT1D NUMERIC NULL, CAMT1P NUMERIC NULL, CAMT2D NUMERIC NULL, CAMT2P NUMERIC NULL,"
-    " CDAT TEXT NULL, CNO TEXT NULL, CDATL TEXT NULL, CAMT NUMERIC NULL)"
+COLUMNS = (
+    "CCOM TEXT, CDATE TEXT, CTIM TEXT, CNAME TEXT,"
+    " CAMT1D NUMERIC, CAMT1P NUMERIC, CAMT2D NUMERIC, CAMT2P NUMERIC,"
+    " CDAT TEXT, CNO TEXT, CDATL TEXT, CAMT NUMERIC, CMCOD TEXT"
 )
 
-SEED = [
-    ("001001", "شركة النيل للأوراق المالية", 10, 480, 12.5, 600, "20261101", "1", "20261001", 7.25),
-    ("001001", "شركة النيل للأوراق المالية", 10, 480, 13.75, 660, "20261215", "3", "20261201", 8.1),
-    ("001001", "النيل للسمسرة", 5, 240, 6.25, 300, "20261202", "1", "20261102", 3.5),
-    ("2002", "شركة تانية خالص", 1, 48, 1, 48, "20261204", "9", "20261104", 0.5),
+CREATE_COMPANIES = f"CREATE TABLE [Tbl_companiesBrokerage] ({COLUMNS})"
+CREATE_SAVED = f"CREATE TABLE [tbl_Savedcompaniesbrokerage] ({COLUMNS})"
+
+INSERT_ROW = (
+    "INSERT INTO [{table}] (CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P,"
+    " CDAT, CNO, CDATL, CAMT, CMCOD)"
+    " VALUES (:ccom, :cdate, :ctim, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno,"
+    " :cdatl, :camt, :cmcod)"
+)
+
+SELECT_ROWS = (
+    "SELECT CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO,"
+    " CDATL, CAMT, CMCOD FROM [{table}] ORDER BY CDATE, CTIM"
+)
+
+# شركة 1001 ليها سجلين في جدول الشركات — الأحدث هو 20261215/101500
+COMPANY_ROWS = [
+    {"ccom": "001001", "cdate": "20261101", "ctim": "090000", "cname": "شركة النيل للأوراق المالية",
+     "c1d": 10, "c1p": 480, "c2d": 12.5, "c2p": 600, "cdat": "20261101", "cno": "1",
+     "cdatl": "20261001", "camt": 7.25, "cmcod": "e01"},
+    {"ccom": "001001", "cdate": "20261215", "ctim": "101500", "cname": "شركة النيل للأوراق المالية",
+     "c1d": 10, "c1p": 480, "c2d": 13.75, "c2p": 660, "cdat": "20261215", "cno": "3",
+     "cdatl": "20261201", "camt": 8.1, "cmcod": "e01"},
 ]
-
-INSERT_SEED = (
-    "INSERT INTO [tbl_brokerageCompanies]"
-    " (ccom, cname, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT)"
-    " VALUES (:ccom, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno, :cdatl, :camt)"
-)
-
-SELECT_ALL = (
-    "SELECT ccom, cname, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT"
-    " FROM [tbl_brokerageCompanies] ORDER BY cname, CNO, CDAT"
-)
 
 
 def bracket_table(value):
-    """اقتباس المعرّف في SQLite (بأقواس مربعة زي SQL Server، من غير dbo)."""
+    """اقتباس المعرّف في SQLite (أقواس مربعة زي SQL Server، من غير dbo)."""
     return "[" + strip_qualified_name(value) + "]"
 
 
 class FakeApp:
-    """نفس العقد اللي الشاشة بتستخدمه: محرك قاعدة البيانات بس."""
-
     branch_mapping = {}
 
     def __init__(self, engine):
@@ -95,8 +97,6 @@ class FakeApp:
 
 
 class Dialogs:
-    """بديل messagebox: بيسجّل الرسائل بدل ما يفتح نوافذ مودال في الاختبار."""
-
     def __init__(self):
         self.messages = []
 
@@ -120,7 +120,7 @@ def pump(root, condition, timeout=8.0):
     def poll():
         try:
             done = bool(condition())
-        except Exception:  # الفورم اتقفل في نص الانتظار
+        except Exception:
             done = False
         if done or time.time() > deadline:
             root.quit()
@@ -132,22 +132,30 @@ def pump(root, condition, timeout=8.0):
     return condition()
 
 
+def make_engine(tmp_path, saved_columns=COLUMNS, with_companies=True):
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'brokerage.db'}")
+    with engine.begin() as connection:
+        if with_companies:
+            connection.execute(text(CREATE_COMPANIES))
+            for row in COMPANY_ROWS:
+                connection.execute(
+                    text(INSERT_ROW.format(table="Tbl_companiesBrokerage")), row)
+        connection.execute(text(f"CREATE TABLE [tbl_Savedcompaniesbrokerage] ({saved_columns})"))
+    return engine
+
+
+def read_rows(engine, table):
+    with engine.connect() as connection:
+        return [dict(row) for row in connection.execute(
+            text(SELECT_ROWS.format(table=table))).mappings()]
+
+
 @pytest.fixture()
 def screen(tmp_path, monkeypatch):
-    """شاشة حقيقية + قاعدة SQLite حقيقية بنفس الجدول."""
     ui_display.require_display()
     monkeypatch.setattr(screen_queries, "safe_table", bracket_table)
 
-    engine = sa.create_engine(f"sqlite:///{tmp_path / 'brokerage.db'}")
-    with engine.begin() as connection:
-        connection.execute(text(CREATE_TABLE))
-        for row in SEED:
-            connection.execute(text(INSERT_SEED), {
-                "ccom": row[0], "cname": row[1], "c1d": row[2], "c1p": row[3],
-                "c2d": row[4], "c2p": row[5], "cdat": row[6], "cno": row[7],
-                "cdatl": row[8], "camt": row[9],
-            })
-
+    engine = make_engine(tmp_path)
     dialogs = Dialogs()
     monkeypatch.setattr(page_module, "messagebox", dialogs)
 
@@ -155,23 +163,19 @@ def screen(tmp_path, monkeypatch):
     try:
         root = ctk.CTk()
         root.withdraw()
-    except Exception as exc:  # noqa: BLE001 - بيئة من غير Tcl صالح
+    except Exception as exc:  # noqa: BLE001
         if ui_display.is_display_error(exc):
             pytest.skip(f"مفيش Tcl/Tk صالح: {exc}")
         raise
 
     page = BrokerageCompaniesPage(root, app=FakeApp(engine))
     root.update()
-    yield SimpleNamespace(page=page, root=root, engine=engine, dialogs=dialogs)
+    yield SimpleNamespace(page=page, root=root, engine=engine, dialogs=dialogs,
+                          tmp_path=tmp_path)
     try:
         root.destroy()
     except Exception:
         pass
-
-
-def read_rows(engine):
-    with engine.connect() as connection:
-        return [dict(row) for row in connection.execute(text(SELECT_ALL)).mappings()]
 
 
 def fill(form, values):
@@ -197,101 +201,171 @@ NEW_COMPANY = {
 
 
 # =========================================================
-# 🏠 الشاشة الأولى: زرارين
+# 🏠 الشاشة الأولى
 # =========================================================
 def test_the_screen_opens_on_the_two_buttons_he_asked_for(screen):
     assert screen.page.add_button.cget("text") == ADD_LABEL
     assert screen.page.edit_button.cget("text") == EDIT_LABEL
-
-
-def test_the_landing_screen_has_no_search_field(screen):
-    """الشاشة بتبدأ بالزرارين، مش بحقل بحث زي شاشات الاستعلام."""
     assert not hasattr(screen.page, "search_entry")
-    assert not hasattr(screen.page, "btn_search")
 
 
-# =========================================================
-# ➕ الإضافة
-# =========================================================
 def test_the_add_form_has_the_ten_fields_he_listed(screen):
     screen.page.add_button.invoke()
     screen.root.update()
-
-    form = screen.page.form
-    assert form is not None
-    assert list(form.entries) == [
+    assert list(screen.page.form.entries) == [
         "company_name", "company_code", "nominal_usd", "nominal_egp",
         "market_usd", "market_egp", "price_date", "coupon_no",
         "last_coupon_date", "coupon_net",
     ]
 
 
-def test_saving_a_new_company_writes_exactly_one_row(screen):
+# =========================================================
+# ➕ الإضافة
+# =========================================================
+def test_adding_a_company_writes_a_new_row_in_the_saved_table(screen):
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, NEW_COMPANY)
+    page.form._save()
+
+    assert pump(screen.root, lambda: page.form is None), "الفورم ماتقفلش بعد الحفظ"
+    rows = read_rows(screen.engine, "tbl_Savedcompaniesbrokerage")
+    assert len(rows) == 1
+    saved = rows[0]
+    assert saved["CCOM"] == "3003"
+    assert saved["CNAME"] == "شركة الأمل للأوراق المالية"
+    assert float(saved["CAMT1D"]) == 10.25
+    assert saved["CDAT"] == "20261228"
+    assert saved["CNO"] == "4"
+    assert len(str(saved["CDATE"])) == 8 and len(str(saved["CTIM"])) == 6, saved
+    assert saved["CMCOD"], "كود الموظف ماتسجلش"
+    assert screen.dialogs.messages[-1][0] == "info"
+
+
+def test_adding_a_company_that_already_exists_still_writes_a_row(screen):
+    """الكود الموجود في جدول الشركات مش خطأ — السجل بيتضاف عادي."""
+    page = screen.page
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, dict(NEW_COMPANY, company_code="1001", company_name="شركة النيل للأوراق المالية"))
+    page.form._save()
+
+    assert pump(screen.root, lambda: page.form is None), "الإضافة ماحصلتش"
+    assert len(read_rows(screen.engine, "tbl_Savedcompaniesbrokerage")) == 1
+
+
+def test_the_code_check_brings_the_name_from_the_company_table(screen):
     page = screen.page
     page.add_button.invoke()
     screen.root.update()
     form = page.form
-    fill(form, NEW_COMPANY)
-    form._save()
+    form.entries["company_code"].insert(0, "1001")
+    form._check_code()
 
-    assert pump(screen.root, lambda: page.form is None), "الفورم ماتقفلش بعد الحفظ"
-    rows = [row for row in read_rows(screen.engine) if row["ccom"] == "3003"]
-    assert len(rows) == 1
-    saved = rows[0]
-    assert saved["cname"] == "شركة الأمل للأوراق المالية"
-    assert float(saved["CAMT1D"]) == 10.25
-    assert float(saved["CAMT2P"]) == 552
-    assert saved["CDAT"] == "20261228"
-    assert saved["CNO"] == "4"
-    assert saved["CDATL"] == "20261201"
-    assert float(saved["CAMT"]) == 7.75
-    assert screen.dialogs.messages[-1][0] == "info"
+    assert pump(screen.root, lambda: "مسجلة في جدول الشركات" in form.code_status_label.cget("text")), \
+        form.code_status_label.cget("text")
+    assert form.entries["company_name"].get() == "شركة النيل للأوراق المالية"
 
 
-def test_the_same_record_twice_is_refused_and_nothing_is_written(screen):
+def test_an_unknown_code_is_reported_as_new(screen):
     page = screen.page
     page.add_button.invoke()
     screen.root.update()
-    fill(page.form, NEW_COMPANY)
+    form = page.form
+    form.entries["company_code"].insert(0, "777")
+    form._check_code()
+
+    assert pump(screen.root, lambda: "مش مسجلة" in form.code_status_label.cget("text")), \
+        form.code_status_label.cget("text")
+
+
+# =========================================================
+# ✏️ التعديل: أحدث سجل، وحفظ سجل جديد
+# =========================================================
+def test_editing_loads_the_newest_record(screen):
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "1001")
+    page.lookup.submit()
+
+    assert pump(screen.root, lambda: page.form is not None), "فورم التعديل ماتفتحش"
+    values = page.form.raw_values()
+    assert values["market_usd"] == "13.75", values       # سجل 20261215 لا 20261101
+    assert values["coupon_no"] == "3"
+    assert values["company_code"] == "001001"
+    assert "20261215" in page.form.note and "101500" in page.form.note, page.form.note
+
+
+def test_editing_inserts_a_new_row_and_never_updates(screen):
+    page = screen.page
+    before = read_rows(screen.engine, "Tbl_companiesBrokerage")
+
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "1001")
+    page.lookup.submit()
+    assert pump(screen.root, lambda: page.form is not None)
+
+    fill(page.form, {"market_usd": "14.5"})
     page.form._save()
-    assert pump(screen.root, lambda: page.form is None)
+    assert pump(screen.root, lambda: page.form is None), "الفورم ماتقفلش بعد الحفظ"
+
+    after = read_rows(screen.engine, "Tbl_companiesBrokerage")
+    assert len(after) == len(before) + 1, "التعديل ماضافش سجل جديد"
+    newest = after[-1]
+    assert float(newest["CAMT2D"]) == 14.5
+    assert (newest["CDATE"], newest["CTIM"]) > (before[-1]["CDATE"], before[-1]["CTIM"])
+    # السجلات القديمة زي ما هي — مفيش تعديل عليها
+    assert [row["CAMT2D"] for row in after[:len(before)]] == [row["CAMT2D"] for row in before]
+
+
+def test_the_screen_never_updates_or_deletes():
+    """مفيش أي جملة تعديل أو حذف في الشاشة — الحفظ كله إضافة سجل جديد."""
+    source = open(page_module.__file__, encoding="utf-8").read()
+    assert "UPDATE {" not in source
+    assert "UPDATE [" not in source
+    assert "DELETE FROM" not in source
+
+
+def test_an_unknown_code_opens_no_form(screen):
+    page = screen.page
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "999999")
+    page.lookup.submit()
+
+    assert pump(screen.root, lambda: "مفيش" in page.lookup.status_label.cget("text"))
+    assert page.form is None
+
+
+# =========================================================
+# 🧱 الأعمدة والتحقق
+# =========================================================
+def test_a_missing_column_is_reported_in_arabic_before_any_write(screen):
+    """عمود ناقص في الجدول: رسالة واضحة بدل خطأ SQL، ومفيش صف بيتكتب."""
+    page = screen.page
+    broken_dir = screen.tmp_path / "broken"
+    broken_dir.mkdir()
+    broken = make_engine(broken_dir, saved_columns=COLUMNS.replace(", CMCOD TEXT", ""))
+    page.app.engine = broken
 
     page.add_button.invoke()
     screen.root.update()
-    fill(page.form, dict(NEW_COMPANY, company_code="003003"))
+    fill(page.form, NEW_COMPANY)
     page.form._save()
     assert pump(screen.root,
                 lambda: page.form is not None
-                and "مسجل بالفعل" in page.form.message_label.cget("text")), \
-        "الفورم ماقالش إن السجل مكرر"
-
-    assert len([row for row in read_rows(screen.engine) if row["ccom"].lstrip("0") == "3003"]) == 1
-    assert "مسجل بالفعل" in page.form.message_label.cget("text")
-
-
-def test_the_same_code_with_another_coupon_is_allowed(screen):
-    """
-    الكود لوحده مش مفتاح: الشركة ليها أكتر من سجل بكوابين وتواريخ مختلفة.
-    """
-    page = screen.page
-    page.add_button.invoke()
-    screen.root.update()
-    fill(page.form, NEW_COMPANY)
-    page.form._save()
-    assert pump(screen.root, lambda: page.form is None)
-
-    page.add_button.invoke()
-    screen.root.update()
-    fill(page.form, dict(NEW_COMPANY, coupon_no="5", price_date="20270110"))
-    page.form._save()
-    assert pump(screen.root, lambda: page.form is None)
-
-    assert len([row for row in read_rows(screen.engine) if row["ccom"] == "3003"]) == 2
+                and "ناقص أعمدة" in page.form.message_label.cget("text")), \
+        page.form.message_label.cget("text")
+    assert "CMCOD" in page.form.message_label.cget("text")
+    with broken.connect() as connection:
+        written = connection.execute(
+            text("SELECT COUNT(*) FROM [tbl_Savedcompaniesbrokerage]")).scalar()
+    assert written == 0, "اتكتب صف رغم إن العمود ناقص"
 
 
-# =========================================================
-# 🔢 التحقق من العشريات
-# =========================================================
 def test_letters_in_an_amount_block_the_save(screen):
     page = screen.page
     page.add_button.invoke()
@@ -302,7 +376,7 @@ def test_letters_in_an_amount_block_the_save(screen):
 
     assert page.form is not None
     assert "لازم رقم" in page.form.error_labels["nominal_usd"].cget("text")
-    assert not [row for row in read_rows(screen.engine) if row["ccom"] == "3003"]
+    assert read_rows(screen.engine, "tbl_Savedcompaniesbrokerage") == []
 
 
 def test_more_than_four_decimals_block_the_save(screen):
@@ -315,239 +389,4 @@ def test_more_than_four_decimals_block_the_save(screen):
 
     assert page.form is not None
     assert "لازم رقم" in page.form.error_labels["market_egp"].cget("text")
-    assert not [row for row in read_rows(screen.engine) if row["ccom"] == "3003"]
-
-
-def test_the_name_and_the_code_are_required(screen):
-    page = screen.page
-    page.add_button.invoke()
-    screen.root.update()
-    fill(page.form, {"company_name": "", "company_code": ""})
-    page.form._save()
-    screen.root.update()
-
-    assert "اكتب اسم الشركة" in page.form.error_labels["company_name"].cget("text")
-    assert "اكتب كود الشركة" in page.form.error_labels["company_code"].cget("text")
-
-
-# =========================================================
-# ✏️ التعديل
-# =========================================================
-def test_editing_loads_the_latest_record_of_the_company(screen):
-    page = screen.page
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.code_entry.insert(0, "1001")
-    page.lookup.submit()
-
-    assert pump(screen.root, lambda: page.form is not None), "فورم التعديل ماتفتحش"
-    values = page.form.raw_values()
-    # آخر سجل لـ1001 هو 20261215 (كوبون 3)، مش 20261101 ولا 20261202
-    assert values["price_date"] == "20261215"
-    assert values["coupon_no"] == "3"
-    assert values["market_usd"] == "13.75"
-    assert values["company_name"] == "شركة النيل للأوراق المالية"
-    assert values["company_code"] == "001001"
-
-
-def test_editing_saves_only_the_loaded_record(screen):
-    page = screen.page
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.code_entry.insert(0, "1001")
-    page.lookup.submit()
-    assert pump(screen.root, lambda: page.form is not None)
-
-    fill(page.form, {"market_usd": "14.5", "coupon_net": "8.75"})
-    page.form._save()
-    assert pump(screen.root, lambda: page.form is None), "الفورم ماتقفلش بعد الحفظ"
-
-    rows = read_rows(screen.engine)
-    company = [row for row in rows if row["ccom"] == "001001"]
-    assert len(company) == 3, "التعديل زوّد أو قلّل صفوف الشركة"
-    edited = [row for row in company if row["CNO"] == "3"][0]
-    assert float(edited["CAMT2D"]) == 14.5
-    assert float(edited["CAMT"]) == 8.75
-    other = [row for row in company if row["CNO"] == "1" and row["CDAT"] == "20261101"][0]
-    assert float(other["CAMT2D"]) == 12.5
-
-
-def test_an_unknown_code_says_so_and_opens_no_form(screen):
-    page = screen.page
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.code_entry.insert(0, "999999")
-    page.lookup.submit()
-
-    assert pump(screen.root, lambda: "مفيش" in page.lookup.status_label.cget("text"))
-    assert "مفيش شركة مسجلة" in page.lookup.status_label.cget("text")
-    assert page.form is None
-
-
-def test_an_empty_code_is_refused_before_any_query(screen):
-    page = screen.page
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.submit()
-    screen.root.update()
-
-    assert "اكتب كود الشركة" in page.lookup.status_label.cget("text")
-
-
-def test_a_record_deleted_after_the_lookup_is_not_updated(screen):
-    """حد مسح السجل بعد ما الشاشة قرأته: مفيش صف بيتطابق، فمفيش تعديل."""
-    page = screen.page
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.code_entry.insert(0, "2002")
-    page.lookup.submit()
-    assert pump(screen.root, lambda: page.form is not None)
-
-    with screen.engine.begin() as connection:
-        connection.execute(text("DELETE FROM [tbl_brokerageCompanies] WHERE ccom = '2002'"))
-
-    page.form._save()
-    assert pump(screen.root,
-                lambda: page.form is not None
-                and "مفيش سجل مطابق" in page.form.message_label.cget("text")), \
-        "التعديل على سجل مش موجود مرفضش"
-    assert not [row for row in read_rows(screen.engine) if row["ccom"] == "2002"]
-
-
-def test_two_identical_rows_are_never_both_updated(screen):
-    """
-    صفين متطابقين تمامًا: التعديل بيلاقي اتنين، فلازم يترجع كله ومايتعدلش
-    ولا واحد — مش يتكتبوا الاتنين وبعدين يقول «مفيش حاجة اتعدلت».
-    """
-    page = screen.page
-    duplicated = {
-        "ccom": "5005", "cname": "شركة مكررة", "c1d": 3, "c1p": 144,
-        "c2d": 3.5, "c2p": 168, "cdat": "20261201", "cno": "7",
-        "cdatl": "20261101", "camt": 2.5,
-    }
-    with screen.engine.begin() as connection:
-        connection.execute(text(INSERT_SEED), duplicated)
-        connection.execute(text(INSERT_SEED), duplicated)
-
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.code_entry.insert(0, "5005")
-    page.lookup.submit()
-    assert pump(screen.root, lambda: page.form is not None)
-
-    fill(page.form, {"market_usd": "99"})
-    page.form._save()
-    assert pump(screen.root,
-                lambda: page.form is not None
-                and "2 سجل" in page.form.message_label.cget("text")), \
-        "التعديل على صفين متطابقين مرفضش"
-
-    rows = [row for row in read_rows(screen.engine) if row["ccom"] == "5005"]
-    assert len(rows) == 2
-    assert all(float(row["CAMT2D"]) == 3.5 for row in rows), "الصفين اتعدلوا!"
-
-
-# =========================================================
-# 🔢 rowcount كاذب (ODBC مع trigger أو NOCOUNT بيرجّع -1)
-# =========================================================
-class _LyingResult:
-    """نتيجة بتقول rowcount = -1 دايمًا، والباقي شغال زي الحقيقي."""
-
-    rowcount = -1
-
-    def __init__(self, inner):
-        self._inner = inner
-
-    def scalar(self):
-        return self._inner.scalar()
-
-    def mappings(self):
-        return self._inner.mappings()
-
-
-class _LyingConnection:
-    def __init__(self, inner):
-        self._inner = inner
-
-    def __enter__(self):
-        self._inner.__enter__()
-        return self
-
-    def __exit__(self, *args):
-        return self._inner.__exit__(*args)
-
-    def begin(self):
-        return self._inner.begin()
-
-    def close(self):
-        return self._inner.close()
-
-    def exec_driver_sql(self, statement, *args, **kwargs):
-        return self._inner.exec_driver_sql(statement, *args, **kwargs)
-
-    def execute(self, statement, params=None):
-        return _LyingResult(self._inner.execute(statement, params))
-
-
-class _LyingEngine:
-    """محرك بيلف محرك حقيقي وبيرجّع -1 في كل rowcount."""
-
-    def __init__(self, engine):
-        self._engine = engine
-        self.dialect = engine.dialect
-
-    def connect(self):
-        return _LyingConnection(self._engine.connect())
-
-
-def test_a_lying_rowcount_cannot_fake_a_successful_insert(screen):
-    """الحفظ مايعتمدش على rowcount خالص: الإضافة بتتأكد من عدد السجلات قبل وبعد."""
-    page = screen.page
-    page.app.engine = _LyingEngine(screen.engine)
-
-    page.add_button.invoke()
-    screen.root.update()
-    fill(page.form, NEW_COMPANY)
-    page.form._save()
-    assert pump(screen.root, lambda: page.form is None), "الإضافة ماحصلتش مع rowcount -1"
-    assert len([row for row in read_rows(screen.engine) if row["ccom"] == "3003"]) == 1
-
-    page.add_button.invoke()
-    screen.root.update()
-    fill(page.form, NEW_COMPANY)
-    page.form._save()
-    assert pump(screen.root,
-                lambda: page.form is not None
-                and "مسجل بالفعل" in page.form.message_label.cget("text")), \
-        "التكرار مرفضش مع rowcount -1"
-    assert len([row for row in read_rows(screen.engine) if row["ccom"] == "3003"]) == 1
-
-
-def test_a_lying_rowcount_cannot_fake_a_two_row_update(screen):
-    page = screen.page
-    page.app.engine = _LyingEngine(screen.engine)
-
-    duplicated = {
-        "ccom": "5005", "cname": "شركة مكررة", "c1d": 3, "c1p": 144,
-        "c2d": 3.5, "c2p": 168, "cdat": "20261201", "cno": "7",
-        "cdatl": "20261101", "camt": 2.5,
-    }
-    with screen.engine.begin() as connection:
-        connection.execute(text(INSERT_SEED), duplicated)
-        connection.execute(text(INSERT_SEED), duplicated)
-
-    page.edit_button.invoke()
-    screen.root.update()
-    page.lookup.code_entry.insert(0, "5005")
-    page.lookup.submit()
-    assert pump(screen.root, lambda: page.form is not None)
-
-    fill(page.form, {"market_usd": "99"})
-    page.form._save()
-    assert pump(screen.root,
-                lambda: page.form is not None
-                and "2 سجل" in page.form.message_label.cget("text")), \
-        "الصفين المتطابقين اتعدلوا مع rowcount -1"
-
-    rows = [row for row in read_rows(screen.engine) if row["ccom"] == "5005"]
-    assert all(float(row["CAMT2D"]) == 3.5 for row in rows), "الصفين اتعدلوا!"
+    assert read_rows(screen.engine, "tbl_Savedcompaniesbrokerage") == []

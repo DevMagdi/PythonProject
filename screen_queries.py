@@ -293,52 +293,30 @@ def load_returned_cheques(read_sql, branch_code, cust_no, clean_name=None):
     return fetched_name, cheques
 
 
-# اسم جدول شاشة «تسجيل شركات الأوراق المالية» — في مكان واحد، والاسم زي ما
-# العميل كتبه بالظبط. أي خلاف في الاسم بيتصلّح من السطر ده لوحده.
-BROKERAGE_COMPANIES_TABLE = "tbl_brokerageCompanies"
+# =========================================================
+# 🏢 شركات الأوراق المالية — جدولان: شركات البنك (قراءة) وسجلاتنا (كتابة)
+# =========================================================
+# الأسماء زي ما محمد كتبها بالحرف:
+#   Tbl_companiesBrokerage      — جدول الشركات عند البنك. **قراءة بس**: بنسأله
+#                                 إذا كان الكود مسجل، وبناخد منه الاسم. مفيش
+#                                 كتابة فيه من الشاشة دي خالص.
+#   tbl_Savedcompaniesbrokerage — سجلات الشاشة. كل حفظ **بيضيف صف جديد**،
+#                                 ومفيش UPDATE ولا DELETE: التاريخ بيتحفظ.
+COMPANIES_BROKERAGE_TABLE = "Tbl_companiesBrokerage"
+SAVED_COMPANIES_TABLE = "tbl_Savedcompaniesbrokerage"
 
-# الأعمدة اللي شاشة شركات الأوراق المالية بتعرضها، بترتيب عرضها. الاستعلام
-# بيختار الأعمدة دي بس — مفيش SELECT *، والسكربت اللي في deploy/sql بيحطها
-# INCLUDE في الفهرس، فالقراءة تبقى من الفهرس نفسه.
-BROKERAGE_COMPANY_COLUMNS = (
-    "cname", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P", "CDAT", "CNO", "CDATL", "CAMT",
+COMPANIES_BROKERAGE_COLUMNS = {"code": "CCOM", "name": "CNAME"}
+
+# كل أعمدة جدول السجلات، بنفس ترتيب الكتابة
+SAVED_COMPANY_COLUMNS = (
+    "CCOM", "CDATE", "CTIM", "CNAME", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P",
+    "CDAT", "CNO", "CDATL", "CAMT", "CMCOD",
 )
 
-
-def brokerage_company_rows(company_code):
-    """
-    كل سجلات شركة أوراق مالية بكودها.
-
-    الكود (ccom) مش فريد: الشركة الواحدة ليها أكتر من سجل بأسماء مختلفة، فالفلترة
-    على الكود لوحده وكل الصفوف بترجع — مفيش TOP 1 ومفيش اختيار صف واحد.
-
-    الكود بيتطابق بكل أشكاله المتخزنة زي أرقام العملاء والفروع في نفس الداتابيز
-    (1001 و001001 و0001001 نفس الشركة)، والاحتمالات كلها باراميترات مربوطة مش
-    محطوطة في نص الاستعلام. الترتيب بأعمدة معروضة عشان الصفوف تطلع بنفس الترتيب
-    كل مرة.
-
-    بيرجع (sql, params).
-    """
-    sql = f"""
-        SELECT {", ".join(BROKERAGE_COMPANY_COLUMNS)}
-        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-        WHERE ccom IN (:company_0, :company_1, :company_2, :company_3)
-        ORDER BY cname, CNO, CDAT
-    """
-    params = _variant_params(
-        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
-    return sql, params
-
-
-# =========================================================
-# ✍️ تسجيل/تعديل شركة أوراق مالية — نفس الجدول ونفس الأعمدة
-# =========================================================
-# الحقول اللي في الفورم بترتيب محمد، وكل واحد قدامه عموده في الجدول.
-# مفيش عمود مخترع: كل عمود هنا هو اللي الشاشة بتقراه فعلاً في
-# ``BROKERAGE_COMPANY_COLUMNS`` فوق، فالكتابة والقراءة على نفس الأعمدة.
+# الحقول اللي في الفورم بترتيب محمد، وكل واحد قدامه عموده في الجدول
 BROKERAGE_FORM_FIELDS = (
-    ("company_name", "cname"),
-    ("company_code", "ccom"),
+    ("company_name", "CNAME"),
+    ("company_code", "CCOM"),
     ("nominal_usd", "CAMT1D"),
     ("nominal_egp", "CAMT1P"),
     ("market_usd", "CAMT2D"),
@@ -350,7 +328,7 @@ BROKERAGE_FORM_FIELDS = (
 )
 
 # المبالغ والتواريخ: كل نوع له تحقق واحد. الحقل الاختياري اللي فاضي بيتخزن
-# NULL — الجدول أصلاً فيه صفوف ناقصة، والفورم مش بيفترض قيمة مكانش قالها.
+# NULL — الفورم مش بيفترض قيمة مكانش قالها.
 BROKERAGE_AMOUNT_FIELDS = (
     "nominal_usd", "nominal_egp", "market_usd", "market_egp", "coupon_net",
 )
@@ -376,7 +354,7 @@ def brokerage_parse_amount(value):
     مبلغ من نص المستخدم → ``Decimal``، أو None لو النص مش رقم.
 
     بيقبل الأرقام العربية الهندية وفاصلة الآلاف، ويرفض السالب والحروف
-    وأكتر من ``BROKERAGE_MAX_DECIMALS`` رقم عشري (السيرفر كان هيدوّرها بصمت).
+    وأكتر من ``BROKERAGE_MAX_DECIMALS`` رقم عشري.
     """
     text = _english_digits(value).replace(",", "").replace(" ", "")
     if not text or not _AMOUNT_PATTERN.fullmatch(text):
@@ -386,7 +364,7 @@ def brokerage_parse_amount(value):
 
 def brokerage_parse_date(value):
     """
-    تاريخ من نص المستخدم → ``YYYYMMDD`` زي ما الجدول بيخزنه، أو None.
+    تاريخ من نص المستخدم → ``YYYYMMDD`` زي ما الجداول بتخزنه، أو None.
 
     بيقبل 20261231 و2026-12-31 و2026/12/31 و31/12/2026 و31-12-2026، ويرفض
     أي تاريخ مش موجود (20260231 مثلاً) قبل ما يوصل للسيرفر.
@@ -411,9 +389,8 @@ def brokerage_company_clean(values):
     """
     تنضيف وتحقق قيم الفورم → ``(قيم جاهزة للحفظ، أخطاء لكل حقل)``.
 
-    اسم الشركة وكودها مطلوبين (بيهم بيتسجل السجل)، والباقي اختياري: الفاضي
-    بيتخزن NULL، والمكتوب بيتحقق منه. رسائل الخطأ عربية ومكتوبة للحقل نفسه
-    عشان الشاشة تحطها تحت الخانة اللي غلط.
+    اسم الشركة وكودها مطلوبين، والباقي اختياري: الفاضي بيتخزن NULL،
+    والمكتوب بيتحقق منه. رسائل الخطأ عربية وبتتحط تحت الخانة نفسها.
     """
     values = dict(values or {})
     clean = {}
@@ -457,222 +434,141 @@ def brokerage_company_clean(values):
     return clean, errors
 
 
-# سجلات الشركة كاملة للتعديل: نفس أعمدة العرض + الكود (ccom)، لأن الفورم
-# بيعرض الكود ويحفظه، والتعديل بيطابق السجل بكوده.
-BROKERAGE_COMPANY_RECORD_COLUMNS = ("ccom",) + BROKERAGE_COMPANY_COLUMNS
-
-
-def brokerage_company_records(company_code):
+def saved_company_missing_columns(present_names):
     """
-    سجلات شركة أوراق مالية كاملة (بالكود) — لشاشة التعديل.
+    الأعمدة المطلوبة اللي مش موجودة في الجدول، من أسماء الأعمدة الحقيقية.
 
-    نفس فلترة ``brokerage_company_rows`` بالظبط (الكود بكل أشكاله المتخزنة،
-    وكل صفوف الشركة بترجع)، بس الكود نفسه مع الأعمدة عشان الفورم يفتح على
-    السجل بكوده ويحفظه. الترتيب نفسه، والاختيار بين الصفوف بيحصل في
-    ``brokerage_latest_row``.
-
-    بيرجع (sql, params).
+    الشاشة بتقرا أسماء الأعمدة من metadata قاعدة البيانات (على SQL Server من
+    ``sys.columns``) وبتنادي الدالة دي قبل أي كتابة، فلو عمود ناقص بيطلع
+    رسالة عربية واضحة بدل خطأ SQL.
     """
-    sql = f"""
-        SELECT {", ".join(BROKERAGE_COMPANY_RECORD_COLUMNS)}
-        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-        WHERE ccom IN (:company_0, :company_1, :company_2, :company_3)
-        ORDER BY cname, CNO, CDAT
-    """
-    params = _variant_params(
-        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS)
-    return sql, params
+    present = {str(name).strip().lower() for name in (present_names or ())}
+    return [column for column in SAVED_COMPANY_COLUMNS if column.lower() not in present]
 
 
-# تعريف التكرار: نفس الشركة (الكود بأي شكل + الاسم) **ونفس رقم الكوبون**،
-# ولو تاريخ السعر مكتوب لازم يتطابق كمان. الكوبون شرط: لو مفيش كوبون ولا
-# تاريخ، السجلين مش ممكن يتفرّقوا، فمنع التاني كان هيمنع سجل مشروع.
-BROKERAGE_DUPLICATE_PARTS = (
-    "ccom IN (:code_0, :code_1, :code_2, :code_3)",
-    "cname = :company_name",
-    ":coupon_no IS NOT NULL",
-    "CNO = :coupon_no",
-    "(:price_date IS NULL OR CDAT = :price_date)",
-)
-
-# تعريف «نفس السجل» بعد الكتابة (كود + اسم + كوبون + تاريخ السعر، والـNULL
-# بيتطابق مع NULL) — بيتقرا بيه السجل بعد الحفظ للتأكيد.
-BROKERAGE_IDENTITY_PARTS = (
-    "ccom IN (:code_0, :code_1, :code_2, :code_3)",
-    "cname = :company_name",
-    "(CNO = :coupon_no OR (CNO IS NULL AND :coupon_no IS NULL))",
-    "(CDAT = :price_date OR (CDAT IS NULL AND :price_date IS NULL))",
-)
-
-
-def _brokerage_code_params(values):
+def _company_code_params(company_code):
     """باراميترات الكود بكل أشكاله المتخزنة (1001 و001001 و0001001)."""
     return _variant_params(
-        "code", statement_balance.client_number_variants(values.get("company_code")),
+        "company", statement_balance.client_number_variants(company_code),
         COMPANY_CODE_SLOTS)
 
 
-# مطابقة السجل الأصلي بكل أعمده العشرة، والـNULL بيتطابق مع NULL.
-# مكتوبة بالحرف (مش مولّدة) عشان حارس حقن SQL يشوف إنها ثوابت.
-BROKERAGE_ROW_MATCH_PARTS = (
-    "(cname = :orig_company_name OR (cname IS NULL AND :orig_company_name IS NULL))",
-    "(ccom = :orig_company_code OR (ccom IS NULL AND :orig_company_code IS NULL))",
-    "(CAMT1D = :orig_nominal_usd OR (CAMT1D IS NULL AND :orig_nominal_usd IS NULL))",
-    "(CAMT1P = :orig_nominal_egp OR (CAMT1P IS NULL AND :orig_nominal_egp IS NULL))",
-    "(CAMT2D = :orig_market_usd OR (CAMT2D IS NULL AND :orig_market_usd IS NULL))",
-    "(CAMT2P = :orig_market_egp OR (CAMT2P IS NULL AND :orig_market_egp IS NULL))",
-    "(CDAT = :orig_price_date OR (CDAT IS NULL AND :orig_price_date IS NULL))",
-    "(CNO = :orig_coupon_no OR (CNO IS NULL AND :orig_coupon_no IS NULL))",
-    "(CDATL = :orig_last_coupon_date OR (CDATL IS NULL AND :orig_last_coupon_date IS NULL))",
-    "(CAMT = :orig_coupon_net OR (CAMT IS NULL AND :orig_coupon_net IS NULL))",
-)
-
-
-def _amount_key(value):
-    """مفتاح مقارنة للمبلغ: Decimal مطبّع، أو None."""
-    if value is None or value == "":
-        return None
-    try:
-        return decimal.Decimal(str(value)).normalize()
-    except (decimal.InvalidOperation, ValueError):
-        return None
-
-
-def brokerage_values_match(values, original):
+def company_code_exists(company_code):
     """
-    القيم اللي هتتحفظ هي هي اللي اتقرت من الجدول؟
+    الشركة مسجلة في جدول البنك ``Tbl_companiesBrokerage``؟
 
-    بتتستخدم بعد الحفظ: لو الموظف ما غيّرش حاجة، السجل الأصلي لازم يفضل
-    موجود زي ما هو (حفظ من غير تغيير مش فشل). ولو غيّر، لازم نسخته القديمة
-    تختفي — ده التأكيد إن التعديل نزل فعلًا.
+    قراءة بس. بيرجع (sql, params).
     """
-    for field, column in BROKERAGE_FORM_FIELDS:
-        left = values.get(field)
-        right = brokerage_row_value(original, column)
-        if field in BROKERAGE_AMOUNT_FIELDS:
-            if _amount_key(left) != _amount_key(right):
-                return False
-        elif field in BROKERAGE_DATE_FIELDS:
-            if securities_day_key(left) != securities_day_key(right):
-                return False
-        elif _text(left) != _text(right):
-            return False
-    return True
-
-
-def brokerage_company_row_count(original):
-    """
-    عدد الصفوف المطابقة للسجل الأصلي بكل أعمدته العشرة (NULL = NULL).
-
-    بيرجع (sql, params).
-    """
-    match = " AND ".join(BROKERAGE_ROW_MATCH_PARTS)
     sql = f"""
         SELECT COUNT(*) AS matches
-        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-        WHERE {match}
+        FROM {safe_table(COMPANIES_BROKERAGE_TABLE)}
+        WHERE CCOM IN (:company_0, :company_1, :company_2, :company_3)
     """
-    return sql, _brokerage_original_params(original)
+    return sql, _company_code_params(company_code)
 
 
-def brokerage_company_insert(values):
-    """
-    إضافة شركة جديدة — إدخال واحد، والتكرار محسوم جوه نفس الجملة.
-
-    ``WHERE NOT EXISTS`` جوه جملة الإدخال نفسها: الفحص والإدخال بيحصلوا في
-    خطوة واحدة على السيرفر، فمستخدمين الاتنين بيضغطوا حفظ في نفس اللحظة
-    مايقدروش يسجلوا نفس السجل مرتين. ``rowcount`` صفر = مكرر.
-
-    بيرجع (sql, params).
-    """
-    columns = [column for _field, column in BROKERAGE_FORM_FIELDS]
-    placeholders = [f":{field}" for field, _column in BROKERAGE_FORM_FIELDS]
-    duplicate = " AND ".join(BROKERAGE_DUPLICATE_PARTS)
+def company_name_rows(company_code):
+    """اسم الشركة من جدول البنك بكودها (قراءة بس). بيرجع (sql, params)."""
     sql = f"""
-        INSERT INTO {safe_table(BROKERAGE_COMPANIES_TABLE)}
-            ({", ".join(columns)})
-        SELECT {", ".join(placeholders)}
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-            WHERE {duplicate}
+        SELECT CCOM, CNAME
+        FROM {safe_table(COMPANIES_BROKERAGE_TABLE)}
+        WHERE CCOM IN (:company_0, :company_1, :company_2, :company_3)
+        ORDER BY CNAME
+    """
+    return sql, _company_code_params(company_code)
+
+
+def _brokerage_table(table):
+    """
+    اسم الجدول لازم يكون واحد من الجدولين المعروفين.
+
+    الكتابة والقراءة بياخدوا اسم الجدول من الشاشة (جدول السجلات للإضافة،
+    وجدول الشركات للتعديل)، والتحقق هنا بيمنع أي اسم تاني من الوصول لـSQL.
+    """
+    if table not in (COMPANIES_BROKERAGE_TABLE, SAVED_COMPANIES_TABLE):
+        raise ValueError(f"جدول غير معروف في شاشة الشركات: {table}")
+    return table
+
+
+def company_records(table, company_code):
+    """
+    سجلات الشركة من الجدول المطلوب، الأحدث الأول.
+
+    الترتيب بتاريخ الحركة (CDATE) وبعده وقت الحركة (CTIM) — نفس ترتيب
+    «الأحدث» اللي الشاشة بتختار بيه. بيرجع (sql, params).
+    """
+    columns = ", ".join(SAVED_COMPANY_COLUMNS)
+    sql = f"""
+        SELECT {columns}
+        FROM {safe_table(_brokerage_table(table))}
+        WHERE CCOM IN (:company_0, :company_1, :company_2, :company_3)
+        ORDER BY CDATE DESC, CTIM DESC
+    """
+    return sql, _company_code_params(company_code)
+
+
+def saved_company_newest(rows):
+    """
+    أحدث سجل من صفوف الشركة: الأكبر في (CDATE, CTIM).
+
+    التاريخ والوقت متخزنين 8 و6 أرقام (زي شاشة الحركة)، فمقارنتهم كنص هي
+    نفس مقارنة التاريخ والوقت. الصف اللي مالوش تاريخ بيتحسب الأقدم.
+    بيرجع dict أو None.
+    """
+    rows = list(rows or [])
+    if not rows:
+        return None
+
+    def key(row):
+        return (
+            securities_day_key(brokerage_row_value(row, "CDATE")),
+            _plain_code(brokerage_row_value(row, "CTIM")),
         )
+
+    return max(rows, key=key)
+
+
+def saved_company_insert(values, moment, user_code=None, table=None):
     """
-    params = dict(values)
-    params.update(_brokerage_code_params(values))
-    return sql, params
+    حفظ سجل شركة: **إضافة صف جديد** في الجدول المطلوب.
 
-
-def brokerage_company_record_count(values):
-    """
-    عدد السجلات اللي بتطابق قيم الفورم بالظبط (كود + اسم + كوبون + تاريخ السعر).
-
-    بعد الحفظ الشاشة بتقرا الرقم ده: أكبر من صفر معناها إن السجل اللي المفروض
-    اتكتب موجود فعلًا في الجدول — تأكيد حقيقي مش مجرد ``rowcount``.
+    مفيش UPDATE ومفيش DELETE: كل حفظ بيسجل سجل جديد بتاريخ ووقت الحركة،
+    والأحدث هو اللي بيظهر في التعديل. التاريخ والوقت بنفس صيغة شاشة الحركة
+    (``%Y%m%d`` و``%H%M%S``)، وكود الموظف من هوية البرنامج أو NULL.
 
     بيرجع (sql, params).
     """
-    identity = " AND ".join(BROKERAGE_IDENTITY_PARTS)
+    columns = ", ".join(SAVED_COMPANY_COLUMNS)
+    placeholders = ", ".join(f":{column}" for column in SAVED_COMPANY_COLUMNS)
+    sql = f"""
+        INSERT INTO {safe_table(_brokerage_table(table))}
+            ({columns})
+        VALUES ({placeholders})
+    """
+    params = {column: values.get(field) for field, column in BROKERAGE_FORM_FIELDS}
+    params["CDATE"] = moment.strftime("%Y%m%d")
+    params["CTIM"] = moment.strftime("%H%M%S")
+    params["CMCOD"] = user_code or None
+    return sql, params
+
+
+def saved_company_write_count(params, table=None):
+    """
+    عدد الصفوف اللي اتكتبت بالحفظ ده (نفس الكود ونفس تاريخ ووقت الحركة).
+
+    الشاشة بتقراها بعد الحفظ: لازم صف واحد بالظبط، وإلا مفيش نجاح.
+    بيرجع (sql, params).
+    """
     sql = f"""
         SELECT COUNT(*) AS matches
-        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-        WHERE {identity}
+        FROM {safe_table(_brokerage_table(table))}
+        WHERE CCOM IN (:company_0, :company_1, :company_2, :company_3)
+          AND CDATE = :CDATE
+          AND CTIM = :CTIM
     """
-    params = dict(values)
-    params.update(_brokerage_code_params(values))
-    return sql, params
-
-
-def brokerage_values_from_row(row):
-    """قيم السجل زي ما هي في الجدول بمفاتيح الفورم — للعدّ والمطابقة."""
-    return {field: brokerage_row_value(row, column)
-            for field, column in BROKERAGE_FORM_FIELDS}
-
-
-def _brokerage_original_params(original):
-    """باراميترات السجل الأصلي زي ما اتقرا من الجدول، بأسماء ``orig_*``."""
-    return {f"orig_{field}": brokerage_row_value(original, column)
-            for field, column in BROKERAGE_FORM_FIELDS}
-
-
-def brokerage_company_update(values, original):
-    """
-    تعديل سجل شركة موجود — بيوصل للسجل بالظبط اللي اتقرا، وبشرط واحد.
-
-    الجدول مفيهوش مفتاح أساسي معروف، والكود مش فريد، فالتعديل بيطابق **كل**
-    الأعمدة العشرة زي ما اتقرت (والـNULL بيتطابق مع الـNULL). كده مستحيل
-    يتعدل سجل تاني بالغلط، ولو حد عدّل السجل في نفس اللحظة مفيش صف بيتطابق
-    والشاشة بتقول للموظف يبحث تاني.
-
-    التكرار محسوم جوه نفس الجملة (``NOT EXISTS``): التعديل ما بينجحش لو
-    هيخلّي سجل تاني بنفس الكوبون وتاريخ السعر، فمفيش فجوة بين فحص وكتابة.
-
-    بيرجع (sql, params).
-    """
-    assignments = ", ".join(
-        f"{column} = :{field}" for field, column in BROKERAGE_FORM_FIELDS
-    )
-    match = " AND ".join(
-        f"({column} = :orig_{field} OR ({column} IS NULL AND :orig_{field} IS NULL))"
-        for field, column in BROKERAGE_FORM_FIELDS
-    )
-    duplicate = " AND ".join(BROKERAGE_DUPLICATE_PARTS)
-    sql = f"""
-        UPDATE {safe_table(BROKERAGE_COMPANIES_TABLE)}
-        SET {assignments}
-        WHERE {match}
-          AND NOT EXISTS (
-              SELECT 1
-              FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
-              WHERE {duplicate}
-                AND NOT ({match})
-          )
-    """
-    params = dict(values)
-    params.update(_brokerage_original_params(original))
-    params.update(_brokerage_code_params(values))
-    return sql, params
-
+    values = dict(params)
+    values.update(_company_code_params(params.get("CCOM")))
+    return sql, values
 
 
 def brokerage_row_value(row, column, default=None):
@@ -697,35 +593,10 @@ def brokerage_row_value(row, column, default=None):
     return default
 
 
-def _coupon_sort_key(value):
-    """ترتيب رقم الكوبون: الرقم الرقمي برقمه، وأي نص تاني بعده."""
-    text = _plain_code(value)
-    if text.isdigit():
-        return (0, int(text), "")
-    return (1, 0, text)
-
-
-def brokerage_latest_row(rows):
-    """
-    آخر سجل للشركة من صفوفها.
-
-    «آخر سجل» = الأحدث في تاريخ السعر (CDAT)، وبعده الأحدث في تاريخ صرف آخر
-    كوبون (CDATL)، وبعده أعلى رقم كوبون. التاريخ الفاضي بيتحسب الأقدم، عشان
-    سجل له تاريخ يغلب سجل من غير تاريخ. بيرجع dict أو None.
-    """
-    rows = list(rows or [])
-    if not rows:
-        return None
-
-    def key(row):
-        return (
-            securities_day_key(brokerage_row_value(row, "CDAT")),
-            securities_day_key(brokerage_row_value(row, "CDATL")),
-            _coupon_sort_key(brokerage_row_value(row, "CNO")),
-            _text(brokerage_row_value(row, "cname")),
-        )
-
-    return max(rows, key=key)
+def brokerage_values_from_row(row):
+    """قيم السجل زي ما هي في الجدول بمفاتيح الفورم."""
+    return {field: brokerage_row_value(row, column)
+            for field, column in BROKERAGE_FORM_FIELDS}
 
 
 # =========================================================

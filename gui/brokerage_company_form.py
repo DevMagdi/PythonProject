@@ -117,22 +117,31 @@ def form_values_from_row(row):
     return values
 
 
-def record_note(row):
-    """سطر «السجل اللي اتحمّل» في وضع التعديل: التاريخ والكوبون. فاضي = مفيش."""
+def saved_record_note(row):
+    """
+    سطر «أحدث سجل» في وضع التعديل: تاريخ ووقت الحركة، الاسم، الكوبون.
+
+    فاضي = مفيش سجل.
+    """
     if not row:
         return ""
     parts = []
-    price_date = _date_text(screen_queries.brokerage_row_value(row, "CDAT"))
-    if price_date:
-        parts.append(f"تاريخ السعر {price_date}")
+    move_date = _date_text(screen_queries.brokerage_row_value(row, "CDATE"))
+    move_time = screen_queries.brokerage_row_value(row, "CTIM")
+    moment = " ".join(part for part in (move_date, str(move_time or "").strip()) if part)
+    if moment:
+        parts.append(f"حركة {moment}")
+    name_value = screen_queries.brokerage_row_value(row, "CNAME")
+    name = "" if name_value is None else str(name_value).strip()
+    if name:
+        parts.append(name)
     coupon_value = screen_queries.brokerage_row_value(row, "CNO")
     coupon = "" if coupon_value is None else str(coupon_value).strip()
     if coupon:
         parts.append(f"كوبون {coupon}")
-    name_value = screen_queries.brokerage_row_value(row, "cname")
-    name = "" if name_value is None else str(name_value).strip()
-    if name:
-        parts.append(name)
+    price_date = _date_text(screen_queries.brokerage_row_value(row, "CDAT"))
+    if price_date:
+        parts.append(f"تاريخ السعر {price_date}")
     return " — ".join(parts)
 
 
@@ -143,13 +152,15 @@ class CompanyForm(ctk.CTkToplevel):
     """فورم إضافة شركة جديدة أو تعديل سجل شركة موجود."""
 
     def __init__(self, master, mode="add", values=None, original=None,
-                 on_submit=None, note=""):
+                 on_submit=None, note="", on_code_check=None):
         super().__init__(master)
         self.mode = mode
         self.note = note
         self.loaded = {key: str(value) for key, value in dict(values or {}).items()}
         self.original = dict(original or {})
         self._on_submit = on_submit
+        self._on_code_check = on_code_check
+        self._checked_code = None
         self._busy = False
 
         self._accent = FIB_GREEN if mode == "add" else FIB_GOLD
@@ -219,6 +230,11 @@ class CompanyForm(ctk.CTkToplevel):
         for section_title, fields in SECTIONS:
             row = self._build_section(row, section_title, fields, values)
 
+        self.code_status_label = ctk.CTkLabel(self, text="", font=_font(11, "bold"),
+                                              text_color=TEXT_MUTED, justify="right",
+                                              wraplength=820, anchor="e")
+        self.code_status_label.pack(fill="x", padx=28, pady=(2, 0))
+
         self.message_label = ctk.CTkLabel(self, text="", font=_font(12, "bold"),
                                           text_color=ERROR_RED, justify="right",
                                           wraplength=820)
@@ -283,6 +299,8 @@ class CompanyForm(ctk.CTkToplevel):
         if value:
             entry.insert(0, str(value))
         entry.bind("<Return>", lambda _event: self._save())
+        if field == "company_code" and self.mode == "add":
+            entry.bind("<FocusOut>", lambda _event: self._check_code())
         self.entries[field] = entry
 
         error = ctk.CTkLabel(cell, text="", font=_font(10, "bold"), height=14,
@@ -291,6 +309,45 @@ class CompanyForm(ctk.CTkToplevel):
         self.error_labels[field] = error
         self._field_kinds = getattr(self, "_field_kinds", {})
         self._field_kinds[field] = kind
+
+    def _check_code(self):
+        """الكود اتكتب؟ بنسأل جدول الشركات عنه مرة واحدة لكل كود."""
+        if self._on_code_check is None:
+            return
+        code = self.entries["company_code"].get().strip()
+        if not code or code == self._checked_code:
+            return
+        self._checked_code = code
+        self.set_code_status("بنتحقق من الكود…", TEXT_MUTED)
+        self._on_code_check(code)
+
+    def set_code_status(self, message, color=TEXT_MUTED):
+        label = getattr(self, "code_status_label", None)
+        if label is not None:
+            label.configure(text=message, text_color=color)
+
+    def code_checked(self, exists, name=""):
+        """
+        نتيجة التحقق من الكود.
+
+        موجود في جدول الشركات: الاسم بيتجاب منه لو الخانة فاضية. مش موجود:
+        الشركة هتتضاف كسجل جديد. الحالتين الحفظ فيهم شغال.
+        """
+        if exists:
+            self.set_code_status(
+                "الشركة مسجلة في جدول الشركات — الاسم اتجاب منه لو الخانة كانت فاضية.",
+                FIB_GREEN)
+            if name and not self.entries["company_name"].get().strip():
+                entry = self.entries["company_name"]
+                entry.delete(0, "end")
+                entry.insert(0, name)
+        else:
+            self.set_code_status(
+                "الشركة مش مسجلة في جدول الشركات — هتتسجل كشركة جديدة.", FIB_GOLD_TEXT)
+
+    def code_check_failed(self):
+        self.set_code_status(
+            "تعذر التحقق من الكود دلوقتي — تقدر تكمل وتحفظ عادي.", ERROR_RED)
 
     def _focus_first(self):
         first = self.entries.get("company_name")
@@ -474,6 +531,12 @@ class CompanyLookup(ctk.CTkToplevel):
         self.set_busy(False)
         self.status_label.configure(
             text=f"مفيش شركة مسجلة بالكود {code}. راجع الكود وجرّب تاني.",
+            text_color=ERROR_RED)
+
+    def no_saved_record(self, code):
+        self.set_busy(False)
+        self.status_label.configure(
+            text=f"الشركة {code} مسجلة بس مفيش ليها سجل محفوظ بعد. سجّلها من «إضافة شركة جديدة».",
             text_color=ERROR_RED)
 
     def failed(self, message):

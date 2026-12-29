@@ -63,7 +63,6 @@ def test_the_sql_scripts_are_balanced():
                  "create_cancelled_clients_lookup.sql",
                  "cancelled_clients_nightly_job.sql",
                  "index_cheques_and_promissory.sql",
-                 "index_brokerage_companies.sql",
                  "index_securities_movement.sql"):
         text = _text(f"deploy/sql/{name}")
         assert text.count("/*") == text.count("*/"), name
@@ -323,47 +322,6 @@ def test_the_cheques_index_script_says_what_to_do_when_the_key_does_not_fit():
 # ---------------------------------------------------------------------------
 # فهرس شاشة «تسجيل شركات الأوراق المالية»
 # ---------------------------------------------------------------------------
-def test_the_brokerage_index_script_covers_exactly_what_the_code_queries():
-    """
-    مفتاح الفهرس = شرط الكود (ccom)، والأعمدة التسعة اللي الشاشة بتعرضها INCLUDE،
-    واسم الجدول من ثابت البايثون نفسه — مش نسخة تانية من الاسم.
-    """
-    import screen_queries
-
-    script = _text("deploy/sql/index_brokerage_companies.sql")
-    query, _params = screen_queries.brokerage_company_rows("1001")
-
-    assert "WHERE ccom IN (:company_0, :company_1, :company_2, :company_3)" in query
-    assert screen_queries.BROKERAGE_COMPANIES_TABLE in script
-    assert "N'ccom'" in script
-
-    for column in screen_queries.BROKERAGE_COMPANY_COLUMNS:
-        assert column in query, column
-        assert column in script, column
-
-
-def test_the_brokerage_index_script_is_dry_run_by_default():
-    """سكربت DDL مايتنفذش بالغلط."""
-    script = _text("deploy/sql/index_brokerage_companies.sql")
-    assert re.search(r"DECLARE\s+@dry_run\s+bit\s*=\s*1", script)
-    assert "sp_executesql" in script
-
-
-def test_the_brokerage_index_script_says_what_to_do_when_the_key_does_not_fit():
-    """
-    لو ccom نوعه nvarchar(max)، أو طوله عدّى 900 بايت، الفهرس مستحيل — والسكربت
-    لازم يقولها ويوجّه لجدول البحث زي الأسماء الملغاة.
-    """
-    script = _text("deploy/sql/index_brokerage_companies.sql")
-    assert "nvarchar(max)" in script
-    assert "max_length = -1" in script
-    assert "900" in script
-    assert "create_cancelled_clients_lookup.sql" in script
-
-
-# ---------------------------------------------------------------------------
-# فهارس شاشة «حركة أوراق مالية»
-# ---------------------------------------------------------------------------
 def test_the_securities_index_script_covers_exactly_what_the_code_queries():
     """
     مفاتيح الفهارس = شروط الاستعلام بالظبط، وأسماء الجداول والأعمدة من ثوابت
@@ -420,12 +378,13 @@ def test_the_securities_grants_cover_the_company_and_currency_tables():
     """
     script = _text("deploy/sql/least_privilege.sql")
 
-    assert "GRANT SELECT ON dbo.tbl_companiesBrokerage TO FGS_RUNTIME" in script
+    assert "GRANT SELECT, INSERT ON dbo.Tbl_companiesBrokerage TO FGS_RUNTIME" in script
+    assert "GRANT SELECT, INSERT ON dbo.tbl_Savedcompaniesbrokerage TO FGS_RUNTIME" in script
     assert "GRANT SELECT ON dbo.TBL_Currency TO FGS_RUNTIME" in script
     assert "GRANT SELECT, UPDATE ON dbo.tbl_companiestransactionUpdate TO FGS_RUNTIME" in script
     assert "GRANT SELECT, INSERT ON dbo.tbl_companiestransactionsHistory TO FGS_RUNTIME" in script
 
-    for table in ("tbl_companiesBrokerage", "TBL_Currency",
+    for table in ("Tbl_companiesBrokerage", "tbl_Savedcompaniesbrokerage", "TBL_Currency",
                   "tbl_companiestransactionUpdate", "tbl_companiestransactionsHistory"):
         guard = "IF OBJECT_ID(N'dbo.%s') IS NOT NULL" % table
         assert guard in script, table
