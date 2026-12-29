@@ -445,3 +445,109 @@ def test_two_identical_rows_are_never_both_updated(screen):
     rows = [row for row in read_rows(screen.engine) if row["ccom"] == "5005"]
     assert len(rows) == 2
     assert all(float(row["CAMT2D"]) == 3.5 for row in rows), "الصفين اتعدلوا!"
+
+
+# =========================================================
+# 🔢 rowcount كاذب (ODBC مع trigger أو NOCOUNT بيرجّع -1)
+# =========================================================
+class _LyingResult:
+    """نتيجة بتقول rowcount = -1 دايمًا، والباقي شغال زي الحقيقي."""
+
+    rowcount = -1
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def scalar(self):
+        return self._inner.scalar()
+
+    def mappings(self):
+        return self._inner.mappings()
+
+
+class _LyingConnection:
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __enter__(self):
+        self._inner.__enter__()
+        return self
+
+    def __exit__(self, *args):
+        return self._inner.__exit__(*args)
+
+    def begin(self):
+        return self._inner.begin()
+
+    def close(self):
+        return self._inner.close()
+
+    def exec_driver_sql(self, statement, *args, **kwargs):
+        return self._inner.exec_driver_sql(statement, *args, **kwargs)
+
+    def execute(self, statement, params=None):
+        return _LyingResult(self._inner.execute(statement, params))
+
+
+class _LyingEngine:
+    """محرك بيلف محرك حقيقي وبيرجّع -1 في كل rowcount."""
+
+    def __init__(self, engine):
+        self._engine = engine
+        self.dialect = engine.dialect
+
+    def connect(self):
+        return _LyingConnection(self._engine.connect())
+
+
+def test_a_lying_rowcount_cannot_fake_a_successful_insert(screen):
+    """الحفظ مايعتمدش على rowcount خالص: الإضافة بتتأكد من عدد السجلات قبل وبعد."""
+    page = screen.page
+    page.app.engine = _LyingEngine(screen.engine)
+
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, NEW_COMPANY)
+    page.form._save()
+    assert pump(screen.root, lambda: page.form is None), "الإضافة ماحصلتش مع rowcount -1"
+    assert len([row for row in read_rows(screen.engine) if row["ccom"] == "3003"]) == 1
+
+    page.add_button.invoke()
+    screen.root.update()
+    fill(page.form, NEW_COMPANY)
+    page.form._save()
+    assert pump(screen.root,
+                lambda: page.form is not None
+                and "مسجل بالفعل" in page.form.message_label.cget("text")), \
+        "التكرار مرفضش مع rowcount -1"
+    assert len([row for row in read_rows(screen.engine) if row["ccom"] == "3003"]) == 1
+
+
+def test_a_lying_rowcount_cannot_fake_a_two_row_update(screen):
+    page = screen.page
+    page.app.engine = _LyingEngine(screen.engine)
+
+    duplicated = {
+        "ccom": "5005", "cname": "شركة مكررة", "c1d": 3, "c1p": 144,
+        "c2d": 3.5, "c2p": 168, "cdat": "20261201", "cno": "7",
+        "cdatl": "20261101", "camt": 2.5,
+    }
+    with screen.engine.begin() as connection:
+        connection.execute(text(INSERT_SEED), duplicated)
+        connection.execute(text(INSERT_SEED), duplicated)
+
+    page.edit_button.invoke()
+    screen.root.update()
+    page.lookup.code_entry.insert(0, "5005")
+    page.lookup.submit()
+    assert pump(screen.root, lambda: page.form is not None)
+
+    fill(page.form, {"market_usd": "99"})
+    page.form._save()
+    assert pump(screen.root,
+                lambda: page.form is not None
+                and "2 سجل" in page.form.message_label.cget("text")), \
+        "الصفين المتطابقين اتعدلوا مع rowcount -1"
+
+    rows = [row for row in read_rows(screen.engine) if row["ccom"] == "5005"]
+    assert all(float(row["CAMT2D"]) == 3.5 for row in rows), "الصفين اتعدلوا!"

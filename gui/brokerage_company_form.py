@@ -207,7 +207,8 @@ class CompanyForm(ctk.CTkToplevel):
 
         if note:
             ctk.CTkLabel(self, text=f"السجل اللي اتحمّل: {note}", font=_font(12, "bold"),
-                         text_color=TEXT_MUTED).pack(anchor="e", padx=28, pady=(0, 2))
+                         text_color=TEXT_MUTED, justify="right", wraplength=820,
+                         anchor="e").pack(fill="x", padx=28, pady=(0, 2))
 
         self.body = ctk.CTkFrame(self, fg_color="transparent")
         self.body.pack(fill="both", expand=True, padx=24, pady=(2, 0))

@@ -41,12 +41,6 @@ RADIUS_FIELD = 10
 BORDER_SOFT = "#E2E8F0"
 
 
-def _is_sql_server(engine):
-    """المحرك على SQL Server؟ (الاختبارات بتشغّل SQLite)."""
-    dialect = getattr(engine, "dialect", None)
-    return str(getattr(dialect, "name", "")).lower() == "mssql"
-
-
 def _font(size, weight="normal"):
     """خط واحد لكل الشاشة: Segoe UI اللي بييجي مع ويندوز."""
     return ("Segoe UI", size, weight)
@@ -174,35 +168,33 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         form = self.form
 
         def work():
-            engine = None
             connection = None
             transaction = None
             try:
                 engine = self.get_engine()
                 connection = engine.connect()
                 transaction = connection.begin()
-                if _is_sql_server(engine):
-                    # من غيرها أي trigger في الجدول بيرجّع rowcount = -1
-                    connection.exec_driver_sql("SET NOCOUNT ON")
+
+                count_sql, count_params = screen_queries.brokerage_company_record_count(clean)
+                before = int(connection.execute(text(count_sql), count_params).scalar() or 0)
 
                 sql, params = screen_queries.brokerage_company_insert(clean)
-                inserted = connection.execute(text(sql), params).rowcount
+                connection.execute(text(sql), params)
 
-                # التأكيد الحقيقي: السجل موجود في الجدول؟ (rowcount لوحده مش دليل)
-                count_sql, count_params = screen_queries.brokerage_company_record_count(clean)
-                matches = connection.execute(text(count_sql), count_params).scalar()
+                # التأكيد الوحيد المعتمد: عدد السجلات المطابقة قبل وبعد.
+                # rowcount مش دليل (ODBC بيرجّع -1 مع أي trigger أو NOCOUNT).
+                after = int(connection.execute(text(count_sql), count_params).scalar() or 0)
 
-                if inserted == 0:
-                    # الجملة نفسها رفضت الإدخال: السجل موجود بالفعل
+                if after <= before:
                     transaction.rollback()
                     return ("duplicate",)
-                if int(matches or 0) < 1:
+                if after - before > 1:
                     transaction.rollback()
                     return ("unverified",
-                            "السيرفر قال إن السجل اتكتب، لكن السجل مش موجود في الجدول. "
-                            "مفيش حاجة اتسجلت — كلّم الأدمن.")
+                            "السجل اتكتب أكتر من مرة في نفس اللحظة. اترجع كله — "
+                            "راجع السجل في الجدول قبل ما تحفظ تاني.")
                 transaction.commit()
-                return ("inserted", int(matches or 0))
+                return ("inserted", after - before)
             except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
                 if transaction is not None:
                     try:
@@ -238,14 +230,6 @@ class BrokerageCompaniesPage(BaseInquiryPage):
             self._log_step("إضافة غير مؤكدة", clean.get("company_code", ""))
             return
         if kind != "inserted":
-            return
-        if result[1] == 0:
-            # الجملة نفسها اللي رفضت الإدخال: نفس الكود ونفس الاسم موجودين
-            self._form_failed(
-                form,
-                "السجل ده مسجل بالفعل لنفس الشركة بنفس رقم الكوبون ونفس تاريخ السعر. "
-                "لو عايز تغيّر بياناته استخدم «تعديل بيانات شركة أوراق مالية موجودة».")
-            self._log_step("إضافة مرفوضة: الشركة مكررة", clean.get("company_code", ""))
             return
 
         self._log_step("تم تسجيل شركة أوراق مالية",
@@ -338,35 +322,47 @@ class BrokerageCompaniesPage(BaseInquiryPage):
                 if raw is not None:
                     values[field] = raw
 
+        original_values = screen_queries.brokerage_values_from_row(original)
+        unchanged_save = screen_queries.brokerage_values_match(values, original)
+
         def work():
-            engine = None
             connection = None
             transaction = None
             try:
                 engine = self.get_engine()
                 connection = engine.connect()
                 transaction = connection.begin()
-                if _is_sql_server(engine):
-                    connection.exec_driver_sql("SET NOCOUNT ON")
+
+                original_sql, original_params = screen_queries.brokerage_company_record_count(
+                    original_values)
+                new_sql, new_params = screen_queries.brokerage_company_record_count(values)
+
+                # ١) السجل اللي اتقرا لازم يكون واحد بالظبط قبل أي كتابة
+                loaded = int(connection.execute(text(original_sql), original_params).scalar() or 0)
+                if loaded != 1:
+                    transaction.rollback()
+                    return ("ambiguous", loaded) if loaded > 1 else ("stale", loaded)
 
                 update_sql, update_params = screen_queries.brokerage_company_update(
                     values, original)
-                updated = connection.execute(text(update_sql), update_params).rowcount
+                connection.execute(text(update_sql), update_params)
 
-                count_sql, count_params = screen_queries.brokerage_company_record_count(values)
-                matches = int(connection.execute(text(count_sql), count_params).scalar() or 0)
+                # ٢) بعد التعديل: السجل الجديد موجود مرة واحدة، ونسخته القديمة
+                # اختفت (إلا لو الموظف حفظ من غير أي تغيير — ده مش فشل)
+                now_new = int(connection.execute(text(new_sql), new_params).scalar() or 0)
+                still_old = 0
+                if not unchanged_save:
+                    row_sql, row_params = screen_queries.brokerage_company_row_count(original)
+                    still_old = int(connection.execute(text(row_sql), row_params).scalar() or 0)
 
-                if updated not in (1, -1) or matches < 1:
-                    # مش صف واحد بالظبط، أو السجل مش موجود بعد التعديل: مفيش كوميت
+                if still_old != 0 or now_new != 1:
                     transaction.rollback()
-                    if updated == 0:
-                        if matches >= 1:
-                            return ("conflict", matches)
-                        return ("stale", updated)
-                    return ("ambiguous", updated)
+                    if now_new >= 1:
+                        return ("conflict", now_new)
+                    return ("stale", now_new)
 
                 transaction.commit()
-                return ("updated", matches)
+                return ("updated", now_new)
             except Exception as error:  # noqa: BLE001 - الرسالة بتوصل للموظف
                 if transaction is not None:
                     try:
@@ -404,8 +400,8 @@ class BrokerageCompaniesPage(BaseInquiryPage):
         if kind == "ambiguous":
             self._form_failed(
                 form,
-                f"السيرفر قال إن {result[1]} سجل اتأثروا، والصح صف واحد بس. "
-                "اترجع كل حاجة والتعديل ماحصلش — كلّم الأدمن (فيه سجلات مكررة في الجدول).")
+                f"فيه {result[1]} سجلات مطابقة تمامًا للسجل اللي اتقرا، والتعديل كان "
+                "هيطولهم كلهم. مفيش حاجة اتعدلت — كلّم الأدمن (سجلات مكررة في الجدول).")
             return
         if kind != "updated":
             return

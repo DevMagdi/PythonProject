@@ -484,9 +484,6 @@ def brokerage_company_records(company_code):
     return sql, params
 
 
-BROKERAGE_CODE_IN = "ccom IN (:code_0, :code_1, :code_2, :code_3)"
-BROKERAGE_NAME_MATCH = "cname = :company_name"
-
 # تعريف التكرار: نفس الشركة (الكود بأي شكل + الاسم) **ونفس رقم الكوبون**،
 # ولو تاريخ السعر مكتوب لازم يتطابق كمان. الكوبون شرط: لو مفيش كوبون ولا
 # تاريخ، السجلين مش ممكن يتفرّقوا، فمنع التاني كان هيمنع سجل مشروع.
@@ -513,6 +510,69 @@ def _brokerage_code_params(values):
     return _variant_params(
         "code", statement_balance.client_number_variants(values.get("company_code")),
         COMPANY_CODE_SLOTS)
+
+
+# مطابقة السجل الأصلي بكل أعمده العشرة، والـNULL بيتطابق مع NULL.
+# مكتوبة بالحرف (مش مولّدة) عشان حارس حقن SQL يشوف إنها ثوابت.
+BROKERAGE_ROW_MATCH_PARTS = (
+    "(cname = :orig_company_name OR (cname IS NULL AND :orig_company_name IS NULL))",
+    "(ccom = :orig_company_code OR (ccom IS NULL AND :orig_company_code IS NULL))",
+    "(CAMT1D = :orig_nominal_usd OR (CAMT1D IS NULL AND :orig_nominal_usd IS NULL))",
+    "(CAMT1P = :orig_nominal_egp OR (CAMT1P IS NULL AND :orig_nominal_egp IS NULL))",
+    "(CAMT2D = :orig_market_usd OR (CAMT2D IS NULL AND :orig_market_usd IS NULL))",
+    "(CAMT2P = :orig_market_egp OR (CAMT2P IS NULL AND :orig_market_egp IS NULL))",
+    "(CDAT = :orig_price_date OR (CDAT IS NULL AND :orig_price_date IS NULL))",
+    "(CNO = :orig_coupon_no OR (CNO IS NULL AND :orig_coupon_no IS NULL))",
+    "(CDATL = :orig_last_coupon_date OR (CDATL IS NULL AND :orig_last_coupon_date IS NULL))",
+    "(CAMT = :orig_coupon_net OR (CAMT IS NULL AND :orig_coupon_net IS NULL))",
+)
+
+
+def _amount_key(value):
+    """مفتاح مقارنة للمبلغ: Decimal مطبّع، أو None."""
+    if value is None or value == "":
+        return None
+    try:
+        return decimal.Decimal(str(value)).normalize()
+    except (decimal.InvalidOperation, ValueError):
+        return None
+
+
+def brokerage_values_match(values, original):
+    """
+    القيم اللي هتتحفظ هي هي اللي اتقرت من الجدول؟
+
+    بتتستخدم بعد الحفظ: لو الموظف ما غيّرش حاجة، السجل الأصلي لازم يفضل
+    موجود زي ما هو (حفظ من غير تغيير مش فشل). ولو غيّر، لازم نسخته القديمة
+    تختفي — ده التأكيد إن التعديل نزل فعلًا.
+    """
+    for field, column in BROKERAGE_FORM_FIELDS:
+        left = values.get(field)
+        right = brokerage_row_value(original, column)
+        if field in BROKERAGE_AMOUNT_FIELDS:
+            if _amount_key(left) != _amount_key(right):
+                return False
+        elif field in BROKERAGE_DATE_FIELDS:
+            if securities_day_key(left) != securities_day_key(right):
+                return False
+        elif _text(left) != _text(right):
+            return False
+    return True
+
+
+def brokerage_company_row_count(original):
+    """
+    عدد الصفوف المطابقة للسجل الأصلي بكل أعمدته العشرة (NULL = NULL).
+
+    بيرجع (sql, params).
+    """
+    match = " AND ".join(BROKERAGE_ROW_MATCH_PARTS)
+    sql = f"""
+        SELECT COUNT(*) AS matches
+        FROM {safe_table(BROKERAGE_COMPANIES_TABLE)}
+        WHERE {match}
+    """
+    return sql, _brokerage_original_params(original)
 
 
 def brokerage_company_insert(values):
@@ -561,6 +621,12 @@ def brokerage_company_record_count(values):
     params = dict(values)
     params.update(_brokerage_code_params(values))
     return sql, params
+
+
+def brokerage_values_from_row(row):
+    """قيم السجل زي ما هي في الجدول بمفاتيح الفورم — للعدّ والمطابقة."""
+    return {field: brokerage_row_value(row, column)
+            for field, column in BROKERAGE_FORM_FIELDS}
 
 
 def _brokerage_original_params(original):
