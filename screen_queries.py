@@ -333,57 +333,17 @@ def brokerage_company_rows(company_code):
 # =========================================================
 # أسماء الجداول والأعمدة كلها هنا، في مكان واحد، زي باقي الشاشات.
 #
-# مصدر الأسماء: ورقة محمد اليدوية عن جداول كود الملف (الحركة والتحديث). الأسماء
-# اللي هو كتبها بالنص: الجداول FSPCOMPM / FXXBSCPM / FCSBSCPM / FSPFTRPT /
-# FSPFIWPM، وحقول الحركة NCOD / NSHR / NDATE / NTIM / NCOD2، وحقول التحديث
-# FSHR / FDATE / FCOD2، والموظف FMCOD (كان FMODE واتصلح بعد لوج التشغيل
-# عند البنك). الحقول اللي هو ماسمّاهاش (مفاتيح الفرع والحساب
-# والملف والشركة والعملة في جدول الحركة، وكود واسم الملف في FSPCOMPM) مكتوبة
-# على نفس نمط الحقول اللي سمّاها، وكل واحدة سطر لوحده: لو اسم العمود عند البنك
-# مختلف، بيتغيّر من السطر بتاعه هنا بس، والاستعلام والاختبارات بيمشوا عليه.
-# أسماء الجداول التلاتة دي **زي ما هي في قاعدة البنك بالظبط**: FSPFTRPT /
-# FSPFIWPM / FSPCOMPM، من غير أي بادئة. محمد أكدها من لوج تشغيل على السيرفر
-# (٢٩ ديسمبر): البادئة TBL_ بتتضاف بس للجداول اللي بيستوردها الـETL من فولدر
-# (etl.py سطر 307-308: `f"TBL_{folder_clean}"`)، والجداول دي مش مستوردة بالطريقة
-# دي، فاسمها في SQL Server هو نفس اسم ملف AS/400 من غير بادئة.
-SECURITIES_MOVEMENT_TABLE = "FSPFTRPT"
-SECURITIES_UPDATE_TABLE = "FSPFIWPM"
-SECURITIES_FILE_TABLE = "FSPCOMPM"
-
-SECURITIES_MOVEMENT_COLUMNS = {
-    "branch": "NBR",
-    "account": "NCLNT",
-    "file_no": "NFILE",
-    "company": "NCOMP",
-    "currency": "NCUR",
-    "op_code": "NCOD",
-    "serial": "NSHR",
-    "date": "NDATE",
-    "time": "NTIM",
-    "op_code2": "NCOD2",
-}
-
-SECURITIES_UPDATE_COLUMNS = {
-    "serial": "FSHR",
-    "date": "FDATE",
-    "code2": "FCOD2",
-    "employee": "FMCOD",
-}
-
-SECURITIES_FILE_COLUMNS = {
-    "code": "PCODE",
-    "name": "PNAME",
-}
-
-# شركة الأوراق المالية لهذه الشاشة: اسم الجدول اللي محمد كتبه بنفسه
-# (``tbl_companiesBrokerage``)، مش جدول شاشة «تسجيل شركات الأوراق المالية»
-# (``BROKERAGE_COMPANIES_TABLE`` = tbl_brokerageCompanies). الاتنين موجودين،
-# وكل شاشة بتقرا من جدولها.
+# قاعدة البنك فيها تلات جداول بس لهذه الشاشة، وأسماؤها زي ما محمد كتبها:
+#   tbl_companiestransactionsHistory  — الحركة (القائمة اللي بتتعرض)
+#   tbl_companiestransactionUpdate    — الرصيد (FSHR) لكل مفتاح
+#   tbl_companiesBrokerage            — اسم الشركة (CCOM -> CNAME)
+# مفيش جدول حركة مستورد ولا جدول ملفات، فالشاشة مش بتسأل عن أي جدول تاني.
+# الأعمدة في الجدولين الأولين: NBR، NCLNT، NDOC (الملف)، NCOM (الشركة)، NCUR،
+# وفي السجل كمان NDATE / NTIM / NSEQ / NCODD / NSHR / NCOD2 / NMCOD، وفي
+# الرصيد FSHR / FDATE / FMCOD.
+# شركة الأوراق المالية: اسم الجدول اللي محمد كتبه بنفسه، والأعمدة CCOM/CNAME.
 SECURITIES_COMPANY_TABLE = "tbl_companiesBrokerage"
 
-# شركة الأوراق المالية: نفس جدول وأعمدة شاشة «تسجيل شركات الأوراق المالية»
-# (``BROKERAGE_COMPANIES_TABLE`` و``brokerage_company_rows``) — الكود ccom والاسم
-# cname. مش بنكتب اسم الجدول تاني: الثابت المشترك هو المصدر.
 SECURITIES_COMPANY_COLUMNS = {
     "code": "ccom",
     "name": "cname",
@@ -391,8 +351,7 @@ SECURITIES_COMPANY_COLUMNS = {
 
 # الأعمدة اللي الشاشة بتعرضها من جدول الحركة، بأسمائها في نتيجة الاستعلام
 SECURITIES_MOVEMENT_DISPLAY = (
-    "op_code", "serial", "move_date", "move_time", "op_code2",
-    "update_serial", "update_date", "update_code2", "employee",
+    "op_code", "serial", "move_date", "move_time", "op_code2", "shares", "employee",
 )
 
 # كود العملية زي ما اتكتب في الورقة: (٢) إضافة، (٤) خصم
@@ -401,64 +360,34 @@ SECURITIES_OPERATION_DEDUCT = "4"
 
 def securities_movement_rows(branch_code, account, file_no, company_code, currency_code):
     """
-    حركة أوراق مالية لعميل في فرع، على ملف وشركة وعملة واحدة.
+    حركة أوراق مالية لعميل على ملف وشركة وعملة، من سجل الحركات.
 
-    الخمسة مفاتيح كلهم في الـWHERE وبكل أشكالهم المتخزنة (زي أرقام العملاء
-    والفروع في نفس الداتابيز: 55 و000055 نفس الملف)، وكل احتمال باراميتر مربوط
-    عشان الاستعلام يمشي على الفهرس بدل ما يمسح الجدول.
+    الجدول الوحيد للحركة هو ``tbl_companiestransactionsHistory`` (قاعدة البنك
+    فيها تلات جداول بس، ومفيش جدول حركة مستورد). الخمسة مفاتيح بأسمائهم في
+    السجل: NBR، NCLNT، NDOC (الملف)، NCOM (الشركة)، NCUR، وكل احتمال لأرقامهم
+    المتخزنة باراميتر مربوط عشان الاستعلام يمشي على الفهرس.
 
-    التحديث بيتوصل بالحركة عن طريق رقم الحركة (NSHR = FSHR) بـOUTER APPLY مع
-    ``ROW_NUMBER`` — نفس نمط شاشة الشيكات والكمبيالات:
-
-    - الحركة اللي ملهاش تحديث (مفيش FSHR) هي الحالة اللي الورقة بتقول عليها
-      «خطأ»، ولازم تظهر في النتيجة — JOIN عادي كان هيخبّيها.
-    - ``ROW_NUMBER() ... WHERE row_no = 1`` بيمنع تكرار صف الحركة لو رقم التحديث
-      متسجل أكتر من مرة: JOIN عادي كان بيطلّع الحركة الواحدة كذا مرة.    - الترتيب ``FDATE DESC`` بيختار آخر تحديث للحركة.
-
-    ملاحظة عن الفرع: الورقة ماسمّتش أي عمود فرع في جدول التحديث، فمفيش شرط فرع
-    جوه الـAPPLY (زي ``tbl_asher`` في شاشة الشيكات بالظبط). لو الـDBA أكد اسم
-    عمود الفرع في FSPFIWPM، بيتضاف هنا وفي ``SECURITIES_UPDATE_COLUMNS`` بس.
+    اللي بيتعرض هو السجل نفسه: نوع العملية (NCODD: ٢ إضافة و٤ خصم)، رقم النمارة
+    (NSEQ)، التاريخ (NDATE)، الوقت (NTIM)، كود الحركة (٢) (NCOD2)، عدد الأسهم
+    (NSHR)، وكود الموظف (NMCOD). الأحدث الأول.
     """
-    movement = SECURITIES_MOVEMENT_COLUMNS
-    update = SECURITIES_UPDATE_COLUMNS
-
+    history = SECURITIES_HISTORY_COLUMNS
     sql = f"""
-        SELECT
-            m.{quote_identifier(movement["op_code"])} AS op_code,
-            m.{quote_identifier(movement["serial"])} AS serial,
-            m.{quote_identifier(movement["date"])} AS move_date,
-            m.{quote_identifier(movement["time"])} AS move_time,
-            m.{quote_identifier(movement["op_code2"])} AS op_code2,
-            u.update_serial AS update_serial,
-            u.update_date AS update_date,
-            u.update_code2 AS update_code2,
-            u.employee AS employee
-        FROM {safe_table(SECURITIES_MOVEMENT_TABLE)} AS m
-        OUTER APPLY (
-            SELECT numbered.update_serial AS update_serial,
-                   numbered.update_date AS update_date,
-                   numbered.update_code2 AS update_code2,
-                   numbered.employee AS employee
-            FROM (
-                SELECT u.{quote_identifier(update["serial"])} AS update_serial,
-                       u.{quote_identifier(update["date"])} AS update_date,
-                       u.{quote_identifier(update["code2"])} AS update_code2,
-                       u.{quote_identifier(update["employee"])} AS employee,
-                       ROW_NUMBER() OVER (
-                           ORDER BY u.{quote_identifier(update["date"])} DESC,
-                                    u.{quote_identifier(update["serial"])}
-                       ) AS row_no
-                FROM {safe_table(SECURITIES_UPDATE_TABLE)} AS u
-                WHERE u.{quote_identifier(update["serial"])} = m.{quote_identifier(movement["serial"])}
-            ) AS numbered
-            WHERE numbered.row_no = 1
-        ) AS u
-        WHERE m.{quote_identifier(movement["branch"])} IN (:branch_0, :branch_1, :branch_2)
-          AND m.{quote_identifier(movement["account"])} IN (:account_0, :account_1, :account_2, :account_3)
-          AND m.{quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
-          AND m.{quote_identifier(movement["company"])} IN (:company_0, :company_1, :company_2, :company_3)
-          AND m.{quote_identifier(movement["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
-        ORDER BY m.{quote_identifier(movement["date"])}, m.{quote_identifier(movement["time"])}, m.{quote_identifier(movement["serial"])}
+        SELECT {quote_identifier(history["operation"])} AS op_code,
+               {quote_identifier(history["serial"])} AS serial,
+               {quote_identifier(history["date"])} AS move_date,
+               {quote_identifier(history["time"])} AS move_time,
+               {quote_identifier(history["cancel_code"])} AS op_code2,
+               {quote_identifier(history["shares"])} AS shares,
+               {quote_identifier(history["employee"])} AS employee
+        FROM {safe_table(SECURITIES_HISTORY_TABLE)}
+        WHERE {quote_identifier(history["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(history["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(history["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(history["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(history["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+        ORDER BY {quote_identifier(history["date"])} DESC,
+                 {quote_identifier(history["serial"])} DESC
     """
 
     params = {}
@@ -472,26 +401,6 @@ def securities_movement_rows(branch_code, account, file_no, company_code, curren
         "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS))
     params.update(_variant_params(
         "currency", statement_balance.client_number_variants(currency_code), CLIENT_NUMBER_SLOTS))
-    return sql, params
-
-
-def securities_file_row(file_no):
-    """
-    كود الملف واسمه من FSPCOMPM — التحقق من كود الملف زي ما الورقة بتقول.
-
-    الاستعلام بيرجع كود واسم بس (مفيش SELECT *)، والكود باراميتر مربوط بكل
-    أشكاله المتخزنة. لو الكود مش مسجل، بيرجع صفر صفوف والشاشة بتقول «غير مسجل»
-    وتكمل تعرض الحركة زي ما هي.
-    """
-    file_columns = SECURITIES_FILE_COLUMNS
-    sql = f"""
-        SELECT {quote_identifier(file_columns["code"])} AS file_code,
-               {quote_identifier(file_columns["name"])} AS file_name
-        FROM {safe_table(SECURITIES_FILE_TABLE)}
-        WHERE {quote_identifier(file_columns["code"])} IN (:file_0, :file_1, :file_2, :file_3)
-    """
-    params = _variant_params(
-        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS)
     return sql, params
 
 
@@ -572,17 +481,14 @@ def securities_day_key(value):
     return text.split(" ")[0].split("T")[0]
 
 
-def securities_row_note(has_update, duplicated):
+def securities_row_note(duplicated):
     """
-    ملاحظات الصف: مفيش تحديث (مفيش FSHR — الحالة اللي الورقة بتسميها خطأ)،
-    والملف اتكرر في نفس اليوم. الصف السليم ملاحظته «—».
+    ملاحظات الصف: الملف اتسجل أكتر من مرة في نفس اليوم. الصف السليم «—».
+
+    «بدون تحديث» اتشالت مع الجدول المستورد: القائمة بقت من سجل الحركات نفسه،
+    وكل سطر فيه حركة مسجلة، فمفيش سطر «من غير تحديث» تاني.
     """
-    notes = []
-    if not has_update:
-        notes.append("بدون FSHR (خصم ملغي)")
-    if duplicated:
-        notes.append("تكرر في نفس اليوم")
-    return " · ".join(notes) or "—"
+    return "تكرر في نفس اليوم" if duplicated else "—"
 
 
 def securities_duplicate_day_query(file_no, branch_code):
@@ -604,15 +510,15 @@ def securities_duplicate_day_query(file_no, branch_code):
     فيهم. و``TRY_CAST`` بدل ``CAST`` عشان لو NDATE مش قابل للتحويل في لغة
     الجلسة، الاستعلام يرجع فاضي بدل ما يوقّع البحث كله.
     """
-    movement = SECURITIES_MOVEMENT_COLUMNS
+    history = SECURITIES_HISTORY_COLUMNS
     day_expression = (
-        f"CONVERT(char(8), TRY_CAST({quote_identifier(movement['date'])} AS date), 112)"
+        f"CONVERT(char(8), TRY_CAST({quote_identifier(history['date'])} AS date), 112)"
     )
     sql = f"""
         SELECT {day_expression} AS day_key, COUNT(*) AS movements
-        FROM {safe_table(SECURITIES_MOVEMENT_TABLE)}
-        WHERE {quote_identifier(movement["branch"])} IN (:branch_0, :branch_1, :branch_2)
-          AND {quote_identifier(movement["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+        FROM {safe_table(SECURITIES_HISTORY_TABLE)}
+        WHERE {quote_identifier(history["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(history["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
         GROUP BY {day_expression}
         HAVING COUNT(*) > 1
     """
@@ -713,8 +619,8 @@ SECURITIES_HISTORY_TABLE = "tbl_companiestransactionsHistory"
 SECURITIES_BALANCE_COLUMNS = {
     "branch": "NBR",
     "account": "NCLNT",
-    "file_no": "NFILE",
-    "company": "NCOMP",
+    "file_no": "NDOC",
+    "company": "NCOM",
     "currency": "NCUR",
     "shares": "FSHR",
     "date": "FDATE",

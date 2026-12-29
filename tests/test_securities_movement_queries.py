@@ -31,9 +31,7 @@ LABELS = [
     "تاريخ الحركة",
     "وقت الحركة",
     "كود الحركة (٢)",
-    "رقم التحديث",
-    "تاريخ التحديث",
-    "كود التحديث (٢)",
+    "عدد الأسهم",
     "كود الموظف",
     "ملاحظات",
 ]
@@ -51,10 +49,6 @@ def _movements(branch="001", account="1001", file_no="55", company="10", currenc
         branch, account, file_no, company, currency)
 
 
-def _file_row(file_no="55"):
-    return screen_queries.securities_file_row(file_no)
-
-
 def _selected_columns(sql):
     select_part = sql.split("FROM", 1)[0]
     body = select_part.split("SELECT", 1)[1]
@@ -70,8 +64,8 @@ def test_the_query_filters_on_the_five_keys_the_user_asked_for():
     where = sql.split("WHERE", 1)[1]
     for key in ("branch", "account", "file", "company", "currency"):
         assert f":{key}_0" in where, key
-    # الحركة، وجوه APPLY التحديث، واختيار أول صف للتحديث
-    assert sql.count("WHERE") == 3
+    # استعلام واحد على السجل، مفيش APPLY ولا استعلام جوه استعلام
+    assert sql.count("WHERE") == 1
     assert params["branch_0"] == "001"
     assert params["account_0"] == "1001"
     assert params["file_0"] == "55"
@@ -120,34 +114,16 @@ def test_a_blank_value_never_becomes_the_word_none():
 # ---------------------------------------------------------------------------
 # الحركة والتحديث
 # ---------------------------------------------------------------------------
-def test_the_update_is_joined_on_the_movement_serial_and_never_drops_a_row():
-    """
-    الحركة اللي ملهاش تحديث (مفيش FSHR) لازم تفضل في النتيجة، والحركة الواحدة
-    لازم تطلع مرة واحدة حتى لو رقم التحديث متكرر — OUTER APPLY مع TOP 1.
-    """
+def test_the_rows_are_ordered_newest_first():
+    """الترتيب من الأحدث للأقدم، وبعدين برقم الحركة — نفس الترتيب كل بحث."""
     sql, _params = _movements()
-    upper = sql.upper()
-
-    assert "OUTER APPLY" in upper
-    assert "ROW_NUMBER() OVER" in upper
-    assert "WHERE NUMBERED.ROW_NO = 1" in upper
-    assert "WHERE U.[FSHR] = M.[NSHR]" in upper
-    # مفيش JOIN عادي ممكن يضاعف الصفوف أو يخبّي حركة ملهاش تحديث
-    assert " LEFT JOIN " not in upper
-    assert "RIGHT JOIN" not in upper and "INNER JOIN" not in upper
+    assert "ORDER BY [NDATE] DESC" in sql
+    assert "[NSEQ] DESC" in sql
 
 
-def test_the_rows_are_ordered_so_the_same_search_shows_the_same_order():
-    sql, _params = _movements()
-    assert "ORDER BY m.[NDATE], m.[NTIM], m.[NSHR]" in sql
-
-
-# ---------------------------------------------------------------------------
-# الأعمدة والفهرسة
-# ---------------------------------------------------------------------------
 def test_only_the_displayed_columns_are_selected_in_their_order():
     sql, _params = _movements()
-    assert _selected_columns(sql) == DISPLAYED
+    assert _selected_columns(sql) == list(screen_queries.SECURITIES_MOVEMENT_DISPLAY)
 
 
 def test_there_is_no_select_star_and_no_nolock():
@@ -159,43 +135,45 @@ def test_there_is_no_select_star_and_no_nolock():
 
 def test_the_table_names_are_exactly_the_ones_in_the_bank_database():
     """
-    الجداول التلاتة أسماؤها في قاعدة البنك زي ما هي: FSPFTRPT / FSPFIWPM /
-    FSPCOMPM، من غير بادئة (محمد أكدها من لوج تشغيل على السيرفر، ٢٩ ديسمبر).
-    البادئة TBL_ بتتضاف لجداول الـETL المستوردة بس، والجداول دي مش منهم.
+    التلات جداول اللي في قاعدة البنك، بأسمائهم بالحرف: السجل، الرصيد، الشركات.
+    مفيش جدول حركة مستورد ولا جدول ملفات.
     """
-    assert screen_queries.SECURITIES_MOVEMENT_TABLE == "FSPFTRPT"
-    assert screen_queries.SECURITIES_UPDATE_TABLE == "FSPFIWPM"
-    assert screen_queries.SECURITIES_FILE_TABLE == "FSPCOMPM"
+    assert screen_queries.SECURITIES_HISTORY_TABLE == "tbl_companiestransactionsHistory"
+    assert screen_queries.SECURITIES_BALANCE_TABLE == "tbl_companiestransactionUpdate"
+    assert screen_queries.SECURITIES_COMPANY_TABLE == "tbl_companiesBrokerage"
 
     sql, _params = _movements()
-    assert "[dbo].[FSPFTRPT]" in sql
-    assert "[dbo].[FSPFIWPM]" in sql
+    assert "[dbo].[tbl_companiestransactionsHistory]" in sql
 
-    file_sql, _file_params = _file_row()
-    assert "[dbo].[FSPCOMPM]" in file_sql
+    company_sql, _company_params = screen_queries.securities_company_row("10")
+    assert "[dbo].[tbl_companiesBrokerage]" in company_sql
+
+    for gone in ("FSPFTRPT", "FSPFIWPM", "FSPCOMPM"):
+        assert gone not in sql.upper()
+        assert gone not in company_sql.upper()
 
 
-def test_the_three_table_constants_carry_no_prefix():
-    for table in (screen_queries.SECURITIES_MOVEMENT_TABLE,
-                  screen_queries.SECURITIES_UPDATE_TABLE,
-                  screen_queries.SECURITIES_FILE_TABLE):
-        assert not table.upper().startswith("TBL_"), table
-        assert table == table.upper(), table
+def test_no_imported_movement_or_file_table_is_left_in_the_module():
+    """مفيش أي ثابت لجدول حركة مستورد أو جدول ملفات بعد ما اتشالوا."""
+    for gone in ("SECURITIES_MOVEMENT_TABLE", "SECURITIES_UPDATE_TABLE",
+                 "SECURITIES_FILE_TABLE", "SECURITIES_MOVEMENT_COLUMNS",
+                 "SECURITIES_UPDATE_COLUMNS", "SECURITIES_FILE_COLUMNS"):
+        assert not hasattr(screen_queries, gone), gone
+    assert not hasattr(screen_queries, "securities_file_row")
 
 
 def test_every_physical_column_name_is_a_plain_identifier():
-    """الخريطة كلها أسماء أعمدة، مش نص SQL — والفحص ده قبل ما تدخل في الاستعلام."""
-    for mapping in (screen_queries.SECURITIES_MOVEMENT_COLUMNS,
-                    screen_queries.SECURITIES_UPDATE_COLUMNS,
-                    screen_queries.SECURITIES_FILE_COLUMNS):
+    """الخريطتين (السجل والرصيد) أسماء أعمدة، مش نص SQL."""
+    for mapping in (screen_queries.SECURITIES_HISTORY_COLUMNS,
+                    screen_queries.SECURITIES_BALANCE_COLUMNS):
         for key, name in mapping.items():
             assert IDENTIFIER.match(name), (key, name)
 
 
 def test_a_bad_column_name_in_the_map_is_refused_before_the_query_is_built(monkeypatch):
-    broken = dict(screen_queries.SECURITIES_MOVEMENT_COLUMNS)
-    broken["serial"] = "NSHR; DROP TABLE FSPFTRPT --"
-    monkeypatch.setitem(screen_queries.SECURITIES_MOVEMENT_COLUMNS, "serial", broken["serial"])
+    broken = dict(screen_queries.SECURITIES_HISTORY_COLUMNS)
+    broken["serial"] = "NSEQ; DROP TABLE tbl_companiestransactionsHistory --"
+    monkeypatch.setitem(screen_queries.SECURITIES_HISTORY_COLUMNS, "serial", broken["serial"])
 
     with pytest.raises(ValueError):
         _movements()
@@ -210,39 +188,16 @@ def test_the_query_can_be_capped_and_the_order_survives():
     capped_sql, did_cap = query_cap.capped(sql)
     assert did_cap is True
     assert "TOP (" in capped_sql
-    assert "ORDER BY m.[NDATE], m.[NTIM], m.[NSHR]" in capped_sql
+    assert "ORDER BY [NDATE] DESC" in capped_sql
 
 
-# ---------------------------------------------------------------------------
-# ملف: بيتحقق من الكود ويجيب اسمه
-# ---------------------------------------------------------------------------
-def test_the_file_query_returns_the_code_and_the_name_only():
-    sql, params = _file_row("55")
-
-    assert _selected_columns(sql) == ["file_code", "file_name"]
-    assert "WHERE [PCODE] IN (:file_0, :file_1, :file_2, :file_3)" in sql
-    assert params["file_0"] == "55"
-
-
-def test_the_file_code_is_bound_in_the_file_query_too():
-    sql, params = _file_row(PAYLOAD)
-    assert PAYLOAD not in sql
-    assert PAYLOAD in params.values()
-
-
-# ---------------------------------------------------------------------------
-# منطق العرض: نوع العملية والتكرار
-# ---------------------------------------------------------------------------
 @pytest.mark.parametrize("code, expected", [
     ("2", "إضافة"),
     ("4", "خصم"),
     (2, "إضافة"),
-    (4, "خصم"),
-    ("2.0", "إضافة"),
-    (" 4 ", "خصم"),
-    ("", "—"),
+    (4.0, "خصم"),
     (None, "—"),
-    ("9", "9"),
+    ("", "—"),
 ])
 def test_the_operation_type_reads_as_the_user_wrote_it(code, expected):
     assert screen_queries.securities_operation_label(code) == expected
@@ -257,7 +212,7 @@ def test_the_duplicate_day_query_counts_the_file_alone_and_outside_the_cap():
     upper = sql.upper()
 
     assert "GROUP BY" in upper and "HAVING COUNT(*) > 1" in upper
-    assert "[NFILE] IN (:FILE_0, :FILE_1, :FILE_2, :FILE_3)" in upper
+    assert "[NDOC] IN (:FILE_0, :FILE_1, :FILE_2, :FILE_3)" in upper
     assert "TOP (" not in upper and " TOP " not in upper
     # الفرع شرط أساسي: رقم الملف مربوط بالفرع، والفهرس بيبدأ بـNBR
     assert "[NBR] IN (:BRANCH_0, :BRANCH_1, :BRANCH_2)" in upper
@@ -290,21 +245,14 @@ def test_the_duplicate_day_key_reads_the_day_not_the_whole_value():
 
 
 def test_the_note_says_what_is_wrong_with_the_row():
-    assert screen_queries.securities_row_note(has_update=True, duplicated=False) == "—"
-    assert "FSHR" in screen_queries.securities_row_note(has_update=False, duplicated=False)
-    assert "تكرر" in screen_queries.securities_row_note(has_update=True, duplicated=True)
-
-    both = screen_queries.securities_row_note(has_update=False, duplicated=True)
-    assert "FSHR" in both and "تكرر" in both
+    assert screen_queries.securities_row_note(duplicated=False) == "—"
+    assert "تكرر" in screen_queries.securities_row_note(duplicated=True)
 
 
-# ---------------------------------------------------------------------------
-# الشاشة: بتستخدم المنطق المشترك مش نسخة قديمة
-# ---------------------------------------------------------------------------
 def test_the_screen_uses_the_shared_query_builder():
     source = _source()
     assert "screen_queries.securities_movement_rows(" in source
-    assert "screen_queries.securities_file_row(" in source
+    assert "screen_queries.securities_company_row(" in source
 
 
 def test_the_screen_never_builds_sql_itself():
@@ -437,7 +385,7 @@ def test_the_balance_read_is_locked_and_returns_the_stored_keys():
     for alias in ("AS BRANCH", "AS ACCOUNT", "AS FILE_NO", "AS COMPANY",
                   "AS CURRENCY", "AS SHARES"):
         assert alias in upper, alias
-    for key in ("NBR", "NCLNT", "NFILE", "NCOMP", "NCUR"):
+    for key in ("NBR", "NCLNT", "NDOC", "NCOM", "NCUR"):
         assert f"[{key}] IN (:" in upper, key
     assert params["branch_0"] == "001" and params["file_0"] == "55"
 

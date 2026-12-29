@@ -120,6 +120,19 @@ class SecuritiesMovementPage(BaseInquiryPage):
     LOADING_TEXT = "جاري البحث في قاعدة البيانات…"
     START_HINT = ("اكتب رقم الملف واسم الحساب وكود الشركة، واختار العملة والفرع، "
                   "وبعدين اضغط بحث")
+    # أعمدة الجدول في مكان واحد: الجدول بيتبني بيها، والـDataFrame الفاضي وقت
+    # الانتظار بيتعمل بنفس المفاتيح، فمفيش قايمة أعمدة تانية تتفرّع عنها.
+    MOVEMENT_COLUMNS = (
+        column("op_type", "نوع العملية", TEXT, 110),
+        column("serial", "رقم الحركة", TEXT, 110),
+        column("move_date", "تاريخ الحركة", DATE, 120),
+        column("move_time", "وقت الحركة", TEXT, 100),
+        column("op_code2", "كود الحركة (٢)", TEXT, 120),
+        column("shares", "عدد الأسهم", TEXT, 110),
+        column("employee", "كود الموظف", TEXT, 110),
+        # الملاحظات هي العمود اللي بيثبّت الصف: أوسع عمود وأكبر وزن تمدد
+        column("note", "ملاحظات", TEXT, 300, min_width=240, weight=2),
+    )
 
     # =========================================================
     # 🧩 البناء
@@ -127,7 +140,6 @@ class SecuritiesMovementPage(BaseInquiryPage):
     def build(self):
         self._current_df = pd.DataFrame()
         self._file_no = "—"
-        self._file_name = "—"
         self._account = "—"
         self._client_no = "—"
         self._client_name = "—"
@@ -389,17 +401,18 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 logging.warning("تعذر جلب اسم العميل: %s", cl_err)
                 client_name = statement_balance.CLIENT_UNKNOWN
 
-            file_name = self._file_name_of(engine, file_no)
-            company_name = self._company_name_of(engine, company_code)
+            # القائمة من سجل الحركات، والتكرار من نفس الجدول: مفيش جدول
+            # حركة مستورد ولا جدول ملفات في قاعدة البنك.
             duplicated_days = self._duplicate_days(engine, file_no, branch_code)
-
             sql, params = screen_queries.securities_movement_rows(
                 branch_code, client_no, file_no, company_code, currency_code
             )
             df = query_cap.read_sql(text(sql), engine, params=params)
-            # علامة «فيه أكتر» بتتقرا بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
+            # علامة «فيه أكتر» بتتقرأ بعد قراءة الحركة نفسها (آخر قراءة في الشاشة)
             more = query_cap.LAST_RESULT_MORE["more"]
-            return client_no, client_name, company_name, file_name, duplicated_days, df, more
+            company_name = self._company_name_of(engine, company_code)
+            return client_no, client_name, company_name, duplicated_days, df, more
+
 
         self.run_async(work, self._on_data_loaded)
 
@@ -678,38 +691,12 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 return self.fix_arabic_name(name)
         return "غير مسجلة"
 
-    def _file_name_of(self, engine, file_no):
-        """
-        اسم الملف من ``FSPCOMPM`` — تحقق من كود الملف زي ما الورقة بتقول.
-
-        أي فشل في الاستعلام ده (جدول مش موجود، صلاحية، مهلة) مايوقفش الشاشة:
-        الاسم يبقى «غير معروف» والحركة تتعرض زي ما هي.
-        """
-        try:
-            sql, params = screen_queries.securities_file_row(file_no)
-            frame = query_cap.read_sql(text(sql), engine, params=params)
-        except Exception as exc:  # noqa: BLE001 - التحقق مش شرط لعرض الحركة
-            logging.warning("تعذر جلب اسم الملف %s: %s", file_no, exc)
-            return "تعذر جلب اسم الملف"
-
-        if frame is None or frame.empty:
-            return "غير مسجل"
-
-        for value in frame["file_name"].tolist():
-            if pd.isna(value):
-                continue
-            name = str(value).strip()
-            if name:
-                return self.fix_arabic_name(name)
-        return "غير مسجل"
-
     def _on_data_loaded(self, result):
-        (client_no, client_name, company_name, file_name,
+        (client_no, client_name, company_name,
          duplicated_days, self._current_df, self._more) = result
         self._client_no = client_no
         self._client_name = client_name
         self._company_name = company_name
-        self._file_name = file_name
         self._duplicated_days = duplicated_days
         # المفتاح اللي الحركة هتتسجل عليه — من البحث الناجح بس
         self._key_context = {
@@ -741,19 +728,16 @@ class SecuritiesMovementPage(BaseInquiryPage):
         rows = []
         for _, row in self._current_df.iterrows():
             day = screen_queries.securities_day_key(row.get("move_date"))
-            has_update = not pd.isna(row.get("update_serial"))
             rows.append({
                 "op_type": screen_queries.securities_operation_label(row.get("op_code")),
                 "serial": self._cell(row, "serial"),
                 "move_date": self.format_date_str(row.get("move_date")),
                 "move_time": self._time_text(row.get("move_time")),
                 "op_code2": self._cell(row, "op_code2"),
-                "update_serial": self._cell(row, "update_serial"),
-                "update_date": self.format_date_str(row.get("update_date")),
-                "update_code2": self._cell(row, "update_code2"),
+                "shares": self._cell(row, "shares"),
                 "employee": self._cell(row, "employee"),
                 "note": screen_queries.securities_row_note(
-                    has_update=has_update, duplicated=bool(day) and day in duplicated_days
+                    duplicated=bool(day) and day in duplicated_days
                 ),
             })
 
@@ -768,19 +752,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         self.movement_table = DataTable(
             card,
-            [
-                column("op_type", "نوع العملية", TEXT, 110),
-                column("serial", "رقم الحركة", TEXT, 110),
-                column("move_date", "تاريخ الحركة", DATE, 120),
-                column("move_time", "وقت الحركة", TEXT, 100),
-                column("op_code2", "كود الحركة (٢)", TEXT, 120),
-                column("update_serial", "رقم التحديث", TEXT, 120),
-                column("update_date", "تاريخ التحديث", DATE, 120),
-                column("update_code2", "كود التحديث (٢)", TEXT, 120),
-                column("employee", "كود الموظف", TEXT, 110),
-                # الملاحظات هي العمود اللي بيثبّت الصف: أوسع عمود وأكبر وزن تمدد
-                column("note", "ملاحظات", TEXT, 300, min_width=240, weight=2),
-            ],
+            list(self.MOVEMENT_COLUMNS),
             height=7,
             # مفيش مبالغ في الشاشة، فصف الإجماليات مالوش معنى هنا
             show_totals=False,
@@ -815,8 +787,6 @@ class SecuritiesMovementPage(BaseInquiryPage):
         hero.pack(fill="x", padx=22, pady=(12, 8))
         ctk.CTkLabel(hero, text=self._client_name, font=_font(19, "bold"),
                      text_color=TEXT_DARK).pack(side="right")
-        ctk.CTkLabel(hero, text=self._file_name, font=_font(14, "bold"),
-                     text_color=FIB_GREEN).pack(side="right", padx=(14, 0))
         ctk.CTkLabel(hero, text=self._company_name, font=_font(12),
                      text_color=TEXT_MUTED).pack(side="right", padx=(14, 0))
 

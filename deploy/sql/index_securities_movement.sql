@@ -1,66 +1,31 @@
 /*
   فهارس شاشة «حركة أوراق مالية» (تسجيل الحركة المحاسبية لعملاء البنك):
 
-  1. FSPFTRPT — جدول الحركة: مفتاح على الخمسة اللي الشاشة بتفلتر بيهم مع بعض
-     (الفرع، الحساب، رقم الملف، كود الشركة، العملة)، والأعمدة اللي بتتعرض
-     INCLUDE، عشان البحث يبقى seek واحد بدل مسح للجدول.
-  2. FSPFIWPM — جدول التحديث: مفتاح على رقم الحركة (FSHR) اللي بيتوصل بيه
-     بـLEFT JOIN على NSHR، وأعمدة العرض INCLUDE.
-  3. FSPCOMPM — ملف الملفات: مفتاح على كود الملف (PCODE) واسمه INCLUDE، عشان
-     التحقق من كود الملف واسمه يبقى seek صغير.
-  4. tbl_companiestransactionsHistory — جدول السجل اللي الحفظ بيكتب فيه: مفتاح
-     على الخمسة مفاتيح + NDATE + NSEQ، عشان قفل MAX+1 وقت الحفظ يبقى على مدى
-     صغير بدل ما يبقى على الجدول كله (القسم 4 تحت).
+  قاعدة البنك فيها تلات جداول، وأسماؤها زي ما محمد كتبها:
 
-  أسماء الجداول هنا زي ما هي في قاعدة البنك بالظبط: FSPFTRPT / FSPFIWPM /
-  FSPCOMPM، من غير بادئة. البادئة TBL_ بتتضاف بس للجداول اللي بيستوردها
-  الـETL من فولدر (etl.py: f"TBL_{folder_clean}")، والجداول دي مش منهم (محمد
-  أكدها من لوج تشغيل على السيرفر، ٢٩ ديسمبر).
+  1. tbl_companiestransactionsHistory — سجل الحركات، وهو مصدر القائمة على
+     الشاشة: مفتاح على الخمسة (NBR، NCLNT، NDOC، NCOM، NCUR) وأعمدة العرض
+     INCLUDE، عشان البحث يبقى seek واحد. القسم 4 تحت بيضيف فهرس تاني عليه
+     (نفس المفتاح + NDATE + NSEQ) عشان قفل MAX+1 وقت الحفظ يبقى على مدى صغير.
+  2. tbl_companiestransactionUpdate — الرصيد: نفس المفتاح الخمسة، وFSHR /
+     FDATE / FMCOD INCLUDE. القراءة المقفولة (UPDLOCK, HOLDLOCK) بتمشي عليه.
+  3. tbl_companiesBrokerage — اسم الشركة: مفتاح على ccom والاسم cname INCLUDE.
 
-  أسماء الجداول والأعمدة هنا هي نفسها اللي في screen_queries
-  (SECURITIES_MOVEMENT_TABLE / SECURITIES_UPDATE_TABLE / SECURITIES_FILE_TABLE
-  وخريطة الأعمدة بتاعتهم). أي خلاف في اسم عند العميل بيتصلّح من الثابت في
+  الأسماء هنا هي نفسها اللي في screen_queries
+  (SECURITIES_HISTORY_TABLE / SECURITIES_BALANCE_TABLE / SECURITIES_COMPANY_TABLE
+  وخرايط الأعمدة بتاعتهم). أي خلاف في اسم عند العميل بيتصلّح من الثابت في
   البايثون ومن السكربت ده مع بعض.
 
-  ليه:
-  - استعلام الشاشة (screen_queries.securities_movement_rows) بيفلتر على الخمسة
-    مفاتيح مع بعض، وكل احتمال لأرقام الفرع والحساب والملف والشركة والعملة
-    باراميتر مربوط:
-        WHERE m.NBR IN (...) AND m.NCLNT IN (...) AND m.NFILE IN (...)
-          AND m.NCOMP IN (...) AND m.NCUR IN (...)
-    وترتيب المفاتيح هنا مقصود: الفرع الأول بعدين رقم الملف، لأن استعلام الشاشة
-    التاني (عدّ تكرار الملف — ``securities_duplicate_day_query``) بيفلتر على
-    الفرع والملف بس. لو NCLNT جه قبل NFILE، عدّ التكرار مايقدرش يعمل seek:
-    بيمسح كل حركة الفرع (range scan) في كل بحث. بالترتيب ده الاتنين بياخدوا
-    seek: عدّ التكرار على أول عمودين، واستعلام الحركة على الخمسة كلهم (كلهم
-    IN، فالسيرفر بيجمع seeks صغيرة على نفس الفهرس).
-  - الأعمدة اللي الشاشة بتعرضها بتروح INCLUDE، فالاستعلام ياخد بياناته من
-    الفهرس نفسه (covering index) بدل ما يرجع للجدول لكل صف.
-  - من غير الفهارس، كل بحث بيمسح حركة كل العملاء في الفرع كله ويقصّها بالـTOP.
-
-  حدود المفتاح:
-  - لو أي عمود مفتاحي نوعه nvarchar(max) أو varbinary(max) (max_length = -1)،
-    CREATE INDEX بيفشل.
-  - ولو مجموع أطوال أعمدة المفتاح عدّى 900 بايت (حد SQL Server)، الفهرس بيفشل
-    كمان. السكربت بيحسب الاتنين ويقولهم صريح بدل ما يرمي خطأ.
-  - في الحالتين الطريق هو نفس اللي اتعمل في الأسماء الملغاة: جدول بحث صغير
-    بيتحدث ليلاً من الجدول الكبير (deploy/sql/create_cancelled_clients_lookup.sql
-    وcancelled_clients_nightly_job.sql)، والشاشة تقرا منه.
-  - ولو عمود من أعمدة العرض مش موجود في الجدول، السكربت بيقول أي عمود ناقص
-    ومابيعملش الفهرس.
+  حدود المفتاح: أي عمود مفتاحي نوعه max بيمنع الفهرس، ومجموع أطوال المفتاح
+  أكبر من 900 بايت بيمنعه كمان. السكربت بيحسب الاتنين ويقولهم صريح بدل ما يرمي
+  خطأ، ومابيعملش أي فهرس لو عمود ناقص.
 
   الملف بيعمل الفهارس الناقصة بس، ومابيلمسش أي فهرس موجود.
 
       sqlcmd -S <server> -d FIBprod -i deploy\sql\index_securities_movement.sql -E
 
-  قبل التنفيذ:
-  - خد خطة التنفيذ: شغّل استعلام الشاشة في SSMS مع «Include Actual Execution
-    Plan» قبل وبعد، وقارن logical reads.
-  - الجدولين FSPFTRPT وFSPFIWPM جداول حركة: بناء الفهرس بيقرا الجدول كله
-    ويكتب صفحات جديدة، فشغّله في نافذة صيانة وخد بالك من مساحة الداتا واللوج.
-  - لو النسخة Enterprise، ONLINE = ON بيمنع قفل الكتابة وقت البناء (سطر جاهز
-    تحت، شيل التعليق عنه).
-  - @dry_run = 1 بيطبع الأوامر من غير تنفيذ. خليها 0 عشان تنفّذ.
+  قبل التنفيذ: خد خطة التنفيذ قبل وبعد، وشغّله في نافذة صيانة (بناء الفهرس بيقرا
+  الجدول كله). @dry_run = 1 بيطبع الأوامر من غير تنفيذ؛ خليها 0 عشان تنفّذ.
 */
 
 SET NOCOUNT ON;
@@ -71,25 +36,33 @@ DECLARE @dry_run bit = 1;          /* 0 = نفّذ فعلاً */
 DECLARE @keys TABLE (tbl sysname NOT NULL, ordinal int NOT NULL, name sysname NOT NULL,
                      PRIMARY KEY (tbl, ordinal));
 INSERT INTO @keys (tbl, ordinal, name) VALUES
-    (N'FSPFTRPT', 1, N'NBR'),
-    (N'FSPFTRPT', 2, N'NFILE'),
-    (N'FSPFTRPT', 3, N'NCLNT'),
-    (N'FSPFTRPT', 4, N'NCOMP'),
-    (N'FSPFTRPT', 5, N'NCUR'),
-    (N'FSPFIWPM', 1, N'FSHR'),
-    (N'FSPCOMPM', 1, N'PCODE');
+    (N'tbl_companiestransactionsHistory', 1, N'NBR'),
+    (N'tbl_companiestransactionsHistory', 2, N'NCLNT'),
+    (N'tbl_companiestransactionsHistory', 3, N'NDOC'),
+    (N'tbl_companiestransactionsHistory', 4, N'NCOM'),
+    (N'tbl_companiestransactionsHistory', 5, N'NCUR'),
+    (N'tbl_companiestransactionUpdate', 1, N'NBR'),
+    (N'tbl_companiestransactionUpdate', 2, N'NCLNT'),
+    (N'tbl_companiestransactionUpdate', 3, N'NDOC'),
+    (N'tbl_companiestransactionUpdate', 4, N'NCOM'),
+    (N'tbl_companiestransactionUpdate', 5, N'NCUR'),
+    (N'tbl_companiesBrokerage', 1, N'ccom');
 
-/* أعمدة العرض اللي هتروح INCLUDE، صف لكل عمود.
-   قايمة في جدول متغير مش STRING_SPLIT: STRING_SPLIT محتاج SQL Server 2016+
-   ومستوى توافق 130، وقاعدة قديمة متظبطة على 100 كانت هتوقف السكربت قبل ما أي
-   رسالة من الحرّاس تطلع. */
+/* أعمدة العرض اللي هتروح INCLUDE، صف لكل عمود. */
 DECLARE @includes TABLE (tbl sysname NOT NULL, name sysname NOT NULL,
                          PRIMARY KEY (tbl, name));
 INSERT INTO @includes (tbl, name) VALUES
-    (N'FSPFTRPT', N'NCOD'), (N'FSPFTRPT', N'NSHR'), (N'FSPFTRPT', N'NDATE'),
-    (N'FSPFTRPT', N'NTIM'), (N'FSPFTRPT', N'NCOD2'),
-    (N'FSPFIWPM', N'FDATE'), (N'FSPFIWPM', N'FCOD2'), (N'FSPFIWPM', N'FMCOD'),
-    (N'FSPCOMPM', N'PNAME');
+    (N'tbl_companiestransactionsHistory', N'NCODD'),
+    (N'tbl_companiestransactionsHistory', N'NSEQ'),
+    (N'tbl_companiestransactionsHistory', N'NDATE'),
+    (N'tbl_companiestransactionsHistory', N'NTIM'),
+    (N'tbl_companiestransactionsHistory', N'NCOD2'),
+    (N'tbl_companiestransactionsHistory', N'NSHR'),
+    (N'tbl_companiestransactionsHistory', N'NMCOD'),
+    (N'tbl_companiestransactionUpdate', N'FSHR'),
+    (N'tbl_companiestransactionUpdate', N'FDATE'),
+    (N'tbl_companiestransactionUpdate', N'FMCOD'),
+    (N'tbl_companiesBrokerage', N'cname');
 
 DECLARE @plan TABLE (
     tbl sysname PRIMARY KEY,
@@ -98,18 +71,18 @@ DECLARE @plan TABLE (
     include_list nvarchar(400) NULL
 );
 INSERT INTO @plan (tbl, index_name, key_list, include_list) VALUES
-    (N'FSPFTRPT',
-     N'IX_SecuritiesMovement_NBR_NFILE_NCLNT_NCOMP_NCUR',
-     N'NBR, NFILE, NCLNT, NCOMP, NCUR',
-     N'NCOD, NSHR, NDATE, NTIM, NCOD2'),
-    (N'FSPFIWPM',
-     N'IX_SecuritiesUpdate_FSHR',
-     N'FSHR',
-     N'FDATE, FCOD2, FMCOD'),
-    (N'FSPCOMPM',
-     N'IX_SecuritiesFile_PCODE',
-     N'PCODE',
-     N'PNAME');
+    (N'tbl_companiestransactionsHistory',
+     N'IX_SecuritiesHistory_Key',
+     N'NBR, NCLNT, NDOC, NCOM, NCUR',
+     N'NCODD, NSEQ, NDATE, NTIM, NCOD2, NSHR, NMCOD'),
+    (N'tbl_companiestransactionUpdate',
+     N'IX_SecuritiesBalance_Key',
+     N'NBR, NCLNT, NDOC, NCOM, NCUR',
+     N'FSHR, FDATE, FMCOD'),
+    (N'tbl_companiesBrokerage',
+     N'IX_SecuritiesBrokerage_CCode',
+     N'ccom',
+     N'cname');
 
 DECLARE @table sysname, @index sysname, @keys_text nvarchar(200), @include nvarchar(400);
 

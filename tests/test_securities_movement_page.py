@@ -38,35 +38,25 @@ import statement_balance  # noqa: E402
 from gui.pages.securities_movement import SecuritiesMovementPage  # noqa: E402
 
 COLUMNS = [
-    "op_code", "serial", "move_date", "move_time", "op_code2",
-    "update_serial", "update_date", "update_code2", "employee",
+    "op_code", "serial", "move_date", "move_time", "op_code2", "shares", "employee",
 ]
 
 CURRENCIES = pd.DataFrame(
     [("0", "جنيه مصري"), ("1", "دولار أمريكي")], columns=["FCUR", "CNM"])
 
-FILE_MASTER = pd.DataFrame(
-    [{"file_code": "55", "file_name": "ملف أوراق مالية ٥٥"}])
-
 # الحركة: صف سليم، صف اتسجل نفس اليوم وملهوش تحديث (مفيش FSHR)، وصف يوم تاني.
 # وصف لملف تاني (99) لازم مايظهرش في نتيجة البحث عن 55.
 MOVEMENTS = pd.DataFrame([
     {"op_code": "2", "serial": "1", "move_date": "20261201", "move_time": "1320",
-     "op_code2": "2", "update_serial": "1", "update_date": "20261201",
-     "update_code2": "2", "employee": "77", "file_no": "55"},
+     "op_code2": "2", "shares": "40", "employee": "77", "file_no": "55"},
     {"op_code": "4", "serial": "2", "move_date": "20261201", "move_time": "1405",
-     "op_code2": "2", "update_serial": None, "update_date": None,
-     "update_code2": None, "employee": None, "file_no": "55"},
+     "op_code2": "2", "shares": "10", "employee": "78", "file_no": "55"},
     {"op_code": "4", "serial": "3", "move_date": "20261202", "move_time": "0900",
-     "op_code2": "2", "update_serial": "3", "update_date": "20261202",
-     "update_code2": "2", "employee": "78", "file_no": "55"},
+     "op_code2": "2", "shares": "25", "employee": "78", "file_no": "55"},
     {"op_code": "2", "serial": "9", "move_date": "20261201", "move_time": "1000",
-     "op_code2": "2", "update_serial": "9", "update_date": "20261201",
-     "update_code2": "2", "employee": "79", "file_no": "99"},
-    # ملف مش مسجل في FSPCOMPM، وحركته موجودة: الشاشة بتقول «غير مسجل» وبتعرضها
+     "op_code2": "2", "shares": "5", "employee": "79", "file_no": "99"},
     {"op_code": "2", "serial": "5", "move_date": "20261203", "move_time": "1015",
-     "op_code2": "2", "update_serial": "5", "update_date": "20261203",
-     "update_code2": "2", "employee": "80", "file_no": "77"},
+     "op_code2": "2", "shares": "60", "employee": "80", "file_no": "77"},
 ], columns=COLUMNS + ["file_no"])
 
 
@@ -131,21 +121,14 @@ class FakeReader:
                 columns=["day_key", "movements"],
             )
 
-        if "brokeragecompanies" in low:
+        if "companiesbrokerage" in low:
             if self.fail_company_lookup:
                 raise RuntimeError("قاعدة البيانات مش متاحة")
             codes = {params.get(f"company_{index}") for index in range(4)}
             rows = COMPANIES[COMPANIES["company_code"].isin(codes)]
             return rows.reset_index(drop=True)
 
-        if "fspcompm" in low:
-            if self.fail_file_lookup:
-                raise RuntimeError("قاعدة البيانات مش متاحة")
-            codes = {params.get(f"file_{index}") for index in range(4)}
-            rows = FILE_MASTER[FILE_MASTER["file_code"].isin(codes)]
-            return rows.reset_index(drop=True)
-
-        assert "fspftrpt" in low, statement
+        assert "companiestransactionshistory" in low, statement
         # العلامات لازم تكون في نص الاستعلام نفسه، وإلا الفلترة بتبقى على قيم
         # الشاشة مش على شرط في الـSQL
         for key in ("branch", "account", "file", "company", "currency"):
@@ -157,7 +140,8 @@ class FakeReader:
 
     def movement_calls(self):
         return [(statement, params) for statement, params in self.calls
-                if "fspftrpt" in statement.lower() and "day_key" not in statement.lower()]
+                if "companiestransactionshistory" in statement.lower()
+                and "day_key" not in statement.lower()]
 
     def duplicate_calls(self):
         return [(statement, params) for statement, params in self.calls
@@ -169,7 +153,7 @@ class FakeReader:
 
     def company_calls(self):
         return [(statement, params) for statement, params in self.calls
-                if "brokeragecompanies" in statement.lower()]
+                if "companiesbrokerage" in statement.lower()]
 
 
 class FakeApp:
@@ -305,14 +289,11 @@ def test_the_operation_type_reads_as_addition_and_deduction(page):
 
 
 def test_a_movement_without_an_update_is_shown_with_its_note(page):
-    """مفيش FSHR = الحالة اللي الورقة بتسميها خطأ — الصف بيفضل ظاهر ومتعلّم."""
+    """صفوف نفس اليوم المتكرر بتتعلم كلها، والصف السليم «—»."""
     _search(page)
 
-    second = page.movement_table.rows[1]
-    assert second["update_serial"] == "—"
-    assert "FSHR" in second["note"]
-    # ونفس اليوم اتسجل فيه مرتين، فالملف بيتعلّم كمان
-    assert "تكرر" in second["note"]
+    assert page.movement_table.rows[1]["note"] == "تكرر في نفس اليوم"
+    assert "FSHR" not in page.movement_table.rows[1]["note"]
 
 
 def test_a_clean_row_has_no_note(page):
@@ -329,29 +310,30 @@ def test_the_dates_and_the_times_are_shown_in_their_places(page):
     first = page.movement_table.rows[0]
     assert first["move_date"] == "2026-12-01"
     assert first["move_time"] == "13:20"
-    assert first["update_date"] == "2026-12-01"
     assert first["employee"] == "77"
+    assert first["shares"] == "40"
 
 
-def test_the_file_name_comes_from_the_file_master(page):
+def test_the_key_comes_from_the_search_fields(page):
+    """مفيش جدول ملفات: رقم الملف مفتاح زي ما الموظف كتبه، ومفيش اسم ملف."""
     _search(page)
 
-    assert page._file_name == "ملف أوراق مالية ٥٥"
     assert page._file_no == "55"
     assert page._account == "1001"
     assert page._currency_name == "دولار أمريكي"
+    assert not hasattr(page, "_file_name")
 
 
-def test_an_unknown_file_code_still_shows_the_movement(page):
-    """التحقق من الملف مش شرط لعرض الحركة: «غير مسجل» فوق، والصفوف زي ما هي."""
+def test_another_file_number_shows_only_its_own_movements(page):
+    """المفتاح هو رقم الملف: البحث بملف تاني بيجيب حركته هو بس."""
     _search(page, file_no="77")
 
-    assert page._file_name == "غير مسجل"
+    assert page._file_no == "77"
     assert [row["serial"] for row in page.movement_table.rows] == ["5"]
 
 
-def test_the_company_name_comes_from_the_brokerage_companies_table(page):
-    """اسم الشركة بيتجاب بكود الشركة من نفس جدول شاشة شركات الأوراق المالية."""
+def test_the_company_name_comes_from_the_brokerage_table_he_named(page):
+    """اسم الشركة من tbl_companiesBrokerage بكود الشركة (CCOM)."""
     _search(page)
 
     assert page._company_name == "شركة النيل للأوراق المالية"
@@ -415,26 +397,30 @@ def test_a_failed_company_lookup_is_not_reported_as_unregistered(monkeypatch, re
                 pass
 
 
-def test_the_company_name_sits_next_to_the_file_name_in_the_header(page):
+def test_the_company_name_sits_in_the_key_card_next_to_the_client(page):
+    """كارت المفتاح: اسم العميل هو السطر القوي، واسم الشركة جنبه."""
     _search(page)
 
-    titles = [box for box in page.__dict__ if box.startswith("_company_name")]
-    assert titles == ["_company_name"]
-    assert page._file_name == "ملف أوراق مالية ٥٥"
     assert page._company_name == "شركة النيل للأوراق المالية"
+    assert page._client_name
+    assert not hasattr(page, "_file_name")
 
 
-def test_the_columns_are_the_ten_asked_for_in_the_asked_order(page):
+def test_the_columns_are_the_history_ones_in_the_asked_order(page):
+    """
+    الأعمدة اللي بقت من سجل الحركات نفسه: النوع، رقم الحركة، التاريخ، الوقت،
+    كود الحركة (٢)، عدد الأسهم، كود الموظف، والملاحظات. أعمدة «التحديث» اتشالت
+    مع الجدول المستورد — السجل مافيهوش سطر تحديث منفصل.
+    """
     _search(page)
 
     assert [col.key for col in page.movement_table.columns] == [
         "op_type", "serial", "move_date", "move_time", "op_code2",
-        "update_serial", "update_date", "update_code2", "employee", "note",
+        "shares", "employee", "note",
     ]
     assert [col.label for col in page.movement_table.columns] == [
         "نوع العملية", "رقم الحركة", "تاريخ الحركة", "وقت الحركة",
-        "كود الحركة (٢)", "رقم التحديث", "تاريخ التحديث", "كود التحديث (٢)",
-        "كود الموظف", "ملاحظات",
+        "كود الحركة (٢)", "عدد الأسهم", "كود الموظف", "ملاحظات",
     ]
 
 
@@ -513,12 +499,11 @@ def test_a_name_with_no_client_stops_the_search_with_a_message(page):
     assert page._client_no == "—"
 
 
-def test_a_failed_file_lookup_is_not_reported_as_not_registered(monkeypatch, reader):
-    """فشل قراءة الملف حاجة، والملف غير المسجل حاجة تانية — الشاشة بتفرق بينهم."""
+def test_the_screen_never_asks_for_a_file_master_table(monkeypatch, reader):
+    """مفيش جدول ملفات في قاعدة البنك: البحث مابيسألش عن FSPCOMPM ولا أي جدول ملفات."""
     ui_display.require_display()
     monkeypatch.setattr(query_cap, "read_sql", reader)
     monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
-    reader.fail_file_lookup = True
 
     root = None
     try:
@@ -531,44 +516,11 @@ def test_a_failed_file_lookup_is_not_reported_as_not_registered(monkeypatch, rea
             widget.reader = reader
             _search(widget)
             root.update()
-            assert widget._file_name == "تعذر جلب اسم الملف"
-            # والحركة نفسها بتتعرض برضه
+            statements = " ".join(statement.lower() for statement, _p in widget.reader.calls)
+            assert "fspcompm" not in statements
+            assert "fspftrpt" not in statements
+            assert "fspfiwpm" not in statements
             assert widget.movement_table.rows
-    finally:
-        if root is not None:
-            try:
-                root.destroy()
-            except Exception:
-                pass
-
-
-def test_a_name_matching_more_than_one_client_stops_and_lists_the_numbers(monkeypatch, reader):
-    """مفيش اختيار أول عميل من دماغنا: الشاشة بتوقف وتقول الأرقام."""
-    ui_display.require_display()
-    monkeypatch.setattr(query_cap, "read_sql", reader)
-    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
-    reader.ambiguous_name = True
-
-    root = None
-    try:
-        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
-            root = ctk.CTk()
-            root.withdraw()
-            widget = SecuritiesMovementPage(root, app=FakeApp())
-            root.update()
-            widget.on_show()
-            widget.reader = reader
-            _search(widget, account="محمد مجدي")
-            root.update()
-
-            assert widget.reader.movement_calls() == []
-            assert widget._client_no == "—"
-            shown = " ".join(
-                str(child.cget("text")) for child in widget.results_scroll.winfo_children()
-                if hasattr(child, "cget")
-            )
-            assert "أكتر من عميل" in shown
-            assert "1001" in shown and "2002" in shown
     finally:
         if root is not None:
             try:

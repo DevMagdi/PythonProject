@@ -366,38 +366,30 @@ def test_the_brokerage_index_script_says_what_to_do_when_the_key_does_not_fit():
 # ---------------------------------------------------------------------------
 def test_the_securities_index_script_covers_exactly_what_the_code_queries():
     """
-    مفاتيح الفهارس = شروط الاستعلام بالظبط، وأعمدة العرض INCLUDE، وأسماء
-    الجداول والأعمدة من ثوابت البايثون نفسها — مش نسخة تانية من الأسماء.
+    مفاتيح الفهارس = شروط الاستعلام بالظبط، وأسماء الجداول والأعمدة من ثوابت
+    البايثون نفسها: سجل الحركات والرصيد وجدول الشركات.
     """
     import screen_queries
 
     script = _text("deploy/sql/index_securities_movement.sql")
     query, _params = screen_queries.securities_movement_rows("001", "1001", "55", "10", "1")
-    file_query, _file_params = screen_queries.securities_file_row("55")
 
-    for table in (screen_queries.SECURITIES_MOVEMENT_TABLE,
-                  screen_queries.SECURITIES_UPDATE_TABLE,
-                  screen_queries.SECURITIES_FILE_TABLE):
+    for table in (screen_queries.SECURITIES_HISTORY_TABLE,
+                  screen_queries.SECURITIES_BALANCE_TABLE,
+                  screen_queries.SECURITIES_COMPANY_TABLE):
         assert table in script, table
 
     for key in ("branch", "account", "file_no", "company", "currency"):
-        column = screen_queries.SECURITIES_MOVEMENT_COLUMNS[key]
+        column = screen_queries.SECURITIES_HISTORY_COLUMNS[key]
         assert column in query, column
         assert f"N'{column}'" in script, column
 
-    for key in ("serial", "date", "code2", "employee"):
-        column = screen_queries.SECURITIES_UPDATE_COLUMNS[key]
-        assert column in query, column
-        assert f"N'{column}'" in script, column
+    # أعمدة العرض اللي الشاشة بتقراها من السجل
+    for key in ("operation", "serial", "date", "time", "cancel_code"):
+        assert f"N'{screen_queries.SECURITIES_HISTORY_COLUMNS[key]}'" in script, key
 
-    for key in ("code", "name"):
-        column = screen_queries.SECURITIES_FILE_COLUMNS[key]
-        assert column in file_query, column
-        assert f"N'{column}'" in script, column
-
-    # أعمدة العرض اللي في الشاشة كلها INCLUDE في السكربت
-    for key in ("op_code", "serial", "date", "time", "op_code2"):
-        assert f"N'{screen_queries.SECURITIES_MOVEMENT_COLUMNS[key]}'" in script
+    for gone in ("FSPFTRPT", "FSPFIWPM", "FSPCOMPM"):
+        assert gone not in script.upper()
 
 
 def test_the_securities_index_script_is_dry_run_by_default():
@@ -406,19 +398,18 @@ def test_the_securities_index_script_is_dry_run_by_default():
     assert "sp_executesql" in script
 
 
-def test_the_movement_index_leads_with_the_branch_then_the_file():
+def test_the_history_index_leads_with_the_branch_then_the_file():
     """
-    ترتيب المفاتيح مقصود: NBR بعدين NFILE، لأن عدّ تكرار الملف بيفلتر على
-    الاتنين بس. لو NCLNT جه قبل NFILE، العدّ مايقدرش يعمل seek ويبقى range scan
-    لكل حركة في الفرع — واستعلام الحركة الخمسة كلهم IN فالسيك بتاعه شغّال.
+    ترتيب المفاتيح مقصود: NBR بعدين NCLNT بعدين NDOC، لأن عدّ تكرار الملف
+    بيفلتر على الفرع والملف بس. الاستعلام الخمسة كلهم IN فالسيك بتاعه شغّال،
+    والعدّ بيلاقي الفرع والملف في أول الفهرس.
     """
     script = _text("deploy/sql/index_securities_movement.sql")
 
-    assert "(N'FSPFTRPT', 1, N'NBR')" in script
-    assert "(N'FSPFTRPT', 2, N'NFILE')" in script
-    assert "(N'FSPFTRPT', 3, N'NCLNT')" in script
-    assert "N'NBR, NFILE, NCLNT, NCOMP, NCUR'" in script
-    assert "N'NBR, NCLNT, NFILE, NCOMP, NCUR'" not in script
+    assert "(N'tbl_companiestransactionsHistory', 1, N'NBR')" in script
+    assert "(N'tbl_companiestransactionsHistory', 2, N'NCLNT')" in script
+    assert "(N'tbl_companiestransactionsHistory', 3, N'NDOC')" in script
+    assert "N'NBR, NCLNT, NDOC, NCOM, NCUR'" in script
 
 
 def test_the_history_index_keeps_the_max_plus_one_lock_narrow():
