@@ -5,7 +5,7 @@
 اللي بيتحرس هنا:
 - الخمسة مفاتيح (الفرع، الحساب، رقم الملف، كود الشركة، العملة) كلهم في الـWHERE،
   وكلهم باراميترات مربوطة — ولا قيمة واحدة محطوطة في نص الاستعلام.
-- الحركة بتتوصل بالتحديث عن طريق رقم الحركة (NSHR = FSHR) بـLEFT JOIN: الحركة
+- الحركة من سجل الحركات نفسه: مفيش جدول تحديث مستورد ولا JOIN عليه.
   اللي ملهاش تحديث لازم تظهر برضه، ومش تتشال من النتيجة.
 - الأعمدة اللي الشاشة بتعرضها بس هي اللي بترجع — مفيش SELECT *.
 - أسماء الجداول والأعمدة كلها في مكان واحد، وكلها معرّفات بسيطة (مش نص SQL).
@@ -385,7 +385,7 @@ def test_the_balance_read_is_locked_and_returns_the_stored_keys():
     for alias in ("AS BRANCH", "AS ACCOUNT", "AS FILE_NO", "AS COMPANY",
                   "AS CURRENCY", "AS SHARES"):
         assert alias in upper, alias
-    for key in ("NBR", "NCLNT", "NDOC", "NCOM", "NCUR"):
+    for key in ("FBR", "FCLNT", "FDOC", "FCOM", "FCUR"):
         assert f"[{key}] IN (:" in upper, key
     assert params["branch_0"] == "001" and params["file_0"] == "55"
 
@@ -409,7 +409,9 @@ def test_the_balance_update_is_relative_and_guarded_not_absolute():
     assert "[FSHR] >= :delta" not in flat_add
     assert "[FDATE] = :move_date" in flat_add
     assert "[FMCOD] = :employee" in flat_add
-    assert "[NBR] = :branch" in flat_add
+    assert "[FBR] = :branch" in flat_add
+    assert "[FDOC] = :file_no" in flat_add
+    assert "[FCOM] = :company" in flat_add
     assert add_params["delta"] == 5
 
     deduct_sql, deduct_params = screen_queries.securities_balance_delta_update(

@@ -41,11 +41,11 @@ INSERT INTO @keys (tbl, ordinal, name) VALUES
     (N'tbl_companiestransactionsHistory', 3, N'NDOC'),
     (N'tbl_companiestransactionsHistory', 4, N'NCOM'),
     (N'tbl_companiestransactionsHistory', 5, N'NCUR'),
-    (N'tbl_companiestransactionUpdate', 1, N'NBR'),
-    (N'tbl_companiestransactionUpdate', 2, N'NCLNT'),
-    (N'tbl_companiestransactionUpdate', 3, N'NDOC'),
-    (N'tbl_companiestransactionUpdate', 4, N'NCOM'),
-    (N'tbl_companiestransactionUpdate', 5, N'NCUR'),
+    (N'tbl_companiestransactionUpdate', 1, N'FBR'),
+    (N'tbl_companiestransactionUpdate', 2, N'FCLNT'),
+    (N'tbl_companiestransactionUpdate', 3, N'FDOC'),
+    (N'tbl_companiestransactionUpdate', 4, N'FCOM'),
+    (N'tbl_companiestransactionUpdate', 5, N'FCUR'),
     (N'tbl_companiesBrokerage', 1, N'ccom');
 
 /* أعمدة العرض اللي هتروح INCLUDE، صف لكل عمود. */

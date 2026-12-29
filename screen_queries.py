@@ -340,7 +340,7 @@ def brokerage_company_rows(company_code):
 # مفيش جدول حركة مستورد ولا جدول ملفات، فالشاشة مش بتسأل عن أي جدول تاني.
 # الأعمدة في الجدولين الأولين: NBR، NCLNT، NDOC (الملف)، NCOM (الشركة)، NCUR،
 # وفي السجل كمان NDATE / NTIM / NSEQ / NCODD / NSHR / NCOD2 / NMCOD، وفي
-# الرصيد FSHR / FDATE / FMCOD.
+# الرصيد FSHR / FDATE / FMCOD / FCOD2.
 # شركة الأوراق المالية: اسم الجدول اللي محمد كتبه بنفسه، والأعمدة CCOM/CNAME.
 SECURITIES_COMPANY_TABLE = "tbl_companiesBrokerage"
 
@@ -611,20 +611,22 @@ def securities_client_numbers_by_name(name, branch_code):
 SECURITIES_BALANCE_TABLE = "tbl_companiestransactionUpdate"
 SECURITIES_HISTORY_TABLE = "tbl_companiestransactionsHistory"
 
-# أعمدة جدول الرصيد. اللي محمد سمّاه بالنص: FSHR (رصيد الأسهم). مفاتيح الفلترة
+# أعمدة جدول الرصيد بأسمائها عنده: FBR، FCLNT، FDOC، FCOM، FCUR، وFSHR
+# (رصيد الأسهم — مش FSHR)، وFDATE / FMCOD / FCOD2. مفاتيح الفلترة
 # اللي قال عليها (الفرع والحساب والملف والشركة والعملة) بنفس أسماء جدول الحركة،
 # والعمودين اللي كان فيهم خلاف اتحددوا بأجوبة محمد (٢٩ ديسمبر):
 # - ``date``: FDATE — مش FCOD2 (FCOD2 فضل «بيحوزه (٢)» زي الورقة).
 # - ``employee``: FMCOD — مش Fmode ولا FMCODE.
 SECURITIES_BALANCE_COLUMNS = {
-    "branch": "NBR",
-    "account": "NCLNT",
-    "file_no": "NDOC",
-    "company": "NCOM",
-    "currency": "NCUR",
+    "branch": "FBR",
+    "account": "FCLNT",
+    "file_no": "FDOC",
+    "company": "FCOM",
+    "currency": "FCUR",
     "shares": "FSHR",
     "date": "FDATE",
     "employee": "FMCOD",
+    "cancel_code": "FCOD2",
 }
 
 # أعمدة سجل الحركات — كلها بأسماء محمد حرفيًا.
