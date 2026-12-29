@@ -1049,24 +1049,21 @@ def test_an_ordinary_error_is_not_retried(movement_page):
     assert boom.calls == 1
 
 
-def test_the_balance_is_shown_before_any_movement(page):
+def test_the_search_never_reads_the_balance(page):
     """
-    الرصيد (FSHR) بيظهر في كارت المفتاح بعد البحث — الموظف لازم يشوفه قبل ما
-    يخصم، وأعمدة التحديث اللي كانت في الجدول اتشالت.
+    الرصيد مالوش لازمة على الشاشة: قراءته في ترانزاكشن الحفظ بس (فحص الخصم
+    والتحديث المشروط). البحث مابيقراش صف الرصيد خالص، ومفيش خلية رصيد.
     """
     _search(page)
 
-    assert page._balance == "1,250"
     balance_calls = [statement for statement, _p in page.reader.calls
                      if "companiestransactionupdate" in statement.lower()]
-    assert len(balance_calls) == 1
-    # قراءة عرض من غير أقفال: القفل بتاع الحفظ بس
-    assert "UPDLOCK" not in balance_calls[0].upper()
-    assert "HOLDLOCK" not in balance_calls[0].upper()
+    assert balance_calls == []
+    assert not hasattr(page, "_balance")
 
 
-def test_a_key_without_a_balance_row_says_so_and_still_shows_the_movements(monkeypatch, reader):
-    """مفيش صف رصيد: الشاشة بتقول «مش موجود» وتكمل تعرض الحركة."""
+def test_a_failed_balance_read_never_affects_the_search(monkeypatch, reader):
+    """حتى لو قراءة الرصيد بتفشل، البحث بيعرض الحركة: الشاشة مش بتقراه أصلاً."""
     ui_display.require_display()
     reader.balance = None
     monkeypatch.setattr(query_cap, "read_sql", reader)
@@ -1083,8 +1080,8 @@ def test_a_key_without_a_balance_row_says_so_and_still_shows_the_movements(monke
             widget.reader = reader
             _search(widget)
             root.update()
-            assert widget._balance == "مش موجود"
             assert widget.movement_table.rows
+            assert not hasattr(widget, "_balance")
     finally:
         if root is not None:
             try:
