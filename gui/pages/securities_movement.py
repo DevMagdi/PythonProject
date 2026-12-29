@@ -449,8 +449,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         boxes = (
             ("العملة", self._currency_name, TEXT_DARK),
-            ("اسم الشركة", self._company_name, FIB_GREEN),
             ("كود الشركة", self._company, TEXT_DARK),
+            ("اسم الشركة", self._company_name, FIB_GREEN),
             ("اسم الملف", self._file_name, FIB_GREEN),
             ("رقم الملف", self._file_no, TEXT_DARK),
             ("اسم العميل", self._client_name, FIB_GREEN),
