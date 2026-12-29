@@ -22,6 +22,7 @@
 - الملف اللي اتسجل أكتر من مرة في نفس اليوم بيتعلّم في خانة الملاحظات.
 - أسماء الجداول والأعمدة كلها في ``screen_queries`` — مفيش اسم جدول هنا.
 """
+import datetime
 import logging
 
 import customtkinter as ctk
@@ -29,7 +30,9 @@ import pandas as pd
 from sqlalchemy import text
 from tkinter import messagebox
 
+import identity
 import screen_queries
+from gui.securities_movement_form import MovementForm, MovementRejected
 import statement_balance
 from utils import safe_table
 
@@ -65,6 +68,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._currency_name = "—"
         self._more = False
         self._duplicated_days = set()
+        self._key_context = None
+        self._build_movement_bar()
         # الاسم -> الكود، من نفس القائمة اللي في القائمة: مفيش استعلام وقت البحث
         self._currency_by_name = {}
         self._currencies_loaded = False
@@ -215,6 +220,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
             return
 
         self._branch_label = branch_name
+        self._branch_code = branch_code
+        self._currency_code = currency_code
         self._file_no = file_no
         self._account = account
         self._company = company_code
@@ -291,6 +298,182 @@ class SecuritiesMovementPage(BaseInquiryPage):
             )
         return numbers[0]
 
+    def _build_movement_bar(self):
+        """
+        شريط تحت خالص فيه زرارين واضحين جنب بعض: «إضافة» و«خصم».
+
+        الزرارين مايشتغلوش قبل بحث ناجح، لأن الحركة محتاجة المفتاح الخمسة اللي
+        اتجاب من البحث (فرع، حساب، ملف، شركة، عملة).
+        """
+        bar = ctk.CTkFrame(self.main_container, fg_color=CARD_BG, corner_radius=12,
+                           border_width=1, border_color="#CBD5E1")
+        bar.pack(side="bottom", fill="x", padx=12, pady=(0, 10))
+        self._movement_bar = bar
+
+        buttons = ctk.CTkFrame(bar, fg_color="transparent")
+        buttons.pack(pady=10)
+
+        self.add_button = ctk.CTkButton(
+            buttons, text="إضافة", font=("Segoe UI", 16, "bold"),
+            fg_color=FIB_GREEN, hover_color="#004426", text_color="#FFFFFF",
+            width=170, height=44, corner_radius=8,
+            command=lambda: self.open_movement_form(screen_queries.SECURITIES_ADD),
+        )
+        self.add_button.pack(side="left", padx=12)
+
+        self.deduct_button = ctk.CTkButton(
+            buttons, text="خصم", font=("Segoe UI", 16, "bold"),
+            fg_color="#B45309", hover_color="#8A3F07", text_color="#FFFFFF",
+            width=170, height=44, corner_radius=8,
+            command=lambda: self.open_movement_form(screen_queries.SECURITIES_DEDUCT),
+        )
+        self.deduct_button.pack(side="left", padx=12)
+
+        self._set_movement_buttons(enabled=False)
+
+    def _set_movement_buttons(self, enabled):
+        state = "normal" if enabled else "disabled"
+        for button in (getattr(self, "add_button", None), getattr(self, "deduct_button", None)):
+            if button is not None:
+                try:
+                    button.configure(state=state)
+                except Exception as exc:  # الشاشة بتتقفل
+                    logging.warning("تعذر تحديث زر الحركة: %s", exc)
+
+    # =========================================================
+    # 🧾 الفورم: عدد الأسهم + التاريخ والوقت + كود الموظف
+    # =========================================================
+    def open_movement_form(self, kind):
+        if not self._key_context:
+            messagebox.showwarning("تنبيه", "اعمل بحث الأول — الحركة محتاجة الفرع والحساب والملف والشركة والعملة")
+            return None
+        employee = identity.current_identity()["user"]
+        form = MovementForm(self.winfo_toplevel(), kind=kind, employee=employee,
+                            on_save=self._submit_movement)
+        return form
+
+    def _submit_movement(self, kind, shares):
+        """حفظ الحركة: تحقق، بعدين شغل في الخلفية."""
+        shares_number = screen_queries.securities_parse_shares(shares)
+        if shares_number is None:
+            messagebox.showwarning("تنبيه", "عدد الأسهم لازم يكون رقم صحيح أكبر من صفر")
+            return False
+
+        context = dict(self._key_context or {})
+        if not context:
+            messagebox.showwarning("تنبيه", "اعمل بحث الأول")
+            return False
+
+        moment = datetime.datetime.now()
+
+        def work():
+            engine = self.get_engine()
+            if not engine:
+                raise Exception(DB_UNAVAILABLE_MESSAGE)
+            try:
+                return self._apply_movement(engine, context, kind, shares_number, moment)
+            except MovementRejected as rejection:
+                return ("rejected", str(rejection), 0)
+
+        self.run_async(work, self._on_movement_saved)
+        return True
+
+    def _apply_movement(self, engine, context, kind, shares, moment):
+        """
+        الحركة كلها في خطوات مرتّبة، وقبل أي كتابة: منع التكرار ثم الرصيد.
+
+        أي رفض بيرمي ``MovementRejected`` ومالوش أي كتابة على الداتابيز.
+        """
+        def read(sql_text, params):
+            return query_cap.read_sql(text(sql_text), engine, params=params)
+
+        keys = (context["branch_code"], context["account"], context["file_no"],
+                context["company"], context["currency"])
+        operation = screen_queries.securities_operation_code(kind)
+        day = moment.strftime("%Y%m%d")
+
+        # ١) نفس الحركة بالظبط في نفس اليوم ممنوعة
+        duplicate_sql, duplicate_params = screen_queries.securities_history_duplicate_count(
+            *keys, day, operation, shares)
+        duplicate_frame = read(duplicate_sql, duplicate_params)
+        matches = 0
+        if duplicate_frame is not None and not duplicate_frame.empty:
+            matches = int(float(duplicate_frame["matches"].iloc[0] or 0))
+        if matches > 0:
+            raise MovementRejected(
+                "الحركة دي مسجلة قبل كده النهاردة بنفس الأرقام — ممنوع تسجيل نفس الحركة مرتين في نفس اليوم"
+            )
+
+        # ٢) الرصيد الحالي
+        balance_sql, balance_params = screen_queries.securities_balance_row(*keys)
+        balance_frame = read(balance_sql, balance_params)
+        if balance_frame is None or balance_frame.empty:
+            raise MovementRejected("مفيش رصيد مسجل للمفتاح ده في جدول التحديث")
+
+        balance_value = balance_frame["shares"].iloc[0]
+        try:
+            balance = int(float(balance_value))
+        except (TypeError, ValueError):
+            balance = 0
+
+        # ٣) الخصم: صفر أو أكبر من الرصيد ممنوع — قبل أي حفظ
+        if kind == screen_queries.SECURITIES_DEDUCT:
+            allowed, message = screen_queries.securities_deduction_check(balance, shares)
+            if not allowed:
+                raise MovementRejected(message)
+
+        new_balance = screen_queries.securities_new_balance(balance, shares, kind)
+
+        # ٤) رقم النمارة (nseq) — مصدره لسه سؤال مفتوح لمحمد (شوف ``_next_serial``)
+        serial = self._next_serial(engine, keys, day)
+
+        employee = identity.current_identity()["user"]
+        steps = [
+            screen_queries.securities_balance_update(
+                new_balance, *keys, employee, moment.strftime("%Y-%m-%d %H:%M:%S")),
+            screen_queries.securities_history_insert(
+                *keys, shares, operation, day, moment.strftime("%H%M%S"), serial, employee),
+        ]
+        # التحديث والإدخال في ترانزاكشن واحدة: يا الاتنين يا ولا حاجة
+        self._run_transaction(engine, steps)
+        return ("saved", kind, new_balance)
+
+    def _next_serial(self, engine, keys, day):
+        """
+        رقم النمارة (nseq) للحركة الجديدة.
+
+        **افتراض مؤقت**: الورقة والنص ماقالوش منين بييجي رقم النمارة، فبيتحسب
+        MAX(nseq)+1 لنفس المفتاح ونفس اليوم — في مكان واحد هنا عشان يتغيّر لما
+        محمد يقول مصدره الحقيقي.
+        """
+        sql, params = screen_queries.securities_next_serial_query(*keys, day)
+        frame = query_cap.read_sql(text(sql), engine, params=params)
+        if frame is None or frame.empty:
+            return "1"
+        value = frame["next_serial"].iloc[0]
+        try:
+            return str(int(float(value)))
+        except (TypeError, ValueError):
+            return "1"
+
+    def _run_transaction(self, engine, steps):
+        """تنفيذ خطوات الكتابة في ترانزاكشن واحدة (الاختبارات بتستبدلها)."""
+        with engine.begin() as connection:
+            for sql_text, params in steps:
+                connection.execute(text(sql_text), params)
+
+    def _on_movement_saved(self, result):
+        if result and result[0] == "rejected":
+            messagebox.showwarning("ممنوع", result[1])
+            return
+        if not result or result[0] != "saved":
+            return
+        kind, new_balance = result[1], result[2]
+        action = "الإضافة" if kind == screen_queries.SECURITIES_ADD else "الخصم"
+        messagebox.showinfo("تم", f"تم تسجيل {action}. رصيد الأسهم بقى {new_balance:,}")
+        # نعيد البحث عشان الرصيد والحركة الجديدة يبانوا على طول
+        self.on_search()
+
     def _duplicate_days(self, engine, file_no, branch_code):
         """
         أيام الملف اللي اتسجلت فيها حركة أكتر من مرة — استعلام صغير على الملف
@@ -366,6 +549,14 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._company_name = company_name
         self._file_name = file_name
         self._duplicated_days = duplicated_days
+        # المفتاح اللي الحركة هتتسجل عليه — من البحث الناجح بس
+        self._key_context = {
+            "branch_code": getattr(self, "_branch_code", ""),
+            "account": client_no,
+            "file_no": self._file_no,
+            "company": self._company,
+            "currency": getattr(self, "_currency_code", ""),
+        }
         self._render_page()
 
     # =========================================================
@@ -376,9 +567,12 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         if self._current_df.empty:
             self.show_empty()
+            self._set_movement_buttons(enabled=bool(self._key_context))
             return
 
         self._render_header()
+
+        self._set_movement_buttons(enabled=True)
 
         duplicated_days = self._duplicated_days
 

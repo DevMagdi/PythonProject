@@ -180,6 +180,29 @@ GO
 */
 
 /* ---------------------------------------------------------------
+   4-ج) شاشة «حركة أوراق مالية»: زرارَي إضافة وخصم
+   ---------------------------------------------------------------
+   الشاشة دي أول شاشة في البرنامج بتكتب على بيانات البنك: بتعدّل رصيد الأسهم
+   (FSHR) في جدول التحديث، وبتضيف سجل حركة في جدول السجل. الحساب اللي البرنامج
+   بيشتغل بيه معاه SELECT بس على dbo، فمن غير السطرين دول الحفظ بيرجع خطأ
+   صلاحية (229) والشاشة بتقولها للموظف.
+
+   أقل صلاحية ممكنة: UPDATE على عمود الرصيد في جدول واحد، وINSERT في جدول
+   السجل — من غير DELETE ومن غير DDL. الأسماء زي
+   screen_queries.SECURITIES_BALANCE_TABLE وSECURITIES_HISTORY_TABLE.
+*/
+IF OBJECT_ID(N'dbo.tbl_companiestransactionsupdate') IS NOT NULL
+    GRANT SELECT, UPDATE ON dbo.tbl_companiestransactionsupdate TO FGS_RUNTIME;
+ELSE
+    PRINT N'تحذير: جدول tbl_companiestransactionsupdate مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+GO
+IF OBJECT_ID(N'dbo.tbl_companiestransactionshistory') IS NOT NULL
+    GRANT SELECT, INSERT ON dbo.tbl_companiestransactionshistory TO FGS_RUNTIME;
+ELSE
+    PRINT N'تحذير: جدول tbl_companiestransactionshistory مش موجود — راجع اسمه مع العميل قبل الشاشة.';
+GO
+
+/* ---------------------------------------------------------------
    5) قراءة السجل للدعم
    --------------------------------------------------------------- */
 IF NOT EXISTS (SELECT 1 FROM sys.database_principals WHERE name = 'FGS_SUPPORT_READER' AND type = 'R')

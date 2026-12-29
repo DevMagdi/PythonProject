@@ -428,3 +428,22 @@ def test_the_securities_index_script_says_what_to_do_when_the_key_does_not_fit()
     assert "create_cancelled_clients_lookup.sql" in script
     # قاعدة قديمة: مفيش STRING_SPLIT في الكود (بيتشرح في تعليق بس)
     assert "FROM STRING_SPLIT" not in script
+
+
+def test_the_privilege_script_grants_the_write_screen_its_two_tables():
+    """
+    أول شاشة بتكتب على بيانات البنك: UPDATE على الرصيد وINSERT في السجل،
+    والأسماء من ثوابت البايثون نفسها.
+    """
+    import screen_queries
+
+    script = _text("deploy/sql/least_privilege.sql")
+
+    # الأسماء دي هي نفسها ثوابت البايثون (الاختبار اللي تحت بيثبت ده)
+    assert screen_queries.SECURITIES_BALANCE_TABLE == "tbl_companiestransactionsupdate"
+    assert screen_queries.SECURITIES_HISTORY_TABLE == "tbl_companiestransactionshistory"
+    assert "GRANT SELECT, UPDATE ON dbo.tbl_companiestransactionsupdate" in script
+    assert "GRANT SELECT, INSERT ON dbo.tbl_companiestransactionshistory" in script
+    # مفيش DELETE على بيانات البنك
+    assert "DELETE ON dbo.tbl_companiestransactionshistory" not in script
+    assert "DELETE ON dbo.tbl_companiestransactionsupdate" not in script

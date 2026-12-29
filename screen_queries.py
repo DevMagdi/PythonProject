@@ -688,3 +688,270 @@ def securities_client_numbers_by_name(name, branch_code):
     params["name_shrunk"] = f"{shrunk}%" if shrunk else ""
     params["name_spaced"] = f"%{spaced}%" if spaced else ""
     return sql, params
+
+
+# =========================================================
+# ✍️ تسجيل حركة (إضافة / خصم) — رصيد الأسهم وسجل الحركات
+# =========================================================
+# أسماء الجدولين زي ما محمد كتبهم في النص التاني (الشكل المصحّح: «comapnies» في
+# الأول كانت غلطة كتابة). الجدولين دول بتاعين البرنامج مش مستوردين، فمفيش بادئة
+# TBL_ — زي tbl_brokerageCompanies.
+SECURITIES_BALANCE_TABLE = "tbl_companiestransactionsupdate"
+SECURITIES_HISTORY_TABLE = "tbl_companiestransactionshistory"
+
+# أعمدة جدول الرصيد. اللي محمد سمّاه بالنص: FSHR (رصيد الأسهم). مفاتيح الفلترة
+# اللي قال عليها (الفرع والحساب والملف والشركة والعملة) بنفس أسماء جدول الحركة،
+# والعمودين اللي بينهم خلاف في النصين (الوقت وكود الموظف) في سطرين لوحدهم:
+# - ``move_time``: ورقة الصبح قالت FDATE للتاريخ وFcOD2 «بيحوزه (٢)»، والنص
+#   الجديد بيقول التاريخ والوقت هو FCOD2 — مأخوذ بالنص الأحدث، والتغيير سطر واحد.
+# - ``employee``: الورقة قالت Fmode، والنص الجديد قال FMCODE — مأخوذ بالأحدث.
+SECURITIES_BALANCE_COLUMNS = {
+    "branch": "NBR",
+    "account": "NCLNT",
+    "file_no": "NFILE",
+    "company": "NCOMP",
+    "currency": "NCUR",
+    "shares": "FSHR",
+    "move_time": "FCOD2",
+    "employee": "FMCODE",
+}
+
+# أعمدة سجل الحركات — كلها بأسماء محمد حرفيًا.
+SECURITIES_HISTORY_COLUMNS = {
+    "file_no": "NDOC",
+    "company": "NCOM",
+    "currency": "NCUR",
+    "date": "NDATE",
+    "time": "NTIM",
+    "serial": "NSEQ",
+    "branch": "NBR",
+    "account": "NCLNT",
+    "operation": "NCODD",
+    "shares": "NSHR",
+    "cancel_code": "NCOD2",
+    "employee": "NMCOD",
+}
+
+# كود العملية في سجل الحركات: (٢) إضافة و(٤) خصم — زي الورقة.
+SECURITIES_HISTORY_ADD = "2"
+SECURITIES_HISTORY_DEDUCT = "4"
+# كود الإلغاء اللي بيتحط مع كل حركة جديدة
+SECURITIES_HISTORY_CANCEL_CODE = "0"
+
+SECURITIES_WRITE_SLOTS = CLIENT_NUMBER_SLOTS
+
+
+def securities_balance_row(branch_code, account, file_no, company_code, currency_code):
+    """
+    رصيد الأسهم (FSHR) للمفتاح الخمسة — الصف اللي بيتعدل عند الإضافة أو الخصم.
+
+    الفلترة بنفس مفاتيح جدول الحركة، وكل احتمال لأرقام الفرع والحساب والملف
+    والشركة والعملة باراميتر مربوط، عشان يبقى seek على الفهرس مش مسح.
+
+    بيرجع (sql, params). الشاشة بتاخد أول صف؛ مفيش صف = مفيش رصيد مسجل للمفتاح.
+    """
+    balance = SECURITIES_BALANCE_COLUMNS
+    sql = f"""
+        SELECT {quote_identifier(balance["shares"])} AS shares
+        FROM {safe_table(SECURITIES_BALANCE_TABLE)}
+        WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(balance["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(balance["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+    """
+    return sql, _securities_key_params(branch_code, account, file_no, company_code, currency_code)
+
+
+def _securities_key_params(branch_code, account, file_no, company_code, currency_code):
+    """الخمسة مفاتيح كباراميترات مربوطة بكل أشكالها المتخزنة."""
+    params = {}
+    params.update(_variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code), BRANCH_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "account", statement_balance.client_number_variants(account), CLIENT_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "file", statement_balance.client_number_variants(file_no), CLIENT_NUMBER_SLOTS))
+    params.update(_variant_params(
+        "company", statement_balance.client_number_variants(company_code), COMPANY_CODE_SLOTS))
+    params.update(_variant_params(
+        "currency", statement_balance.client_number_variants(currency_code), CLIENT_NUMBER_SLOTS))
+    return params
+
+
+def securities_balance_update(new_shares, branch_code, account, file_no, company_code,
+                              currency_code, employee_code, move_time):
+    """
+    تعديل رصيد الأسهم في صف المفتاح، وتسجيل وقت الحركة وكود الموظف اللي سجلها.
+
+    القيمة الجديدة بتيجي محسوبة من الشاشة بعد التحقق من الرصيد (إضافة = القديم +
+    الجديد، خصم = القديم − الجديد)، والشرط هو نفس مفاتيح الفلترة، فالتعديل
+    مايمسّش صف تاني.
+
+    بيرجع (sql, params).
+    """
+    balance = SECURITIES_BALANCE_COLUMNS
+    sql = f"""
+        UPDATE {safe_table(SECURITIES_BALANCE_TABLE)}
+        SET {quote_identifier(balance["shares"])} = :new_shares,
+            {quote_identifier(balance["move_time"])} = :move_time,
+            {quote_identifier(balance["employee"])} = :employee
+        WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(balance["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(balance["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+    """
+    params = _securities_key_params(branch_code, account, file_no, company_code, currency_code)
+    params["new_shares"] = int(new_shares)
+    params["move_time"] = move_time
+    params["employee"] = _text(employee_code)
+    return sql, params
+
+
+def securities_history_insert(branch_code, account, file_no, company_code, currency_code,
+                              shares, operation, move_date, move_time, serial, employee_code):
+    """
+    سجل حركة جديد في جدول الهيستوري بالأعمدة اللي محمد كتبها.
+
+    ``operation`` هو 2 إضافة و4 خصم، و``serial`` (رقم النمارة) بييجي من الشاشة —
+    مصدره لسه سؤال مفتوح لمحمد، والشاشة بتبعت اللي معاها.
+    """
+    history = SECURITIES_HISTORY_COLUMNS
+    sql = f"""
+        INSERT INTO {safe_table(SECURITIES_HISTORY_TABLE)} (
+            {quote_identifier(history["file_no"])},
+            {quote_identifier(history["company"])},
+            {quote_identifier(history["currency"])},
+            {quote_identifier(history["date"])},
+            {quote_identifier(history["time"])},
+            {quote_identifier(history["serial"])},
+            {quote_identifier(history["branch"])},
+            {quote_identifier(history["account"])},
+            {quote_identifier(history["operation"])},
+            {quote_identifier(history["shares"])},
+            {quote_identifier(history["cancel_code"])},
+            {quote_identifier(history["employee"])}
+        ) VALUES (
+            :file_no, :company, :currency, :move_date, :move_time, :serial,
+            :branch, :account, :operation, :shares, :cancel_code, :employee
+        )
+    """
+    params = {
+        "file_no": _text(file_no),
+        "company": _text(company_code),
+        "currency": _text(currency_code),
+        "move_date": _text(move_date),
+        "move_time": _text(move_time),
+        "serial": _text(serial),
+        "branch": _text(branch_code),
+        "account": _text(account),
+        "operation": _text(operation),
+        "shares": int(shares),
+        "cancel_code": SECURITIES_HISTORY_CANCEL_CODE,
+        "employee": _text(employee_code),
+    }
+    return sql, params
+
+
+def securities_history_duplicate_count(branch_code, account, file_no, company_code,
+                                       currency_code, move_date, operation, shares):
+    """
+    كام حركة في الهيستوري بنفس المفتاح ونفس اليوم ونفس نوع العملية ونفس عدد
+    الأسهم؟ رقم أكبر من صفر = نفس الحركة اتسجلت قبل كده، والشاشة بتحذّر وتمنع.
+
+    التاريخ بيتقارن على اليوم (``TRY_CAST`` لـdate) عشان الوقت مايفرقش.
+    """
+    history = SECURITIES_HISTORY_COLUMNS
+    day_expression = f"TRY_CAST({quote_identifier(history['date'])} AS date)"
+    sql = f"""
+        SELECT COUNT(*) AS matches
+        FROM {safe_table(SECURITIES_HISTORY_TABLE)}
+        WHERE {quote_identifier(history["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(history["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(history["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(history["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(history["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+          AND {day_expression} = TRY_CAST(:move_date AS date)
+          AND {quote_identifier(history["operation"])} = :operation
+          AND {quote_identifier(history["shares"])} = :shares
+    """
+    params = _securities_key_params(branch_code, account, file_no, company_code, currency_code)
+    params["move_date"] = _text(move_date)
+    params["operation"] = _text(operation)
+    params["shares"] = int(shares)
+    return sql, params
+
+
+# ---- منطق الحركة (نقي، بيتختبر من غير شاشة ولا قاعدة بيانات) --------------
+SECURITIES_ADD = "add"
+SECURITIES_DEDUCT = "deduct"
+
+
+def securities_parse_shares(value):
+    """
+    عدد الأسهم من الفورم: عدد صحيح أكبر من صفر، وإلا ``None``.
+
+    الأرقام العربية الهندية بتتحوّل الأول، والفاصلات (1,000) بتتشال.
+    """
+    text = "" if value is None else str(value).strip().translate(_ARABIC_DIGITS)
+    text = text.replace(",", "").replace("٬", "").strip()
+    if not text or not text.isdigit():
+        return None
+    number = int(text)
+    return number if number > 0 else None
+
+
+def securities_operation_code(kind):
+    """كود العملية في الهيستوري: إضافة 2، خصم 4."""
+    return SECURITIES_HISTORY_DEDUCT if kind == SECURITIES_DEDUCT else SECURITIES_HISTORY_ADD
+
+
+def securities_deduction_check(balance, shares):
+    """
+    هل الخصم مسموح؟ بيرجع (مسموح، رسالة).
+
+    - الرصيد صفر (أو مفيش رصيد مسجل) → «ما يقدر يخصم».
+    - الخصم أكبر من الرصيد → «رصيدك كذا ومينفعش تخصم».
+    - غير كده مسموح.
+    """
+    if balance is None:
+        return False, "مفيش رصيد مسجل للمفتاح ده — مش ممكن الخصم."
+    if balance <= 0:
+        return False, "رصيد الأسهم صفر — مش ممكن الخصم."
+    if shares > balance:
+        return False, f"رصيدك {balance:,} سهم، ومينفعش تخصم {shares:,}."
+    return True, ""
+
+
+def securities_new_balance(balance, shares, kind):
+    """الرصيد بعد الحركة: إضافة بتجمع، وخصم بيطرح."""
+    current = int(balance or 0)
+    if kind == SECURITIES_DEDUCT:
+        return current - int(shares)
+    return current + int(shares)
+
+
+def securities_next_serial_query(branch_code, account, file_no, company_code,
+                                 currency_code, move_date):
+    """
+    رقم النمارة (nseq) التالي لنفس المفتاح ونفس اليوم: MAX(nseq) + 1.
+
+    **افتراض مؤقت** — مصدر رقم النمارة لسه سؤال مفتوح لمحمد (ذكره في سجل الحركات
+    بس ومقالش منين بييجي). الدالة دي مكانه الوحيد: لو مصدره الحقيقي سيكوينس أو
+    جدول عدادات، بيتغيّر هنا وبس.
+    """
+    history = SECURITIES_HISTORY_COLUMNS
+    sql = f"""
+        SELECT ISNULL(MAX({quote_identifier(history["serial"])}), 0) + 1 AS next_serial
+        FROM {safe_table(SECURITIES_HISTORY_TABLE)}
+        WHERE {quote_identifier(history["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(history["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(history["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(history["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(history["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+          AND TRY_CAST({quote_identifier(history["date"])} AS date) = TRY_CAST(:move_date AS date)
+    """
+    params = _securities_key_params(branch_code, account, file_no, company_code, currency_code)
+    params["move_date"] = _text(move_date)
+    return sql, params

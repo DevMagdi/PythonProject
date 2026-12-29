@@ -414,3 +414,103 @@ def test_the_name_is_bound_and_never_pasted_into_the_sql():
     assert "OR 1=1" not in sql
     # الاسم بيتقص منه المسافات قبل ما يتحوّل لصيغة البحث، فبنقارن بالشكل الملزوق
     assert PAYLOAD.replace(" ", "") in params["name_shrunk"]
+
+
+# ---------------------------------------------------------------------------
+# الكتابة: الرصيد وسجل الحركات
+# ---------------------------------------------------------------------------
+def _keys():
+    return ("001", "1001", "55", "10", "1")
+
+
+def test_the_balance_query_reads_the_share_balance_for_the_five_keys():
+    sql, params = screen_queries.securities_balance_row(*_keys())
+    upper = sql.upper()
+
+    assert screen_queries.SECURITIES_BALANCE_TABLE in sql
+    assert "[FSHR] AS SHARES" in upper
+    for key in ("NBR", "NCLNT", "NFILE", "NCOMP", "NCUR"):
+        assert f"[{key}] IN (:" in upper, key
+    assert params["branch_0"] == "001" and params["file_0"] == "55"
+
+
+def test_the_balance_update_sets_the_new_balance_and_the_movement_stamp():
+    sql, params = screen_queries.securities_balance_update(
+        120, *_keys(), "MOHAMED", "2026-12-29 11:45:00")
+    upper = sql.upper()
+
+    assert upper.strip().startswith("UPDATE")
+    assert "[FSHR] = :NEW_SHARES" in upper
+    assert "[FCOD2] = :MOVE_TIME" in upper
+    assert "[FMCODE] = :EMPLOYEE" in upper
+    # نفس مفاتيح الفلترة — التعديل مايمسّش صف تاني
+    assert "[NBR] IN (:BRANCH_0" in upper
+    assert params["new_shares"] == 120
+    assert params["employee"] == "MOHAMED"
+
+
+def test_the_history_insert_uses_exactly_the_columns_the_user_named():
+    sql, params = screen_queries.securities_history_insert(
+        *_keys(), 50, "2", "20261229", "114500", "7", "MOHAMED")
+
+    for _key, column in screen_queries.SECURITIES_HISTORY_COLUMNS.items():
+        assert f"[{column}]" in sql, column
+    assert params["operation"] == "2"
+    assert params["shares"] == 50
+    assert params["serial"] == "7"
+    assert params["cancel_code"] == screen_queries.SECURITIES_HISTORY_CANCEL_CODE
+
+
+def test_the_duplicate_guard_counts_the_same_movement_on_the_same_day():
+    sql, params = screen_queries.securities_history_duplicate_count(
+        *_keys(), "20261229", "4", 25)
+    upper = sql.upper()
+
+    assert "COUNT(*)" in upper
+    assert "TRY_CAST([NDATE] AS DATE) = TRY_CAST(:MOVE_DATE AS DATE)" in upper
+    assert "[NCODD] = :OPERATION" in upper
+    assert "[NSHR] = :SHARES" in upper
+    assert params["shares"] == 25 and params["operation"] == "4"
+
+
+def test_the_next_serial_is_the_highest_for_the_same_key_and_day():
+    sql, params = screen_queries.securities_next_serial_query(*_keys(), "20261229")
+
+    assert "ISNULL(MAX([NSEQ]), 0) + 1" in sql
+    assert "TRY_CAST([NDATE] AS date)" in sql
+    assert params["move_date"] == "20261229"
+
+
+@pytest.mark.parametrize("value, expected", [
+    ("5", 5), (" 12 ", 12), ("١٢٣", 123), ("1,000", 1000),
+    ("0", None), ("-3", None), ("", None), (None, None), ("abc", None), ("3.5", None),
+])
+def test_the_share_count_is_a_positive_whole_number(value, expected):
+    assert screen_queries.securities_parse_shares(value) == expected
+
+
+@pytest.mark.parametrize("kind, code", [
+    (screen_queries.SECURITIES_ADD, "2"),
+    (screen_queries.SECURITIES_DEDUCT, "4"),
+])
+def test_the_history_operation_code_is_two_or_four(kind, code):
+    assert screen_queries.securities_operation_code(kind) == code
+
+
+def test_a_deduction_needs_a_balance_and_never_goes_below_it():
+    allowed, message = screen_queries.securities_deduction_check(None, 5)
+    assert allowed is False and "رصيد" in message
+
+    allowed, message = screen_queries.securities_deduction_check(0, 5)
+    assert allowed is False and "صفر" in message
+
+    allowed, message = screen_queries.securities_deduction_check(10, 20)
+    assert allowed is False and "10" in message and "20" in message
+
+    assert screen_queries.securities_deduction_check(10, 10)[0] is True
+    assert screen_queries.securities_deduction_check(10, 1)[0] is True
+
+
+def test_the_new_balance_adds_or_subtracts():
+    assert screen_queries.securities_new_balance(10, 5, screen_queries.SECURITIES_ADD) == 15
+    assert screen_queries.securities_new_balance(10, 5, screen_queries.SECURITIES_DEDUCT) == 5

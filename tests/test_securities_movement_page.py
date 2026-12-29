@@ -624,3 +624,186 @@ def test_a_branch_without_a_table_stops_the_search_before_any_query(page, monkey
 
     assert errors, "مفيش رسالة للمستخدم"
     assert page.reader.movement_calls() == []
+
+
+# =========================================================
+# ✍️ الحركة: إضافة وخصم
+# =========================================================
+import datetime  # noqa: E402
+
+import sqlalchemy as sa  # noqa: E402
+
+from gui.securities_movement_form import MovementRejected  # noqa: E402
+
+
+class WriteReader:
+    """قارئ وهمي لمسار الحركة: تكرار، رصيد، ورقم النمارة."""
+
+    def __init__(self, duplicates=0, balance=100, serial=7):
+        self.duplicates = duplicates
+        self.balance = balance
+        self.serial = serial
+        self.calls = []
+
+    def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
+        statement = str(sql)
+        low = statement.lower()
+        self.calls.append((statement, dict(params or {})))
+        if "count(*)" in low:
+            return pd.DataFrame({"matches": [self.duplicates]})
+        if "max([nseq])" in low:
+            return pd.DataFrame({"next_serial": [self.serial]})
+        if "[fshr] as shares" in low:
+            if self.balance is None:
+                return pd.DataFrame({"shares": []})
+            return pd.DataFrame({"shares": [self.balance]})
+        raise AssertionError(statement)
+
+
+CONTEXT = {"branch_code": "001", "account": "1001", "file_no": "55",
+           "company": "10", "currency": "1"}
+
+
+@pytest.fixture()
+def movement_page(monkeypatch):
+    """شاشة حقيقية بمفتاح بحث جاهز — مسار الحركة بس."""
+    ui_display.require_display()
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget._key_context = dict(CONTEXT)
+            yield widget
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def _steps(page):
+    recorded = []
+    page._run_transaction = lambda engine, steps: recorded.extend(steps)
+    return recorded
+
+
+def test_the_two_buttons_are_there_and_start_disabled(movement_page):
+    assert movement_page.add_button.cget("text") == "إضافة"
+    assert movement_page.deduct_button.cget("text") == "خصم"
+    assert str(movement_page.add_button.cget("state")) == "disabled"
+    assert str(movement_page.deduct_button.cget("state")) == "disabled"
+
+
+def test_an_addition_updates_the_balance_and_writes_the_history(movement_page, monkeypatch):
+    reader = WriteReader(balance=100, serial=7)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+    moment = datetime.datetime(2026, 12, 29, 11, 45, 0)
+
+    movement_page._apply_movement(object(), CONTEXT, "add", 5, moment)
+
+    assert len(steps) == 2
+    update_sql, update_params = steps[0]
+    insert_sql, insert_params = steps[1]
+    assert update_params["new_shares"] == 105
+    assert insert_params["operation"] == "2"
+    assert insert_params["shares"] == 5
+    assert insert_params["serial"] == "7"
+    assert insert_params["cancel_code"] == "0"
+    assert insert_params["move_date"] == "20261229"
+
+
+def test_a_deduction_subtracts_after_the_balance_check(movement_page, monkeypatch):
+    reader = WriteReader(balance=100)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+    moment = datetime.datetime(2026, 12, 29, 11, 45, 0)
+
+    movement_page._apply_movement(object(), CONTEXT, "deduct", 40, moment)
+
+    assert steps[0][1]["new_shares"] == 60
+    assert steps[1][1]["operation"] == "4"
+
+
+def test_a_deduction_over_the_balance_writes_nothing(movement_page, monkeypatch):
+    reader = WriteReader(balance=100)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+    moment = datetime.datetime(2026, 12, 29, 11, 45, 0)
+
+    with pytest.raises(MovementRejected) as rejection:
+        movement_page._apply_movement(object(), CONTEXT, "deduct", 200, moment)
+
+    assert "100" in str(rejection.value) and "200" in str(rejection.value)
+    assert steps == []
+
+
+def test_a_zero_balance_never_deducts(movement_page, monkeypatch):
+    reader = WriteReader(balance=0)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+
+    with pytest.raises(MovementRejected):
+        movement_page._apply_movement(
+            object(), CONTEXT, "deduct", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+
+    assert steps == []
+
+
+def test_the_same_movement_twice_in_one_day_is_refused(movement_page, monkeypatch):
+    reader = WriteReader(duplicates=1)
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    steps = _steps(movement_page)
+
+    with pytest.raises(MovementRejected) as rejection:
+        movement_page._apply_movement(
+            object(), CONTEXT, "add", 5, datetime.datetime(2026, 12, 29, 11, 45, 0))
+
+    assert "مسجلة" in str(rejection.value)
+    assert steps == []
+
+
+def test_a_bad_share_count_never_reaches_the_database(movement_page, monkeypatch):
+    reader = WriteReader()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    warnings = []
+    monkeypatch.setattr("tkinter.messagebox.showwarning",
+                        lambda *a, **k: warnings.append(a), raising=False)
+
+    assert movement_page._submit_movement("add", "0") is False
+    assert movement_page._submit_movement("add", "abc") is False
+    assert warnings
+    assert reader.calls == []
+
+
+def test_the_write_is_one_transaction_that_rolls_back(tmp_path):
+    """
+    خطوتين كتابة في ترانزاكشن واحدة: لو التانية وقعت، الأولى بترجع (rollback).
+
+    الترتيب بيتجرّب على قاعدة حقيقية (SQLite) بنفس كود ``_run_transaction``.
+    """
+    ui_display.require_display()
+    engine = sa.create_engine(f"sqlite:///{tmp_path / 'write.db'}")
+    with engine.begin() as connection:
+        connection.execute(sa.text("CREATE TABLE ledger (id INTEGER PRIMARY KEY, note TEXT)"))
+
+    page = SecuritiesMovementPage.__new__(SecuritiesMovementPage)
+    good = ("INSERT INTO ledger (note) VALUES (:note)", {"note": "first"})
+    broken = ("INSERT INTO ledger (missing_column) VALUES (:note)", {"note": "second"})
+
+    with pytest.raises(Exception):
+        SecuritiesMovementPage._run_transaction(page, engine, [good, broken])
+
+    with engine.begin() as connection:
+        rows = connection.execute(sa.text("SELECT COUNT(*) FROM ledger")).scalar()
+    assert rows == 0, "الخطوة الأولى فضلت مكتوبة رغم وقوع التانية"
+
+    # والمسار السليم بيكتب الاتنين
+    SecuritiesMovementPage._run_transaction(page, engine, [good, good])
+    with engine.begin() as connection:
+        rows = connection.execute(sa.text("SELECT COUNT(*) FROM ledger")).scalar()
+    assert rows == 2
