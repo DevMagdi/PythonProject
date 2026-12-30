@@ -279,8 +279,7 @@ def saved_record_note(row):
         return ""
     parts = []
     move_date = _date_text(screen_queries.brokerage_row_value(row, "CDATE"))
-    move_time = screen_queries.brokerage_row_value(row, "CTIM")
-    moment = " ".join(part for part in (move_date, str(move_time or "").strip()) if part)
+    moment = move_date
     if moment:
         parts.append(f"حركة {moment}")
     name_value = screen_queries.brokerage_row_value(row, "CNAME")

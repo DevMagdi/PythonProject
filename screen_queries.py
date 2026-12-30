@@ -309,7 +309,7 @@ COMPANIES_BROKERAGE_COLUMNS = {"code": "CCOM", "name": "CNAME"}
 
 # كل أعمدة جدول السجلات، بنفس ترتيب الكتابة
 SAVED_COMPANY_COLUMNS = (
-    "CCOM", "CDATE", "CTIM", "CNAME", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P",
+    "CCOM", "CDATE", "CNAME", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P",
     "CDAT", "CNO", "CDATL", "CAMT", "CMCOD",
 )
 
@@ -502,7 +502,7 @@ def company_records(table, company_code):
         SELECT {columns}
         FROM {safe_table(_brokerage_table(table))}
         WHERE CCOM IN (:company_0, :company_1, :company_2, :company_3)
-        ORDER BY CDATE DESC, CTIM DESC
+        ORDER BY CDATE DESC
     """
     return sql, _company_code_params(company_code)
 
@@ -520,10 +520,7 @@ def saved_company_newest(rows):
         return None
 
     def key(row):
-        return (
-            securities_day_key(brokerage_row_value(row, "CDATE")),
-            _plain_code(brokerage_row_value(row, "CTIM")),
-        )
+        return securities_day_key(brokerage_row_value(row, "CDATE"))
 
     return max(rows, key=key)
 
@@ -547,7 +544,6 @@ def saved_company_insert(values, moment, user_code=None, table=None):
     """
     params = {column: values.get(field) for field, column in BROKERAGE_FORM_FIELDS}
     params["CDATE"] = moment.strftime("%Y%m%d")
-    params["CTIM"] = moment.strftime("%H%M%S")
     params["CMCOD"] = user_code or None
     return sql, params
 
@@ -591,7 +587,6 @@ def saved_company_day_count(params, table=None):
     """
     values = dict(params)
     values.update(_company_code_params(params.get("CCOM")))
-    values.pop("CTIM", None)
     return sql, values
 
 
