@@ -949,6 +949,32 @@ SECURITIES_HISTORY_CANCEL_CODE = "0"
 SECURITIES_WRITE_SLOTS = CLIENT_NUMBER_SLOTS
 
 
+def _securities_balance_sql(with_lock):
+    """
+    نص قراءة الرصيد (FSHR) للمفتاح الخمسة، بالقفل أو من غيره.
+
+    القفل بيتحط في الحفظ بس (``securities_balance_row``)؛ العرض العادي بيقرا
+    من غير ``UPDLOCK``/``HOLDLOCK`` — تلميحات القفل للكتابة، والقراءة اللي
+    مابتعقدهاش كتابة مش محتاجة تقفل الصفوف في وش الموظفين التانيين.
+    """
+    balance = SECURITIES_BALANCE_COLUMNS
+    lock = " WITH (UPDLOCK, HOLDLOCK)" if with_lock else ""
+    return f"""
+        SELECT {quote_identifier(balance["branch"])} AS branch,
+               {quote_identifier(balance["account"])} AS account,
+               {quote_identifier(balance["file_no"])} AS file_no,
+               {quote_identifier(balance["company"])} AS company,
+               {quote_identifier(balance["currency"])} AS currency,
+               {quote_identifier(balance["shares"])} AS shares
+        FROM {safe_table(SECURITIES_BALANCE_TABLE)}{lock}
+        WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
+          AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
+          AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
+          AND {quote_identifier(balance["company"])} IN (:company_0, :company_1, :company_2, :company_3)
+          AND {quote_identifier(balance["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+    """
+
+
 def securities_balance_row(branch_code, account, file_no, company_code, currency_code):
     """
     رصيد الأسهم (FSHR) للمفتاح الخمسة — **مقفول** جوه ترانزاكشن الحفظ.
@@ -969,22 +995,55 @@ def securities_balance_row(branch_code, account, file_no, company_code, currency
 
     بيرجع (sql, params). مفيش صف = مفيش رصيد مسجل للمفتاح.
     """
-    balance = SECURITIES_BALANCE_COLUMNS
-    sql = f"""
-        SELECT {quote_identifier(balance["branch"])} AS branch,
-               {quote_identifier(balance["account"])} AS account,
-               {quote_identifier(balance["file_no"])} AS file_no,
-               {quote_identifier(balance["company"])} AS company,
-               {quote_identifier(balance["currency"])} AS currency,
-               {quote_identifier(balance["shares"])} AS shares
-        FROM {safe_table(SECURITIES_BALANCE_TABLE)} WITH (UPDLOCK, HOLDLOCK)
-        WHERE {quote_identifier(balance["branch"])} IN (:branch_0, :branch_1, :branch_2)
-          AND {quote_identifier(balance["account"])} IN (:account_0, :account_1, :account_2, :account_3)
-          AND {quote_identifier(balance["file_no"])} IN (:file_0, :file_1, :file_2, :file_3)
-          AND {quote_identifier(balance["company"])} IN (:company_0, :company_1, :company_2, :company_3)
-          AND {quote_identifier(balance["currency"])} IN (:currency_0, :currency_1, :currency_2, :currency_3)
+    return (_securities_balance_sql(with_lock=True),
+            _securities_key_params(branch_code, account, file_no, company_code, currency_code))
+
+
+def securities_balance_read(branch_code, account, file_no, company_code, currency_code):
     """
-    return sql, _securities_key_params(branch_code, account, file_no, company_code, currency_code)
+    نفس قراءة الرصيد، **من غير قفل** — للعرض على الشاشة.
+
+    الرصيد رقم واحد لكل مفتاح خمسة، والشاشة بتقراه مرة واحدة لكل بحث (مش لكل
+    صف حركة) وبتعرضه في عمود «رصيد الأسهم» جنب «عدد الأسهم» بتاع الحركة.
+    نفس المفاتيح الخمسة ونفس الشكل المخزّن اللي الحفظ بيستخدمهم، فاللي بيتعرض
+    هو الصف اللي الحركة الجديدة هتتكتب عليه بالظبط.
+
+    بيرجع (sql, params).
+    """
+    return (_securities_balance_sql(with_lock=False),
+            _securities_key_params(branch_code, account, file_no, company_code, currency_code))
+
+
+def securities_balance_text(frame, default="—"):
+    """
+    رصيد الأسهم كنص للعرض من نتيجة ``securities_balance_read``.
+
+    - مفيش صف رصيد للمفتاح: ``default`` («—») — مش صفر، لأن الصفر معناه رصيد
+      مسجل وصل لنقطة الصفر، والموظف محتاج يفرّق بين الحالتين.
+    - صف موجود وFSHR فاضي (NULL): «0» — الرصيد متسجل، والقيمة صفر.
+    - غير كده: الرقم زي ما هو، من غير كسور عشرية زايدة (1250.0 ← 1250).
+    """
+    if frame is None or getattr(frame, "empty", True):
+        return default
+    if "shares" not in getattr(frame, "columns", ()):
+        return default
+    return _whole_number_text(frame["shares"].iloc[0]) or "0"
+
+
+def _whole_number_text(value):
+    """رقم صحيح كنص: 1250.0 و«1250.00» و« 1250 » كلهم «1250»، والقيمة الفاضية نص فاضي."""
+    text = _plain_code(value)
+    if not text or text.lower() == "nan":
+        return ""
+    if re.fullmatch(r"-?\d+", text):
+        return text
+    try:
+        number = decimal.Decimal(text)
+    except decimal.InvalidOperation:
+        return text
+    if number == number.to_integral_value():
+        return str(number.to_integral_value())
+    return format(number.normalize(), "f")
 
 
 def _securities_key_params(branch_code, account, file_no, company_code, currency_code):

@@ -32,6 +32,7 @@ LABELS = [
     "وقت الحركة",
     "كود الحركة (٢)",
     "عدد الأسهم",
+    "رصيد الأسهم",
     "كود الموظف",
     "ملاحظات",
 ]
@@ -392,6 +393,83 @@ def test_the_balance_read_is_locked_and_returns_the_stored_keys():
 
 def _flat(sql):
     return " ".join(sql.split())
+
+
+def test_the_display_balance_read_is_the_same_query_without_the_lock():
+    """
+    قراءة العرض: نفس الجدول ونفس المفاتيح الخمسة ونفس الأعمدة، بس من غير
+    ``UPDLOCK``/``HOLDLOCK`` — القفل بتاع الحفظ مش بتاع العرض.
+    """
+    locked_sql, locked_params = screen_queries.securities_balance_row(*_keys())
+    read_sql, read_params = screen_queries.securities_balance_read(*_keys())
+
+    assert "UPDLOCK" not in read_sql.upper()
+    assert "HOLDLOCK" not in read_sql.upper()
+    assert "NOLOCK" not in read_sql.upper()
+    assert screen_queries.SECURITIES_BALANCE_TABLE in read_sql
+    # نفس الجملة بالظبط بعد شيل تلميح القفل
+    assert _flat(read_sql) == _flat(locked_sql).replace("WITH (UPDLOCK, HOLDLOCK) ", "")
+    # نفس المفاتيح الخمسة بنفس الأشكال المخزّنة
+    assert read_params == locked_params
+    for key in ("branch_0", "account_0", "file_0", "company_0", "currency_0"):
+        assert key in read_params, key
+
+
+def test_the_display_balance_read_binds_the_five_keys_and_pastes_nothing():
+    sql, params = screen_queries.securities_balance_read(*_keys())
+    upper = sql.upper()
+
+    assert "[FSHR] AS SHARES" in upper
+    for key in ("FBR", "FCLNT", "FDOC", "FCOM", "FCUR"):
+        assert f"[{key}] IN (:" in upper, key
+    assert params["branch_0"] == "001" and params["account_0"] == "1001"
+    assert params["file_0"] == "55" and params["company_0"] == "10"
+    assert params["currency_0"] == "1"
+    assert "*" not in sql.split("FROM", 1)[0]
+
+
+@pytest.mark.parametrize("value, expected", [
+    (1250, "1250"),
+    (1250.0, "1250"),
+    ("1250.00", "1250"),
+    (" 1250 ", "1250"),
+    (0, "0"),
+    (0.0, "0"),
+    (None, "0"),
+    ("", "0"),
+    (12.5, "12.5"),
+])
+def test_the_balance_column_reads_the_update_row_as_a_whole_number(value, expected):
+    import pandas as pd
+
+    frame = pd.DataFrame({"shares": [value]})
+    assert screen_queries.securities_balance_text(frame) == expected
+
+
+def test_no_balance_row_reads_as_a_dash_not_a_zero():
+    """مفيش صف رصيد ≠ رصيد صفر: «—» عشان الموظف يفرّق بين الحالتين."""
+    import pandas as pd
+
+    assert screen_queries.securities_balance_text(
+        pd.DataFrame(columns=["shares"])) == "—"
+    assert screen_queries.securities_balance_text(None) == "—"
+    # نتيجة جايه بشكل تاني (مفيش عمود shares) برضه «—»، مش استثناء
+    assert screen_queries.securities_balance_text(pd.DataFrame({"x": [1]})) == "—"
+
+
+def test_the_screen_reads_the_balance_once_with_the_unlocked_query():
+    """
+    الشاشة بتقرا الرصيد للعرض من الاستعلام اللي من غير قفل، مرة واحدة لكل بحث
+    (بره لوب الصفوف)، والقراءة المقفولة تفضل للحفظ بس.
+    """
+    source = _source()
+    assert source.count("securities_balance_read(") == 1
+    assert source.count("securities_balance_row(") == 1   # جوه الحفظ
+    assert "balance_shares" in source
+    # العمود الجديد جنب «عدد الأسهم» في تعريف الأعمدة
+    block = source.split("MOVEMENT_COLUMNS = (", 1)[1].split("\n    )", 1)[0]
+    assert block.index('"عدد الأسهم"') < block.index('"رصيد الأسهم"')
+    assert block.index('"رصيد الأسهم"') < block.index('"كود الموظف"')
 
 
 def test_the_balance_update_is_relative_and_guarded_not_absolute():

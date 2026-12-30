@@ -13,8 +13,10 @@
   المالية (الاسم). مفيش جدول حركة مستورد ولا جدول ملفات.
 - الحركة من ``tbl_companiestransactionsHistory`` على المفتاح الخمسة
   (NBR، NCLNT، NDOC، NCOM، NCUR)، والرصيد من ``tbl_companiestransactionUpdate``
-  بنفس المفتاح. الرصيد بيتقرا جوه ترانزاكشن الحفظ بس (فحص الخصم والتحديث
-  المشروط) — مش بيتعرض على الشاشة.
+  بنفس المفتاح. الرصيد بيتقرا مرتين وبطريقتين مختلفتين: **قراءة عادية من غير
+  قفل** مرة واحدة لكل بحث بتتعرض في عمود «رصيد الأسهم» (FSHR) جنب «عدد الأسهم»
+  بتاع الحركة (NSHR)، و**قراءة مقفولة** جوه ترانزاكشن الحفظ (فحص الخصم
+  والتحديث المشروط).
 - اسم العميل من المسار المشترك (``statement_balance.client_display_name`` ←
   ``load_client_identity``): البيانات الأساسية بالفرع، وبعدها الملغاة بعلامتها.
 - اسم الشركة من ``Tbl_companiesBrokerage`` بكود الشركة (ccom ← cname).
@@ -124,6 +126,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
     CLIENT_FAILED = "تعذر الجلب"
     COMPANY_MISSING = "مش موجودة في جدول الشركات"
     COMPANY_FAILED = "تعذر الجلب"
+    BALANCE_FAILED = "تعذر الجلب"
+    BALANCE_MISSING = "—"
     # أعمدة الجدول في مكان واحد: الجدول بيتبني بيها، والـDataFrame الفاضي وقت
     # الانتظار بيتعمل بنفس المفاتيح، فمفيش قايمة أعمدة تانية تتفرّع عنها.
     MOVEMENT_COLUMNS = (
@@ -133,6 +137,10 @@ class SecuritiesMovementPage(BaseInquiryPage):
         column("move_time", "وقت الحركة", TEXT, 100),
         column("op_code2", "كود الحركة (٢)", TEXT, 120),
         column("shares", "عدد الأسهم", TEXT, 110),
+        # رصيد الأسهم من جدول التحديث (FSHR): رقم واحد لكل مفتاح خمسة، بيتكرر
+        # في كل صف مقصود عشان يبقى جنب عدد الأسهم في نفس السطر. مش مجموع
+        # ومش محسوب من الحركات — قراءة واحدة من جدول الرصيد لكل بحث.
+        column("balance_shares", "رصيد الأسهم", TEXT, 110),
         column("employee", "كود الموظف", TEXT, 110),
         # الملاحظات هي العمود اللي بيثبّت الصف: أوسع عمود وأكبر وزن تمدد
         column("note", "ملاحظات", TEXT, 300, min_width=240, weight=2),
@@ -152,6 +160,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._branch_label = "—"
         self._currency_name = "—"
         self._more = False
+        self._balance_shares = self.BALANCE_MISSING
         self._duplicated_days = set()
         self._key_context = None
         self._client_error = ""
@@ -442,10 +451,15 @@ class SecuritiesMovementPage(BaseInquiryPage):
             self._log_step("اسم الشركة", f"كود={company_code} النتيجة={company_name}")
 
             duplicated_days = set()
+            balance_shares = self.BALANCE_MISSING
             df = pd.DataFrame(columns=[col.key for col in self.MOVEMENT_COLUMNS])
             more = False
             if client_no:
                 duplicated_days = self._duplicate_days(engine, file_no, branch_code)
+                # الرصيد قراءة واحدة لكل بحث، قبل الحركة (الحركة آخر قراءة
+                # في الشاشة لأن علامة «فيه أكتر» بتتقرا بعدها)
+                balance_shares = self._read_balance_shares(
+                    engine, branch_code, client_no, file_no, company_code, currency_code)
                 sql, params = screen_queries.securities_movement_rows(
                     branch_code, client_no, file_no, company_code, currency_code
                 )
@@ -458,7 +472,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
                     f"أيام_متكررة={len(duplicated_days)}",
                 )
             return (client_no, client_name, company_name, duplicated_days, df, more,
-                    client_error)
+                    client_error, balance_shares)
 
 
         self.run_async(work, self._on_data_loaded)
@@ -725,6 +739,31 @@ class SecuritiesMovementPage(BaseInquiryPage):
             return set()
         return {screen_queries.securities_day_key(value) for value in frame["day_key"].tolist()} - {""}
 
+    def _read_balance_shares(self, engine, branch_code, client_no, file_no,
+                             company_code, currency_code):
+        """
+        رصيد الأسهم (FSHR) من جدول التحديث — قراءة واحدة لكل بحث، من غير قفل.
+
+        ``UPDLOCK``/``HOLDLOCK`` بتوع الحفظ بس (``securities_balance_row``)؛
+        العرض بيستخدم ``securities_balance_read`` بنفس المفاتيح الخمسة ونفس
+        الشكل المخزّن، فالصف اللي بيتعرض هو اللي الحركة الجديدة هتتكتب عليه.
+
+        فشل القراءة مايوقفش عرض الحركة: العمود بيقول «تعذر الجلب» بدل ما يعرض
+        رقم مش متأكدين منه. مفيش صف رصيد = «—» (مش صفر).
+        """
+        try:
+            sql, params = screen_queries.securities_balance_read(
+                branch_code, client_no, file_no, company_code, currency_code)
+            frame = query_cap.read_sql(text(sql), engine, params=params)
+        except Exception as exc:  # noqa: BLE001 - الرصيد مش شرط لعرض الحركة
+            logging.warning("تعذر قراءة رصيد الأسهم للملف %s: %s", file_no, exc)
+            self._log_step("رصيد الأسهم", f"تعذر الجلب: {exc}")
+            return self.BALANCE_FAILED
+
+        value = screen_queries.securities_balance_text(frame, self.BALANCE_MISSING)
+        self._log_step("رصيد الأسهم", f"النتيجة={value}")
+        return value
+
     def _company_name_of(self, engine, company_code):
         """
         اسم شركة الأوراق المالية من كود الشركة — نفس جدول الشركات اللي شاشة
@@ -753,8 +792,8 @@ class SecuritiesMovementPage(BaseInquiryPage):
         return self.COMPANY_MISSING
 
     def _on_data_loaded(self, result):
-        (client_no, client_name, company_name,
-         duplicated_days, self._current_df, self._more, self._client_error) = result
+        (client_no, client_name, company_name, duplicated_days, self._current_df,
+         self._more, self._client_error, self._balance_shares) = result
         self._client_no = client_no
         self._client_name = client_name
         self._company_name = company_name
@@ -798,6 +837,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 "move_time": self._time_text(row.get("move_time")),
                 "op_code2": self._cell(row, "op_code2"),
                 "shares": self._cell(row, "shares"),
+                "balance_shares": self._balance_shares,
                 "employee": self._cell(row, "employee"),
                 "note": screen_queries.securities_row_note(
                     duplicated=bool(day) and day in duplicated_days

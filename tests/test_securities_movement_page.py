@@ -76,7 +76,7 @@ class FakeReader:
 
     def __init__(self, cancelled_name=False, fail_file_lookup=False,
                  duplicate_days=("20261201",), ambiguous_name=False,
-                 fail_company_lookup=False, balance=1250):
+                 fail_company_lookup=False, balance=1250, fail_balance=False):
         self.calls = []
         self.cancelled_name = cancelled_name
         self.fail_file_lookup = fail_file_lookup
@@ -84,6 +84,7 @@ class FakeReader:
         self.ambiguous_name = ambiguous_name
         self.fail_company_lookup = fail_company_lookup
         self.balance = balance
+        self.fail_balance = fail_balance
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
         statement = str(sql)
@@ -130,6 +131,8 @@ class FakeReader:
             return rows.reset_index(drop=True)
 
         if "companiestransactionupdate" in low:
+            if self.fail_balance:
+                raise RuntimeError("قاعدة البيانات مش متاحة")
             if self.balance is None:
                 return pd.DataFrame(columns=["shares"])
             return pd.DataFrame({"shares": [self.balance]})
@@ -160,6 +163,10 @@ class FakeReader:
     def company_calls(self):
         return [(statement, params) for statement, params in self.calls
                 if "companiesbrokerage" in statement.lower()]
+
+    def balance_calls(self):
+        return [(statement, params) for statement, params in self.calls
+                if "companiestransactionupdate" in statement.lower()]
 
 
 class FakeApp:
@@ -422,12 +429,104 @@ def test_the_columns_are_the_history_ones_in_the_asked_order(page):
 
     assert [col.key for col in page.movement_table.columns] == [
         "op_type", "serial", "move_date", "move_time", "op_code2",
-        "shares", "employee", "note",
+        "shares", "balance_shares", "employee", "note",
     ]
     assert [col.label for col in page.movement_table.columns] == [
         "نوع العملية", "رقم الحركة", "تاريخ الحركة", "وقت الحركة",
-        "كود الحركة (٢)", "عدد الأسهم", "كود الموظف", "ملاحظات",
+        "كود الحركة (٢)", "عدد الأسهم", "رصيد الأسهم", "كود الموظف", "ملاحظات",
     ]
+
+
+def test_the_balance_column_sits_next_to_the_movement_shares(page):
+    """«رصيد الأسهم» جنب «عدد الأسهم» — الاتنين في نفس السطر للمقارنة."""
+    _search(page)
+
+    keys = [col.key for col in page.movement_table.columns]
+    assert keys.index("balance_shares") == keys.index("shares") + 1
+
+
+def test_the_balance_of_the_key_is_shown_in_every_row(page):
+    """الرصيد واحد لكل مفتاح خمسة، فبيتكرر في كل صف مقصود — وعدد الأسهم بيتغير."""
+    _search(page)
+
+    rows = page.movement_table.rows
+    assert [row["balance_shares"] for row in rows] == ["1250", "1250", "1250"]
+    assert [row["shares"] for row in rows] == ["40", "10", "25"]
+
+
+def test_the_balance_is_read_once_per_search_with_the_five_keys(page):
+    """قراءة واحدة بس للرصيد لكل بحث، بنفس المفاتيح الخمسة اللي الحركة بتتفلتر بيها."""
+    _search(page)
+
+    calls = page.reader.balance_calls()
+    assert len(calls) == 1
+    statement, params = calls[0]
+    assert "updlock" not in statement.lower()
+    assert "holdlock" not in statement.lower()
+    assert params["branch_0"] == "001"
+    assert params["account_0"] == "1001"
+    assert params["file_0"] == "55"
+    assert params["company_0"] == "10"
+    assert params["currency_0"] == "1"
+
+
+def test_a_key_with_no_balance_row_shows_a_dash_not_a_zero(monkeypatch, reader):
+    """مفيش صف رصيد للمفتاح: «—» في العمود، والحركة بتتعرض عادي من غير أي ضرب."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+    reader.balance = None
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget)
+            root.update()
+            assert [row["balance_shares"] for row in widget.movement_table.rows] == [
+                "—", "—", "—"]
+            assert [row["shares"] for row in widget.movement_table.rows] == [
+                "40", "10", "25"]
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
+
+
+def test_a_failed_balance_read_keeps_the_movements_and_says_so(monkeypatch, reader):
+    """فشل قراءة الرصيد مايخفيش الحركة: العمود بيقول «تعذر الجلب»."""
+    ui_display.require_display()
+    monkeypatch.setattr(query_cap, "read_sql", reader)
+    monkeypatch.setattr(SecuritiesMovementPage, "run_async", _run_now)
+
+    reader.fail_balance = True
+
+    root = None
+    try:
+        with ui_display.display_guard("بناء الشاشة محتاج Tcl/Tk صالح"):
+            root = ctk.CTk()
+            root.withdraw()
+            widget = SecuritiesMovementPage(root, app=FakeApp())
+            root.update()
+            widget.on_show()
+            widget.reader = reader
+            _search(widget)
+            root.update()
+            assert widget.movement_table.rows
+            assert widget.movement_table.rows[0]["balance_shares"] == "تعذر الجلب"
+    finally:
+        if root is not None:
+            try:
+                root.destroy()
+            except Exception:
+                pass
 
 
 def test_a_file_with_no_movement_shows_the_empty_state_not_an_error(page):
