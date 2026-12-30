@@ -106,11 +106,17 @@ def clean(**overrides):
 
 
 def save(engine, values, table, moment=MOMENT, user_code="e07"):
+    """نفس مسار الشاشة: عدّ قبل، إدخال، وبعده تحقق من rowcount (وعدّ اليوم كاحتياطي)."""
     sql, params = screen_queries.saved_company_insert(values, moment, user_code, table)
-    count_sql, count_params = screen_queries.saved_company_write_count(params, table)
+    count_sql, count_params = screen_queries.saved_company_day_count(params, table)
     with engine.begin() as connection:
-        connection.execute(text(sql), params)
-        return connection.execute(text(count_sql), count_params).scalar()
+        before = int(connection.execute(text(count_sql), count_params).scalar() or 0)
+        written = screen_queries.inserted_row_count(
+            connection.execute(text(sql), params))
+        if written < 0:
+            after = int(connection.execute(text(count_sql), count_params).scalar() or 0)
+            written = 1 if after > before else 0
+        return written
 
 
 def rows(engine, statement):
@@ -156,8 +162,31 @@ def test_editing_loads_the_newest_record_and_inserts_a_new_one(engine):
     assert [row["CAMT2D"] for row in after[:len(before)]] == [row["CAMT2D"] for row in before]
 
 
-def test_the_write_count_is_zero_when_nothing_was_written(engine):
+def test_the_server_reports_how_many_rows_the_insert_wrote(engine):
+    """التحقق بيعتمد على rowcount: لازم السيرفر الحقيقي يرجّع ١ مش -1."""
+    sql, params = screen_queries.saved_company_insert(clean(), MOMENT, None, SAVED)
+    with engine.begin() as connection:
+        result = connection.execute(text(sql), params)
+        assert screen_queries.inserted_row_count(result) == 1
+
+
+def test_saving_the_same_company_twice_in_one_day_succeeds(engine):
+    """نفس الشركة مرتين في نفس اليوم (ونفس الثانية): الحفظ بينجح مرتين."""
+    assert save(engine, clean(), SAVED) == 1
+    assert save(engine, clean(), SAVED) >= 1
+
+    saved = rows(engine, READ_SAVED)
+    assert len(saved) == 2
+    assert saved[0]["CDATE"] == saved[1]["CDATE"] == "20261229"
+    assert saved[0]["CTIM"] == saved[1]["CTIM"] == "160509"
+
+
+def test_the_day_count_is_a_fallback_that_ignores_the_time(engine):
+    """العدّ الاحتياطي بيعد سجلات نفس الشركة في نفس اليوم — من غير وقت."""
     _sql, params = screen_queries.saved_company_insert(clean(), MOMENT, None, SAVED)
-    count_sql, count_params = screen_queries.saved_company_write_count(params, SAVED)
-    with engine.connect() as connection:
+    count_sql, count_params = screen_queries.saved_company_day_count(params, SAVED)
+    with engine.begin() as connection:
         assert connection.execute(text(count_sql), count_params).scalar() == 0
+    assert save(engine, clean(), SAVED) == 1
+    with engine.begin() as connection:
+        assert connection.execute(text(count_sql), count_params).scalar() == 1

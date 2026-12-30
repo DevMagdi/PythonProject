@@ -19,6 +19,7 @@
 ``tests/test_brokerage_companies_sqlserver.py``).
 """
 import decimal
+import datetime
 import os
 import sqlite3
 import sys
@@ -241,6 +242,41 @@ def test_adding_a_company_writes_a_new_row_in_the_saved_table(screen):
     assert len(str(saved["CDATE"])) == 8 and len(str(saved["CTIM"])) == 6, saved
     assert saved["CMCOD"], "كود الموظف ماتسجلش"
     assert screen.dialogs.messages[-1][0] == "info"
+
+
+def test_saving_the_same_company_twice_in_the_same_day_works(screen, monkeypatch):
+    """
+    كلام محمد: ممنوع نفس الشركة تتعدل مرتين في نفس اليوم. يعني الحفظ التاني
+    **لازم ينجح** كسجل جديد — قبل التعديل كان بيتقري بعدد الصفوف بالكود
+    والتاريخ **والوقت**، فالعدد بيبقا ٢ والشاشة كانت بتقول إن الحفظ فشل.
+
+    الوقت مثبت عشان الحالتين يبقوا في نفس الثانية بالظبط (أصعب حالة).
+    """
+
+    class FixedDatetime(datetime.datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 29, 16, 5, 9)
+
+    monkeypatch.setattr(page_module, "datetime",
+                        SimpleNamespace(datetime=FixedDatetime))
+
+    page = screen.page
+    for attempt in (1, 2):
+        page.add_button.invoke()
+        screen.root.update()
+        fill(page.form, dict(NEW_COMPANY, company_code="5005"))
+        page.form._save()
+        assert pump(screen.root, lambda: page.form is None), \
+            f"الحفظ رقم {attempt} فشل"
+        assert screen.dialogs.messages[-1][0] == "info", \
+            f"الحفظ رقم {attempt}: {screen.dialogs.messages[-1]}"
+
+    rows = read_rows(screen.engine, "tbl_Savedcompaniesbrokerage")
+    assert len(rows) == 2, "الحفظ التاني ماضافش سجل جديد"
+    assert [row["CCOM"] for row in rows] == ["5005", "5005"]
+    assert all(row["CDATE"] == "20261229" for row in rows)
+    assert all(row["CTIM"] == "160509" for row in rows)
 
 
 def test_adding_a_company_that_already_exists_writes_nothing(screen):

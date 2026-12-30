@@ -552,11 +552,35 @@ def saved_company_insert(values, moment, user_code=None, table=None):
     return sql, params
 
 
-def saved_company_write_count(params, table=None):
+def inserted_row_count(result):
     """
-    عدد الصفوف اللي اتكتبت بالحفظ ده (نفس الكود ونفس تاريخ ووقت الحركة).
+    عدد الصفوف اللي جملة الكتابة نفسها كتبتها، من نتيجة تنفيذها.
 
-    الشاشة بتقراها بعد الحفظ: لازم صف واحد بالظبط، وإلا مفيش نجاح.
+    بناخد العدد من ``rowcount`` بتاع الـINSERT بدل ما نعيد القراءة من الجدول:
+    القراءة القديمة كانت بتشترط صف واحد مطابق للكود **والتاريخ والوقت (CTIM)**،
+    وحفظ نفس الشركة تاني في نفس اليوم (أو في نفس الثانية) بيخلي العدد مش ١،
+    فالشاشة كانت بتعتبر الحفظ فاشل وهي كتبت. ``rowcount`` بيوصف الكتابة نفسها
+    مش محتوى الجدول، فمفيش تكرار يقدر يلخبطه.
+
+    بيرجع -1 لما السيرفر مابلغش بالعدد (زي ``SET NOCOUNT ON``)، وساعتها
+    الشاشة بترجع لعدّ سجلات نفس اليوم (``saved_company_day_count``).
+    """
+    try:
+        count = int(getattr(result, "rowcount", -1))
+    except Exception:  # noqa: BLE001 - أي سيرفر مش بيقول العدد = احتياطي
+        return -1
+    return count if count >= 0 else -1
+
+
+def saved_company_day_count(params, table=None):
+    """
+    عدد سجلات نفس الشركة في نفس اليوم (CCOM + CDATE) — **من غير CTIM**.
+
+    دي احتياطية بس: بتتقرا لما ``inserted_row_count`` ماتعرفش العدد. الوقت
+    مقصود إنه مش في الشرط: الشركة الواحدة ممكن تتسجل أكتر من مرة في نفس اليوم،
+    وساعتها العدد بيطلع أكبر من ١ وكل الصفوف سليمة. يعني النجاح هنا معناه
+    **صف واحد على الأقل**، مش صف واحد بالظبط.
+
     بيرجع (sql, params).
     """
     sql = f"""
@@ -564,10 +588,10 @@ def saved_company_write_count(params, table=None):
         FROM {safe_table(_brokerage_table(table))}
         WHERE CCOM IN (:company_0, :company_1, :company_2, :company_3)
           AND CDATE = :CDATE
-          AND CTIM = :CTIM
     """
     values = dict(params)
     values.update(_company_code_params(params.get("CCOM")))
+    values.pop("CTIM", None)
     return sql, values
 
 

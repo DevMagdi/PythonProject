@@ -24,6 +24,9 @@
   ``%H%M%S``)، وكود الموظف (CMCOD) من هوية البرنامج أو NULL.
 - أعمدة الجدولين بتتحقق من metadata الداتابيز قبل أي كتابة، فعمود ناقص بيطلع
   رسالة عربية واضحة بدل خطأ SQL.
+- التحقق بعد الحفظ من عدد صفوف الـINSERT نفسه (rowcount)، **مفيش تشيك على وقت
+  الحركة (CTIM)**: نفس الشركة ممكن تتسجل أكتر من مرة في نفس اليوم، والقراءة
+  بالوقت كانت بتخلي الحفظ السليم يبان فاشل.
 """
 import logging
 
@@ -266,14 +269,29 @@ class BrokerageCompaniesPage(BaseInquiryPage):
 
                 sql, params = screen_queries.saved_company_insert(
                     values, moment, user_code, table)
-                connection.execute(text(sql), params)
 
-                # التأكيد: الصف اللي اتكتب موجود فعلًا (مش rowcount)
-                count_sql, count_params = screen_queries.saved_company_write_count(
+                # عدد سجلات نفس الشركة النهارده قبل الكتابة — للاحتياطي بس
+                # (سيرفر مابيبلغش بعدد الصفوف). العدّ بالكود والتاريخ، **من
+                # غير CTIM**: الشركة ممكن تتسجل أكتر من مرة في نفس اليوم.
+                count_sql, count_params = screen_queries.saved_company_day_count(
                     params, table)
-                written = int(connection.execute(
+                rows_before = int(connection.execute(
                     text(count_sql), count_params).scalar() or 0)
-                if written != 1:
+
+                result = connection.execute(text(sql), params)
+
+                # التأكيد: عدد الصفوف اللي الـINSERT نفسه كتبها (rowcount).
+                # مفيش قراءة تانية بـCTIM: نفس الشركة ممكن تتسجل أكتر من مرة
+                # في نفس اليوم، والعدد مش هيساوي ١ — والقراءة كانت بتخلي
+                # الشاشة تعتبر الحفظ فاشل وهو نجح.
+                written = screen_queries.inserted_row_count(result)
+                if written < 0:
+                    # السيرفر مابلغش بالعدد: لازم يكون اتضاف صف جديد فعلًا،
+                    # مش مجرد وجود سجلات للشركة النهارده.
+                    rows_after = int(connection.execute(
+                        text(count_sql), count_params).scalar() or 0)
+                    written = 1 if rows_after > rows_before else 0
+                if written < 1:
                     transaction.rollback()
                     return ("unverified", written)
 

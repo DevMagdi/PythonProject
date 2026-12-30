@@ -9,6 +9,7 @@
 - تاريخ ووقت الحركة بنفس صيغة شاشة الحركة (YYYYMMDD و HHMMSS).
 - كل قيمة بتتكتب كـparameter مربوط، ومفيش نص مستخدم جوه SQL.
 - «أحدث سجل» = الأكبر في (CDATE, CTIM).
+- التحقق بعد الحفظ من عدد صفوف الـINSERT نفسه، ومفيش تشيك على CTIM.
 - الأعمدة بتتحقق من metadata الداتابيز قبل أي كتابة.
 """
 import datetime
@@ -209,16 +210,50 @@ def test_the_insert_goes_to_the_table_it_is_given():
     assert "[dbo].[Tbl_companiesBrokerage]" in sql
 
 
-def test_the_write_count_matches_the_row_that_was_just_written():
+def test_the_write_is_verified_from_the_insert_itself():
+    """عدد الصفوف من نتيجة الـINSERT نفسها — من غير قراءة تانية من الجدول."""
+
+    class Result:
+        def __init__(self, rowcount):
+            self.rowcount = rowcount
+
+    assert screen_queries.inserted_row_count(Result(1)) == 1
+    assert screen_queries.inserted_row_count(Result(2)) == 2
+
+
+def test_an_unknown_rowcount_means_the_screen_counts_the_day_rows():
+    """السيرفر اللي مابيبلغش بالعدد (NOCOUNT): -1 يعني ارجع للعدّ بالكود والتاريخ."""
+
+    class Result:
+        def __init__(self, rowcount):
+            self.rowcount = rowcount
+
+    assert screen_queries.inserted_row_count(Result(-1)) == -1
+    assert screen_queries.inserted_row_count(Result(None)) == -1
+    assert screen_queries.inserted_row_count(Result("غير معروف")) == -1
+    assert screen_queries.inserted_row_count(object()) == -1
+
+
+def test_the_fallback_count_leaves_the_time_out_on_purpose():
+    """نفس الشركة مرتين في نفس اليوم: التحقق مابيشترطش صف واحد بالظبط."""
     _sql, params = screen_queries.saved_company_insert(
         _clean(), MOMENT, None, screen_queries.SAVED_COMPANIES_TABLE)
-    sql, count_params = screen_queries.saved_company_write_count(
+    sql, count_params = screen_queries.saved_company_day_count(
         params, screen_queries.SAVED_COMPANIES_TABLE)
 
     assert "[dbo].[tbl_Savedcompaniesbrokerage]" in sql
-    assert "CDATE = :CDATE" in sql and "CTIM = :CTIM" in sql
+    assert "CDATE = :CDATE" in sql
+    assert "CTIM" not in sql, "CTIM ممنوع في التحقق بعد الحفظ"
+    assert "CTIM" not in count_params
     assert count_params["CDATE"] == "20261229"
     assert count_params["company_0"] == "1001"
+
+
+def test_the_screen_never_checks_the_time_after_saving():
+    source = _source()
+    assert "saved_company_write_count" not in source
+    assert "CTIM = :CTIM" not in source
+    assert "screen_queries.inserted_row_count(" in source
 
 
 def test_no_update_or_delete_statement_exists_for_this_screen():
@@ -279,7 +314,8 @@ def test_the_column_lookup_survives_a_server_that_returns_other_case():
 def test_the_screen_uses_the_shared_query_builders():
     source = _source()
     for name in ("company_code_exists(", "company_records(", "saved_company_insert(",
-                 "saved_company_newest(", "saved_company_write_count("):
+                 "saved_company_newest(", "inserted_row_count(",
+                 "saved_company_day_count("):
         assert f"screen_queries.{name}" in source, name
 
 
