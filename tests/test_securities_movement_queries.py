@@ -465,11 +465,25 @@ def test_the_screen_reads_the_balance_once_with_the_unlocked_query():
     source = _source()
     assert source.count("securities_balance_read(") == 1
     assert source.count("securities_balance_row(") == 1   # جوه الحفظ
-    assert "balance_shares" in source
-    # العمود الجديد جنب «عدد الأسهم» في تعريف الأعمدة
-    block = source.split("MOVEMENT_COLUMNS = (", 1)[1].split("\n    )", 1)[0]
-    assert block.index('"عدد الأسهم"') < block.index('"رصيد الأسهم"')
-    assert block.index('"رصيد الأسهم"') < block.index('"كود الموظف"')
+
+
+def test_the_balance_is_a_box_in_the_key_card_not_a_table_column():
+    """
+    الرقم في كارت المفتاح بعد «العملة» مباشرة، والجدول مافيهوش عمود رصيد:
+    عمود «عدد الأسهم» في الجدول فضل رقم الحركة (NSHR).
+    """
+    source = _source()
+
+    # مفيش عمود جدول للرصيد
+    assert 'column("balance_shares"' not in source
+    columns = source.split("MOVEMENT_COLUMNS = (", 1)[1].split("\n    )", 1)[0]
+    assert "balance" not in columns
+
+    # والخانة السابعة في كارت المفتاح، بعد العملة
+    facts = source.split("def _key_facts(self):", 1)[1].split("def ", 1)[0]
+    assert '("العملة", self._currency_name)' in facts
+    assert '("عدد الأسهم", self._balance_shares)' in facts
+    assert facts.index('("العملة"') < facts.index('("عدد الأسهم"')
 
 
 def test_the_balance_update_is_relative_and_guarded_not_absolute():

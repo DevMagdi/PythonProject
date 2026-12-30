@@ -14,9 +14,10 @@
 - الحركة من ``tbl_companiestransactionsHistory`` على المفتاح الخمسة
   (NBR، NCLNT، NDOC، NCOM، NCUR)، والرصيد من ``tbl_companiestransactionUpdate``
   بنفس المفتاح. الرصيد بيتقرا مرتين وبطريقتين مختلفتين: **قراءة عادية من غير
-  قفل** مرة واحدة لكل بحث بتتعرض في عمود «رصيد الأسهم» (FSHR) جنب «عدد الأسهم»
-  بتاع الحركة (NSHR)، و**قراءة مقفولة** جوه ترانزاكشن الحفظ (فحص الخصم
-  والتحديث المشروط).
+  قفل** مرة واحدة لكل بحث بتتعرض كخانة «عدد الأسهم» (FSHR) في كارت المفتاح
+  بعد «العملة»، و**قراءة مقفولة** جوه ترانزاكشن الحفظ (فحص الخصم والتحديث
+  المشروط). جدول الحركات مافيهوش عمود رصيد: عمود «عدد الأسهم» في الجدول
+  (NSHR) رقم الحركة نفسها، وخانة الكارت رقم رصيد المفتاح.
 - اسم العميل من المسار المشترك (``statement_balance.client_display_name`` ←
   ``load_client_identity``): البيانات الأساسية بالفرع، وبعدها الملغاة بعلامتها.
 - اسم الشركة من ``Tbl_companiesBrokerage`` بكود الشركة (ccom ← cname).
@@ -137,10 +138,6 @@ class SecuritiesMovementPage(BaseInquiryPage):
         column("move_time", "وقت الحركة", TEXT, 100),
         column("op_code2", "كود الحركة (٢)", TEXT, 120),
         column("shares", "عدد الأسهم", TEXT, 110),
-        # رصيد الأسهم من جدول التحديث (FSHR): رقم واحد لكل مفتاح خمسة، بيتكرر
-        # في كل صف مقصود عشان يبقى جنب عدد الأسهم في نفس السطر. مش مجموع
-        # ومش محسوب من الحركات — قراءة واحدة من جدول الرصيد لكل بحث.
-        column("balance_shares", "رصيد الأسهم", TEXT, 110),
         column("employee", "كود الموظف", TEXT, 110),
         # الملاحظات هي العمود اللي بيثبّت الصف: أوسع عمود وأكبر وزن تمدد
         column("note", "ملاحظات", TEXT, 300, min_width=240, weight=2),
@@ -837,7 +834,6 @@ class SecuritiesMovementPage(BaseInquiryPage):
                 "move_time": self._time_text(row.get("move_time")),
                 "op_code2": self._cell(row, "op_code2"),
                 "shares": self._cell(row, "shares"),
-                "balance_shares": self._balance_shares,
                 "employee": self._cell(row, "employee"),
                 "note": screen_queries.securities_row_note(
                     duplicated=bool(day) and day in duplicated_days
@@ -874,6 +870,24 @@ class SecuritiesMovementPage(BaseInquiryPage):
         self._timing_rows = len(rows)
         self._timing_rows = len(rows)
 
+    def _key_facts(self):
+        """
+        خانات كارت المفتاح السبع، بترتيبها من اليمين.
+
+        خانة «عدد الأسهم» (FSHR) بعد «العملة» مباشرة: رقم واحد للمفتاح الخمسة
+        كله، فمكانه مع مفاتيح البحث مش مع صفوف الحركة — جدول الحركات بيفضل زي
+        ما هو 8 أعمدة، وعمود «عدد الأسهم» اللي فيه رقم الحركة نفسها (NSHR).
+        """
+        return (
+            ("الفرع", self._branch_label),
+            ("رقم الحساب", self._account),
+            ("رقم العميل", self._client_no),
+            ("رقم الملف", self._file_no),
+            ("كود الشركة", self._company),
+            ("العملة", self._currency_name),
+            ("عدد الأسهم", self._balance_shares),
+        )
+
     def _render_header(self):
         """
         كارت المفتاح اللي الحركة بتتسجل عليه.
@@ -898,14 +912,7 @@ class SecuritiesMovementPage(BaseInquiryPage):
 
         facts = ctk.CTkFrame(card, fg_color="transparent", height=42)
         facts.pack(fill="x", padx=16, pady=(6, 10))
-        boxes = (
-            ("الفرع", self._branch_label),
-            ("رقم الحساب", self._account),
-            ("رقم العميل", self._client_no),
-            ("رقم الملف", self._file_no),
-            ("كود الشركة", self._company),
-            ("العملة", self._currency_name),
-        )
+        boxes = self._key_facts()
         # ``pack`` مش ``grid``: إطار CTk بارتفاع افتراضي 200 ما بيصغرش مع
         # ``grid``، فكارت المفتاح كان بياخد مساحة الجدول من غير ما يبان فيه حاجة.
         for title, value in boxes:

@@ -429,29 +429,57 @@ def test_the_columns_are_the_history_ones_in_the_asked_order(page):
 
     assert [col.key for col in page.movement_table.columns] == [
         "op_type", "serial", "move_date", "move_time", "op_code2",
-        "shares", "balance_shares", "employee", "note",
+        "shares", "employee", "note",
     ]
     assert [col.label for col in page.movement_table.columns] == [
         "نوع العملية", "رقم الحركة", "تاريخ الحركة", "وقت الحركة",
-        "كود الحركة (٢)", "عدد الأسهم", "رصيد الأسهم", "كود الموظف", "ملاحظات",
+        "كود الحركة (٢)", "عدد الأسهم", "كود الموظف", "ملاحظات",
     ]
 
 
-def test_the_balance_column_sits_next_to_the_movement_shares(page):
-    """«رصيد الأسهم» جنب «عدد الأسهم» — الاتنين في نفس السطر للمقارنة."""
+def test_the_movement_table_has_no_balance_column(page):
+    """الرصيد مش عمود في جدول الحركات: الجدول 8 أعمدة زي ما كان."""
     _search(page)
 
-    keys = [col.key for col in page.movement_table.columns]
-    assert keys.index("balance_shares") == keys.index("shares") + 1
+    labels = [col.label for col in page.movement_table.columns]
+    assert labels.count("عدد الأسهم") == 1
+    assert len(labels) == 8
+    # وعمود عدد الأسهم فضل رقم الحركة نفسها
+    assert [row["shares"] for row in page.movement_table.rows] == ["40", "10", "25"]
 
 
-def test_the_balance_of_the_key_is_shown_in_every_row(page):
-    """الرصيد واحد لكل مفتاح خمسة، فبيتكرر في كل صف مقصود — وعدد الأسهم بيتغير."""
+def test_the_key_card_has_seven_boxes_and_the_balance_is_the_last(page):
+    """كارت المفتاح: الخمسة مفاتيح والعملة، وبعدها «رصيد الأسهم» مباشرة."""
     _search(page)
 
-    rows = page.movement_table.rows
-    assert [row["balance_shares"] for row in rows] == ["1250", "1250", "1250"]
-    assert [row["shares"] for row in rows] == ["40", "10", "25"]
+    facts = page._key_facts()
+    assert [title for title, _value in facts] == [
+        "الفرع", "رقم الحساب", "رقم العميل", "رقم الملف",
+        "كود الشركة", "العملة", "عدد الأسهم",
+    ]
+    assert facts[-2] == ("العملة", "دولار أمريكي")
+    assert facts[-1] == ("عدد الأسهم", "1250")
+
+
+def test_the_balance_box_is_on_the_screen_with_its_value(page):
+    """الخانة السابعة مرسومة فعلًا في كارت المفتاح، مش في الداتا بس."""
+    _search(page)
+
+    texts = []
+
+    def walk(widget):
+        for child in widget.winfo_children():
+            try:
+                text = child.cget("text")
+            except Exception:  # noqa: BLE001 - عناصر مالهاش نص
+                text = None
+            if text:
+                texts.append(str(text))
+            walk(child)
+
+    walk(page.results_scroll)
+    assert "عدد الأسهم" in texts
+    assert "1250" in texts
 
 
 def test_the_balance_is_read_once_per_search_with_the_five_keys(page):
@@ -488,8 +516,7 @@ def test_a_key_with_no_balance_row_shows_a_dash_not_a_zero(monkeypatch, reader):
             widget.reader = reader
             _search(widget)
             root.update()
-            assert [row["balance_shares"] for row in widget.movement_table.rows] == [
-                "—", "—", "—"]
+            assert widget._key_facts()[-1] == ("عدد الأسهم", "—")
             assert [row["shares"] for row in widget.movement_table.rows] == [
                 "40", "10", "25"]
     finally:
@@ -520,7 +547,7 @@ def test_a_failed_balance_read_keeps_the_movements_and_says_so(monkeypatch, read
             _search(widget)
             root.update()
             assert widget.movement_table.rows
-            assert widget.movement_table.rows[0]["balance_shares"] == "تعذر الجلب"
+            assert widget._key_facts()[-1] == ("عدد الأسهم", "تعذر الجلب")
     finally:
         if root is not None:
             try:
