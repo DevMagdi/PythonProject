@@ -41,7 +41,7 @@ SAVED = "TBL_SAVEDCOMPANIESBROKERAGE_TEST"
 COMPANIES = "TBL_COMPANIESBROKERAGE_TEST"
 
 COLUMNS = (
-    " CCOM NVARCHAR(50) NULL, CDATE NVARCHAR(8) NULL, CTIM NVARCHAR(6) NULL,"
+    " CCOM NVARCHAR(50) NULL, CDATE NVARCHAR(8) NULL,"
     " CNAME NVARCHAR(200) NULL, CAMT1D DECIMAL(18,4) NULL, CAMT1P DECIMAL(18,4) NULL,"
     " CAMT2D DECIMAL(18,4) NULL, CAMT2P DECIMAL(18,4) NULL, CDAT NVARCHAR(8) NULL,"
     " CNO NVARCHAR(50) NULL, CDATL NVARCHAR(8) NULL, CAMT DECIMAL(18,4) NULL,"
@@ -55,12 +55,12 @@ CREATE_COMPANIES = "CREATE TABLE dbo.TBL_COMPANIESBROKERAGE_TEST (" + COLUMNS + 
 
 INSERT_ROW = (
     "INSERT INTO dbo.TBL_COMPANIESBROKERAGE_TEST"
-    " (CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT, CMCOD)"
-    " VALUES (:ccom, :cdate, :ctim, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno, :cdatl, :camt, :cmcod)"
+    " (CCOM, CDATE, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT, CMCOD)"
+    " VALUES (:ccom, :cdate, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno, :cdatl, :camt, :cmcod)"
 )
 
-READ_SAVED = "SELECT * FROM dbo.TBL_SAVEDCOMPANIESBROKERAGE_TEST ORDER BY CDATE, CTIM"
-READ_COMPANIES = "SELECT * FROM dbo.TBL_COMPANIESBROKERAGE_TEST ORDER BY CDATE, CTIM"
+READ_SAVED = "SELECT * FROM dbo.TBL_SAVEDCOMPANIESBROKERAGE_TEST ORDER BY CDATE"
+READ_COMPANIES = "SELECT * FROM dbo.TBL_COMPANIESBROKERAGE_TEST ORDER BY CDATE"
 
 MOMENT = datetime.datetime(2026, 12, 29, 16, 5, 9)
 
@@ -73,9 +73,9 @@ def engine(monkeypatch):
         connection.execute(text(DROP_COMPANIES))
         connection.execute(text(CREATE_SAVED))
         connection.execute(text(CREATE_COMPANIES))
-        for cdate, ctim, market in (("20261101", "090000", 12.5), ("20261215", "101500", 13.75)):
+        for cdate, market in (("20261101", 12.5), ("20261215", 13.75)):
             connection.execute(text(INSERT_ROW), {
-                "ccom": "001001", "cdate": cdate, "ctim": ctim,
+                "ccom": "001001", "cdate": cdate,
                 "cname": "شركة النيل للأوراق المالية", "c1d": 10, "c1p": 480,
                 "c2d": market, "c2p": 660, "cdat": cdate, "cno": "1",
                 "cdatl": "20261001", "camt": 7.25, "cmcod": "e01",
@@ -136,7 +136,6 @@ def test_adding_a_company_writes_one_new_row(engine):
     assert len(saved) == 1
     assert saved[0]["CCOM"] == "3003"
     assert saved[0]["CDATE"] == "20261229"
-    assert saved[0]["CTIM"] == "160509"
     assert saved[0]["CMCOD"] == "e07"
     assert saved[0]["CAMT1D"] == decimal.Decimal("10.2500")
 
@@ -149,7 +148,7 @@ def test_adding_a_company_that_already_exists_still_writes(engine):
 def test_editing_loads_the_newest_record_and_inserts_a_new_one(engine):
     before = rows(engine, READ_COMPANIES)
     newest = screen_queries.saved_company_newest(before)
-    assert newest["CDATE"] == "20261215" and newest["CTIM"] == "101500"
+    assert newest["CDATE"] == "20261215"
 
     values = clean(company_name=newest["CNAME"], company_code=newest["CCOM"],
                    market_usd="14.5")
@@ -158,7 +157,7 @@ def test_editing_loads_the_newest_record_and_inserts_a_new_one(engine):
     after = rows(engine, READ_COMPANIES)
     assert len(after) == len(before) + 1
     assert after[-1]["CAMT2D"] == decimal.Decimal("14.5000")
-    assert (after[-1]["CDATE"], after[-1]["CTIM"]) > (newest["CDATE"], newest["CTIM"])
+    assert after[-1]["CDATE"] >= newest["CDATE"]
     assert [row["CAMT2D"] for row in after[:len(before)]] == [row["CAMT2D"] for row in before]
 
 
@@ -178,7 +177,6 @@ def test_saving_the_same_company_twice_in_one_day_succeeds(engine):
     saved = rows(engine, READ_SAVED)
     assert len(saved) == 2
     assert saved[0]["CDATE"] == saved[1]["CDATE"] == "20261229"
-    assert saved[0]["CTIM"] == saved[1]["CTIM"] == "160509"
 
 
 def test_the_day_count_is_a_fallback_that_ignores_the_time(engine):

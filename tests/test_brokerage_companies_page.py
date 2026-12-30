@@ -7,11 +7,11 @@
 
 اللي بيتثبت:
 - الشاشة بتفتح على زرارين بالنص اللي محمد قاله، ومفيش حقل بحث في وشها.
-- الإضافة بتكتب صف جديد في ``tbl_Savedcompaniesbrokerage`` بتاريخ ووقت الحركة.
+- الإضافة بتكتب صف جديد في ``tbl_Savedcompaniesbrokerage`` بتاريخ الحركة (الجدول مالوش عمود وقت).
 - الإضافة لكود موجود في ``Tbl_companiesBrokerage`` مش خطأ: بتتسجل برضه،
   والاسم بيتجاب من جدول الشركات.
-- التعديل بيحمّل **أحدث** سجل للكود من ``Tbl_companiesBrokerage`` (بـCDATE ثم
-  CTIM)، والحفظ **بيضيف صف جديد** في نفس الجدول — مفيش UPDATE ولا DELETE.
+- التعديل بيحمّل **أحدث** سجل للكود من ``Tbl_companiesBrokerage`` (بـCDATE)،
+  والحفظ **بيضيف صف جديد** في نفس الجدول — مفيش UPDATE ولا DELETE.
 - عمود ناقص في الجدول بيطلع رسالة عربية واضحة قبل أي كتابة.
 - مبلغ فيه حروف أو أكتر من أربع أرقام عشرية بيوقف الحفظ قبل أي كتابة.
 
@@ -51,7 +51,7 @@ ADD_LABEL = "إضافة شركة جديدة"
 EDIT_LABEL = "تعديل بيانات شركة أوراق مالية موجودة"
 
 COLUMNS = (
-    "CCOM TEXT, CDATE TEXT, CTIM TEXT, CNAME TEXT,"
+    "CCOM TEXT, CDATE TEXT, CNAME TEXT,"
     " CAMT1D NUMERIC, CAMT1P NUMERIC, CAMT2D NUMERIC, CAMT2P NUMERIC,"
     " CDAT TEXT, CNO TEXT, CDATL TEXT, CAMT NUMERIC, CMCOD TEXT"
 )
@@ -60,23 +60,23 @@ CREATE_COMPANIES = f"CREATE TABLE [Tbl_companiesBrokerage] ({COLUMNS})"
 CREATE_SAVED = f"CREATE TABLE [tbl_Savedcompaniesbrokerage] ({COLUMNS})"
 
 INSERT_ROW = (
-    "INSERT INTO [{table}] (CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P,"
+    "INSERT INTO [{table}] (CCOM, CDATE, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P,"
     " CDAT, CNO, CDATL, CAMT, CMCOD)"
-    " VALUES (:ccom, :cdate, :ctim, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno,"
+    " VALUES (:ccom, :cdate, :cname, :c1d, :c1p, :c2d, :c2p, :cdat, :cno,"
     " :cdatl, :camt, :cmcod)"
 )
 
 SELECT_ROWS = (
-    "SELECT CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO,"
-    " CDATL, CAMT, CMCOD FROM [{table}] ORDER BY CDATE, CTIM"
+    "SELECT CCOM, CDATE, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO,"
+    " CDATL, CAMT, CMCOD FROM [{table}] ORDER BY CDATE"
 )
 
-# شركة 1001 ليها سجلين في جدول الشركات — الأحدث هو 20261215/101500
+# شركة 1001 ليها سجلين في جدول الشركات — الأحدث هو 20261215
 COMPANY_ROWS = [
-    {"ccom": "001001", "cdate": "20261101", "ctim": "090000", "cname": "شركة النيل للأوراق المالية",
+    {"ccom": "001001", "cdate": "20261101", "cname": "شركة النيل للأوراق المالية",
      "c1d": 10, "c1p": 480, "c2d": 12.5, "c2p": 600, "cdat": "20261101", "cno": "1",
      "cdatl": "20261001", "camt": 7.25, "cmcod": "e01"},
-    {"ccom": "001001", "cdate": "20261215", "ctim": "101500", "cname": "شركة النيل للأوراق المالية",
+    {"ccom": "001001", "cdate": "20261215", "cname": "شركة النيل للأوراق المالية",
      "c1d": 10, "c1p": 480, "c2d": 13.75, "c2p": 660, "cdat": "20261215", "cno": "3",
      "cdatl": "20261201", "camt": 8.1, "cmcod": "e01"},
 ]
@@ -239,7 +239,7 @@ def test_adding_a_company_writes_a_new_row_in_the_saved_table(screen):
     assert float(saved["CAMT1D"]) == 10.25
     assert saved["CDAT"] == "20261228"
     assert saved["CNO"] == "4"
-    assert len(str(saved["CDATE"])) == 8 and len(str(saved["CTIM"])) == 6, saved
+    assert len(str(saved["CDATE"])) == 8, saved
     assert saved["CMCOD"], "كود الموظف ماتسجلش"
     assert screen.dialogs.messages[-1][0] == "info"
 
@@ -276,7 +276,6 @@ def test_saving_the_same_company_twice_in_the_same_day_works(screen, monkeypatch
     assert len(rows) == 2, "الحفظ التاني ماضافش سجل جديد"
     assert [row["CCOM"] for row in rows] == ["5005", "5005"]
     assert all(row["CDATE"] == "20261229" for row in rows)
-    assert all(row["CTIM"] == "160509" for row in rows)
 
 
 def test_adding_a_company_that_already_exists_writes_nothing(screen):
@@ -360,7 +359,7 @@ def test_editing_inserts_a_new_row_and_never_updates(screen):
     assert len(after) == len(before) + 1, "التعديل ماضافش سجل جديد"
     newest = after[-1]
     assert float(newest["CAMT2D"]) == 14.5
-    assert (newest["CDATE"], newest["CTIM"]) > (before[-1]["CDATE"], before[-1]["CTIM"])
+    assert newest["CDATE"] >= before[-1]["CDATE"]
     # السجلات القديمة زي ما هي — مفيش تعديل عليها
     assert [row["CAMT2D"] for row in after[:len(before)]] == [row["CAMT2D"] for row in before]
 

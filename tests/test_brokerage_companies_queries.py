@@ -8,8 +8,8 @@
   مفيش أي جملة UPDATE ولا DELETE في الملف.
 - تاريخ ووقت الحركة بنفس صيغة شاشة الحركة (YYYYMMDD و HHMMSS).
 - كل قيمة بتتكتب كـparameter مربوط، ومفيش نص مستخدم جوه SQL.
-- «أحدث سجل» = الأكبر في (CDATE, CTIM).
-- التحقق بعد الحفظ من عدد صفوف الـINSERT نفسه، ومفيش تشيك على CTIM.
+- «أحدث سجل» = الأكبر في CDATE (الجدول مالوش عمود وقت).
+- التحقق بعد الحفظ من عدد صفوف الـINSERT نفسه، ومفيش تشيك على وقت الحركة.
 - الأعمدة بتتحقق من metadata الداتابيز قبل أي كتابة.
 """
 import datetime
@@ -47,11 +47,12 @@ def test_the_two_tables_are_the_names_he_wrote():
     assert screen_queries.SAVED_COMPANIES_TABLE == "tbl_Savedcompaniesbrokerage"
 
 
-def test_the_saved_table_columns_are_exactly_the_thirteen_he_listed():
+def test_the_saved_table_columns_are_exactly_the_twelve_he_listed():
     assert screen_queries.SAVED_COMPANY_COLUMNS == (
-        "CCOM", "CDATE", "CTIM", "CNAME", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P",
+        "CCOM", "CDATE", "CNAME", "CAMT1D", "CAMT1P", "CAMT2D", "CAMT2P",
         "CDAT", "CNO", "CDATL", "CAMT", "CMCOD",
     )
+    assert "CTIM" not in screen_queries.SAVED_COMPANY_COLUMNS
 
 
 def test_the_ten_form_fields_map_to_columns_in_both_tables():
@@ -170,7 +171,8 @@ def test_records_are_read_from_the_table_asked_for_newest_first():
                   screen_queries.SAVED_COMPANIES_TABLE):
         sql, _params = screen_queries.company_records(table, "1001")
         assert f"[{table}]" in sql
-        assert "ORDER BY CDATE DESC, CTIM DESC" in sql
+        assert "ORDER BY CDATE DESC" in sql
+        assert "CTIM" not in sql
         for column in screen_queries.SAVED_COMPANY_COLUMNS:
             assert column in sql, column
 
@@ -183,12 +185,12 @@ def test_an_unknown_table_name_is_refused():
 # ---------------------------------------------------------------------------
 # الحفظ: إدخال صف جديد دايمًا
 # ---------------------------------------------------------------------------
-def test_the_insert_writes_all_thirteen_columns():
+def test_the_insert_writes_all_twelve_columns():
     sql, params = screen_queries.saved_company_insert(
         _clean(), MOMENT, "e07", screen_queries.SAVED_COMPANIES_TABLE)
 
     assert "[dbo].[tbl_Savedcompaniesbrokerage]" in sql
-    assert "(CCOM, CDATE, CTIM, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT, CMCOD)" in sql
+    assert "(CCOM, CDATE, CNAME, CAMT1D, CAMT1P, CAMT2D, CAMT2P, CDAT, CNO, CDATL, CAMT, CMCOD)" in sql
     assert ":CCOM" in sql and ":CMCOD" in sql
     assert params["CMCOD"] == "e07"
 
@@ -198,7 +200,7 @@ def test_the_movement_date_and_time_use_the_same_format_as_the_movement_screen()
         _clean(), MOMENT, None, screen_queries.SAVED_COMPANIES_TABLE)
 
     assert params["CDATE"] == "20261229"
-    assert params["CTIM"] == "160509"
+    assert "CTIM" not in params, "CTIM مش عمود في الجدول"
     assert params["CMCOD"] is None
 
 
@@ -280,19 +282,18 @@ def test_the_insert_binds_every_value_and_never_pastes_it():
 # ---------------------------------------------------------------------------
 # أحدث سجل
 # ---------------------------------------------------------------------------
-def test_the_newest_record_is_the_biggest_date_then_time():
+def test_the_newest_record_is_the_biggest_date():
     rows = [
-        {"CCOM": "1001", "CDATE": "20261101", "CTIM": "090000", "CNAME": "أ"},
-        {"CCOM": "1001", "CDATE": "20261215", "CTIM": "101500", "CNAME": "ب"},
-        {"CCOM": "1001", "CDATE": "20261215", "CTIM": "160509", "CNAME": "ج"},
+        {"CCOM": "1001", "CDATE": "20261101", "CNAME": "أ"},
+        {"CCOM": "1001", "CDATE": "20261215", "CNAME": "ب"},
     ]
-    assert screen_queries.saved_company_newest(rows)["CNAME"] == "ج"
+    assert screen_queries.saved_company_newest(rows)["CNAME"] == "ب"
 
 
 def test_a_row_without_a_date_is_the_oldest():
     rows = [
-        {"CCOM": "1001", "CDATE": None, "CTIM": None, "CNAME": "بدون تاريخ"},
-        {"CCOM": "1001", "CDATE": "20260101", "CTIM": "080000", "CNAME": "بتاريخ"},
+        {"CCOM": "1001", "CDATE": None, "CNAME": "بدون تاريخ"},
+        {"CCOM": "1001", "CDATE": "20260101", "CNAME": "بتاريخ"},
     ]
     assert screen_queries.saved_company_newest(rows)["CNAME"] == "بتاريخ"
 
