@@ -44,6 +44,7 @@ CLOSE_BG = colors.HexColor("#FFF5DB")
 # =========================================================
 # 📐 مقاسات الصفحة والهيدر (زي كشف الحساب بالحرف)
 # =========================================================
+PAGE_W, PAGE_H = A4
 HEADER_H = 34 * mm
 SIDE_MARGIN = 14 * mm
 BOTTOM_MARGIN = 14 * mm
@@ -55,6 +56,10 @@ GOLD_STRIP = 2.0 * mm
 TITLE_SIZE = 16.2
 TITLE_MIN_SIZE = 9.0
 FOOTER_SIZE = 9.2
+# المسافة بين الصورة والهيدر/الفوتر: نفس الهامش الجانبي في كشف الحساب
+IMAGE_GAP = SIDE_MARGIN
+# خط الفوتر: على ارتفاع 15مم من تحت (تحته الهوامش)
+FOOTER_LINE_FROM_BOTTOM = 15 * mm
 
 FONT_NAME = "AR"
 FONT_FILE = "Amiri-Regular.ttf"
@@ -142,9 +147,77 @@ def document(file_path):
     )
 
 
+def content_width():
+    """عرض المحتوى على ورقة A4 بعرض 210مم (نفس عرض كشف الحساب)."""
+    return A4[0] - 2 * SIDE_MARGIN - 2 * FRAME_PADDING
+
+
+def max_content_height():
+    """أطول محتوى ممكن على ورقة A4 من غير ما الطول يعدّي 297مم."""
+    return A4[1] - HEADER_H - 2 * IMAGE_GAP - FOOTER_LINE_FROM_BOTTOM
+
+
+def fitted_page_height(content_h):
+    """
+    طول الورقة اللي على قد المحتوى بالظبط.
+
+    الهيدر + مسافة + الصورة + مسافة + الفوتر، مفيش مساحة زيادة. المسافتين
+    فوق وتحت الصورة بنفس هامش كشف الحساب الجانبي (14مم).
+    """
+    return HEADER_H + 2 * IMAGE_GAP + FOOTER_LINE_FROM_BOTTOM + content_h
+
+
+def fitted_document(file_path, content_h):
+    """
+    صفحة واحدة على قد المحتوى: نفس عرض A4، والطول محسوب من المحتوى نفسه.
+
+    الهوامش بتتظبط عشان المساحة الصافية تساوي ارتفاع المحتوى بالظبط
+    (reportlab بيحط حشو داخلي 6pt فوق وتحت، فبنشيله من الهامش).
+    """
+    page_h = fitted_page_height(content_h)
+    return SimpleDocTemplate(
+        file_path, pagesize=(A4[0], page_h),
+        leftMargin=SIDE_MARGIN, rightMargin=SIDE_MARGIN,
+        topMargin=(HEADER_H + IMAGE_GAP - FRAME_PADDING),
+        bottomMargin=(FOOTER_LINE_FROM_BOTTOM + IMAGE_GAP - FRAME_PADDING),
+    )
+
+
+def _frame_padding():
+    """
+    الحشو الداخلي اللي reportlab بيحطه حوالين مساحة المحتوى (6pt افتراضي).
+
+    بيتقرا من تعريف Frame نفسه مش رقم مكتوب بالإيد، فلو اتغيّر في نسخة
+    reportlab جديدة الحساب يفضل صح.
+    """
+    try:
+        import inspect
+        from reportlab.platypus import Frame
+        return float(inspect.signature(Frame.__init__).parameters["topPadding"].default)
+    except Exception:
+        return 6.0
+
+
+FRAME_PADDING = _frame_padding()
+
+
 def content_size(doc):
-    """(عرض, ارتفاع) مساحة المحتوى اللي الجدول/الصورة بيقعدوا فيها."""
-    return doc.width, doc.height
+    """(عرض, ارتفاع) مساحة المحتوى اللي الجدول/الصورة بيقعدوا فيها فعلاً."""
+    return doc.width - 2 * FRAME_PADDING, doc.height - 2 * FRAME_PADDING
+
+
+def content_top(doc):
+    """أعلى مساحة المحتوى — أول نقطة بيتبني منها المحتوى جوه الصفحة."""
+    return doc.pagesize[1] - doc.topMargin - FRAME_PADDING
+
+
+def content_band():
+    """
+    (أعلى, أسفل) المساحة المرئية بين الشريط الذهبي وخط الفوتر.
+
+    الصورة بتتوسّط فيها: نفس الفراغ فوقها ونفس الفراغ تحتها.
+    """
+    return PAGE_H - HEADER_H, FOOTER_LINE_FROM_BOTTOM
 
 
 def title_size(title, max_width, font_name=FONT_NAME, start=TITLE_SIZE,
@@ -170,7 +243,7 @@ def draw_header_footer(canv, doc, *, title, printed_at, logo_img, font_name=FONT
     العنوان في نص الشريط، وتحت: تاريخ الطباعة شمال ورقم الصفحة يمين.
     """
     canv.saveState()
-    ww, hh = A4
+    ww, hh = getattr(canv, "_pagesize", A4)
 
     canv.setFillColor(GREEN)
     canv.rect(0, hh - HEADER_H, ww, HEADER_H, fill=1, stroke=0)
@@ -195,7 +268,7 @@ def draw_header_footer(canv, doc, *, title, printed_at, logo_img, font_name=FONT
     footer_y = 9 * mm
     canv.setStrokeColor(colors.HexColor("#D7DCE0"))
     canv.setLineWidth(0.55)
-    canv.line(SIDE_MARGIN, footer_y + 6 * mm, ww - SIDE_MARGIN, footer_y + 6 * mm)
+    canv.line(SIDE_MARGIN, FOOTER_LINE_FROM_BOTTOM, ww - SIDE_MARGIN, FOOTER_LINE_FROM_BOTTOM)
     canv.setFillColor(DGRAY)
     canv.setFont(font_name, FOOTER_SIZE)
     canv.drawString(SIDE_MARGIN, footer_y, ar_with_date(LABEL_PRINTED_AT, printed_at))

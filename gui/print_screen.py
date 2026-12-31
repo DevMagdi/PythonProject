@@ -358,14 +358,27 @@ def render_screen_pdf(image, file_path, title, *, logo_path=None, font_path=None
     image = prepare_image(image, trim=trim)
     img_w, img_h = image.size
 
+    # عرض الصورة = عرض المحتوى، والطول بيطلع من نسبة أبعادها.
+    avail_w = statement_pdf.content_width()
+    scale = avail_w / float(img_w)
+    full_h = img_h * scale
+
+    # الورقة على قد المحتوى: هيدر + مسافة + صورة + مسافة + فوتر.
+    # لو الطول هيعدّي A4، بنرجع لتقسيم الصفحات على A4 زي الأول.
+    fitted = full_h <= statement_pdf.max_content_height()
     try:
-        doc = statement_pdf.document(file_path)
+        if fitted:
+            doc = statement_pdf.fitted_document(file_path, full_h)
+        else:
+            doc = statement_pdf.document(file_path)
     except Exception as exc:
         raise PrintError(SAVE_FAILED) from exc
 
-    avail_w, avail_h = statement_pdf.content_size(doc)
-    draw_w, slices = slice_plan(img_w, img_h, avail_w, avail_h)
-    scale = draw_w / float(img_w)
+    if fitted:
+        draw_w, slices = avail_w, [(0, int(img_h))]
+    else:
+        avail_w, avail_h = statement_pdf.content_size(doc)
+        draw_w, slices = slice_plan(img_w, img_h, avail_w, avail_h)
 
     logo = statement_pdf.logo_reader(logo_path if logo_path is not None
                                      else resource_path("logo.png"))
@@ -379,9 +392,10 @@ def render_screen_pdf(image, file_path, title, *, logo_path=None, font_path=None
             piece = image if (top, bottom) == (0, img_h) else image.crop((0, top, img_w, bottom))
             piece_path = temp_png(piece)
             temporary.append(piece_path)
+            piece_h = (bottom - top) * scale
             if index:
                 story.append(PageBreak())
-            story.append(image_block(piece_path, draw_w, (bottom - top) * scale))
+            story.append(image_block(piece_path, draw_w, piece_h))
 
         doc.build(story, onFirstPage=first_page, onLaterPages=later_pages)
     except PrintError:
