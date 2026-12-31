@@ -75,6 +75,25 @@ ZEBRA_ROW = "#F8FAFC"
 PAGE_PAD = 16
 DANGER_BG = "#FEF2F2"
 
+# =========================================================
+# 📐 مقاسات ثابتة بالبكسل — الشكل مايتحركش مع الخط
+# =========================================================
+# كل عرض وارتفاع هنا رقم ثابت، مش ناتج عن حجم النص: نفس الشكل على Segoe UI
+# على ويندوز وعلى أي خط تاني أعرض أو أضيق. اللي بيتغيّر هو النص جوّه المساحة
+# المحجوزة (بيلف أو بيتقص)، والكادر مايتحركش.
+SEARCH_LABEL_W = 132
+CHIP_W_CODE = 180
+CHIP_W_NAT = 150
+NAME_MAX_W = 340
+METRIC_LABEL_WRAP = 150
+METRIC_LABEL_H = 44
+METRIC_CELL_H = 104
+FOOTER_VALUE_H = 20
+FOOTER_LABEL_H = 30
+# ارتفاع كارت النتيجة: مجموع أجزائه الثابتة (١٢ + بيانات العميل ٥٢ + ٨ +
+# فاصل ذهبي ٢ + ٦ + خانات ١٠٤ + ١ + شريط سفلي ٥٠ + ١١). رقم واحد ثابت.
+RESULT_CARD_H = 246
+
 
 def _font(size, weight="normal"):
     """خط واحد لكل الشاشة: Segoe UI اللي بييجي مع ويندوز."""
@@ -177,6 +196,22 @@ def date_value(value, default="—"):
     try:
         return pd.to_datetime(text_out).strftime("%Y-%m-%d")
     except (TypeError, ValueError):
+        return text_out
+
+
+def fit_text(text, font, max_width, ellipsis="…"):
+    """نص على سطر واحد جوه عرض محجوز: بيتقص بـ«…» لو عدّاه."""
+    text_out = " ".join(str("" if text is None else text).split())
+    if not text_out:
+        return "—"
+    try:
+        if font.measure(text_out) <= max_width:
+            return text_out
+        cut = text_out
+        while cut and font.measure(cut + ellipsis) > max_width:
+            cut = cut[:-1]
+        return (cut.rstrip() + ellipsis) if cut else ellipsis
+    except Exception:
         return text_out
 
 
@@ -324,7 +359,8 @@ class CouponsProfitPage(BaseInquiryPage):
         row.pack(fill="x", padx=12, pady=10)
 
         ctk.CTkLabel(row, text="الرقم الكودي للعميل", font=_font(11, "bold"),
-                     text_color=TEXT_MUTED).pack(side="right", padx=(0, 8))
+                     text_color=TEXT_MUTED, width=SEARCH_LABEL_W, anchor="e").pack(
+            side="right", padx=(0, 8))
 
         self.search_entry = ctk.CTkEntry(
             row, font=_font(13, "bold"), justify="center",
@@ -394,8 +430,9 @@ class CouponsProfitPage(BaseInquiryPage):
 
         record = self._rows[0]
         card = ctk.CTkFrame(self.results_host, fg_color=CARD_BG, corner_radius=RADIUS_CARD,
-                            border_width=1, border_color=BORDER_SOFT)
+                            border_width=1, border_color=BORDER_SOFT, height=RESULT_CARD_H)
         card.pack(fill="x")
+        card.pack_propagate(False)
 
         self._render_identity(card, record)
         ctk.CTkFrame(card, fg_color=FIB_GOLD, height=2, corner_radius=0).pack(
@@ -409,19 +446,27 @@ class CouponsProfitPage(BaseInquiryPage):
 
         right = ctk.CTkFrame(block, fg_color="transparent")
         right.pack(side="right", anchor="e")
-        ctk.CTkLabel(right, text=record.get("name") or "—", font=_font(16, "bold"),
-                     text_color=TEXT_DARK, anchor="e").pack(anchor="e")
-        ctk.CTkLabel(right, text=record.get("address") or "—", font=_font(11),
-                     text_color=TEXT_MUTED, anchor="e").pack(anchor="e", pady=(2, 0))
+        name_font = ctk.CTkFont(family=MAIN_FONT, size=16, weight="bold")
+        address_font = ctk.CTkFont(family=MAIN_FONT, size=11)
+        ctk.CTkLabel(right, text=fit_text(record.get("name"), name_font, NAME_MAX_W),
+                     font=name_font, text_color=TEXT_DARK, anchor="e",
+                     height=30).pack(anchor="e")
+        ctk.CTkLabel(right, text=fit_text(record.get("address"), address_font, NAME_MAX_W),
+                     font=address_font, text_color=TEXT_MUTED, anchor="e",
+                     height=22).pack(anchor="e")
 
         chips = ctk.CTkFrame(block, fg_color="transparent")
         chips.pack(side="left", anchor="w")
-        for text in (f"الرقم الكودي: {self._client_code}",
-                     f"الجنسية: {record.get('nationality') or '—'}"):
-            chip = ctk.CTkFrame(chips, fg_color=BOX_BG, corner_radius=12)
+        for text, width in ((f"الرقم الكودي: {self._client_code}", CHIP_W_CODE),
+                            (f"الجنسية: {record.get('nationality') or '—'}", CHIP_W_NAT)):
+            chip = ctk.CTkFrame(chips, fg_color=BOX_BG, corner_radius=12, width=width,
+                                height=30)
             chip.pack(side="left", padx=(6, 0))
-            ctk.CTkLabel(chip, text=text, font=_font(11, "bold"), text_color="#334155",
-                         height=22).pack(padx=12, pady=4)
+            chip.pack_propagate(False)
+            chip_font = ctk.CTkFont(family=MAIN_FONT, size=11, weight="bold")
+            ctk.CTkLabel(chip, text=fit_text(text, chip_font, width - 24),
+                         font=chip_font, text_color="#334155", height=22).place(
+                relx=0.5, rely=0.5, anchor="center")
 
     def _render_values(self, card, record):
         """
@@ -441,17 +486,24 @@ class CouponsProfitPage(BaseInquiryPage):
             grid.grid_columnconfigure(column, weight=1, uniform="value")
 
         for index, (key, label, kind) in enumerate(primary):
-            box = ctk.CTkFrame(grid, fg_color=BOX_BG, corner_radius=10)
+            box = ctk.CTkFrame(grid, fg_color=BOX_BG, corner_radius=10,
+                               height=METRIC_CELL_H)
             box.grid(row=0, column=(len(primary) - 1) - index, sticky="nsew", padx=4, pady=4)
+            box.grid_propagate(False)
+            # المحتوى في نص الخانة، والتسمية بيلف نصها جوه عرض محجوز (wraplength
+            # ثابت) فمابتوسّعش العمود ولا تحرّك الشكل على أي خط.
+            ctk.CTkFrame(box, fg_color="transparent", height=1).pack(fill="x", expand=True)
             ctk.CTkLabel(box, text=label, font=_font(10, "bold"), text_color=TEXT_MUTED,
-                         anchor="e").pack(anchor="e", padx=12, pady=(8, 0))
+                         anchor="s", justify="right", wraplength=METRIC_LABEL_WRAP,
+                         height=METRIC_LABEL_H).pack(fill="x", padx=12)
             # الأرباح هي اللي بترمي العين: أخضر البنك. عدد الأسهم بيان مساعد:
             # أسود عادي. الاتنين بنفس الحجم، والفرق في اللون بس.
             emphasised = key in PROFIT_KEYS
             ctk.CTkLabel(box, text=display_value(record.get(key), kind),
                          font=_font(17, "bold"),
                          text_color=FIB_GREEN if emphasised else TEXT_DARK,
-                         anchor="e").pack(anchor="e", padx=12, pady=(0, 9))
+                         anchor="n", height=26).pack(fill="x", padx=12)
+            ctk.CTkFrame(box, fg_color="transparent", height=1).pack(fill="x", expand=True)
 
         # شريط سفلي: تاريخ الصرف والرصيد المتراكم، سطر واحد على اليمين،
         # بخط رفيع فاصل فوقه يفصله عن الأرقام الكبيرة.
@@ -463,11 +515,11 @@ class CouponsProfitPage(BaseInquiryPage):
             item = ctk.CTkFrame(footer, fg_color="transparent")
             item.pack(side="right", padx=(0, 26) if index else 0)
             ctk.CTkLabel(item, text=label, font=_font(10), text_color=TEXT_MUTED,
-                         anchor="e").pack(side="right", padx=(8, 0))
+                         anchor="e", height=FOOTER_LABEL_H).pack(side="right", padx=(8, 0))
             ctk.CTkLabel(item, text=display_value(record.get(key), kind),
                          font=_font(12, "bold"),
                          text_color=FIB_GREEN if key == "payout_date" else TEXT_DARK,
-                         anchor="e").pack(side="right")
+                         anchor="e", height=FOOTER_VALUE_H).pack(side="right")
 
     # =========================================================
     # ⏳ حالات الشاشة: بداية، تحميل، مفيش نتيجة، خطأ
