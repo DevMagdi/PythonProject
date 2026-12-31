@@ -1463,3 +1463,52 @@ def mudarabasukuk_client_name(row):
     """اسم العميل جاهز للعرض من ``SNAME``."""
     raw = (row or {}).get(MUDARABASUKUK_COLUMNS["name"])
     return "" if raw is None else str(raw).strip()
+
+
+# =========================================================
+# 💰 شاشة «أرباح كوبونات الأسهم» (31 ديسمبر)
+# =========================================================
+# اسم الجدول زي ما محمد كتبه بالحرف — مفيش جدول تاني في الشاشة دي.
+COUPONS_PROFIT_TABLE = "tbl_coponesprofitBrokerage"
+
+# الأعمدة العشرة اللي الشاشة بتعرضهم، بنفس ترتيب محمد: الاسم، العنوان، الجنسية،
+# الأسهم (جنيه/دولار)، الأرباح (جنيه/دولار)، تاريخ الصرف، والرصيد المتراكم
+# (دولار/جنيه). المفتاح اللي بنفلتر بيه هو ``HCODL`` (الرقم الكودي للعميل).
+COUPONS_PROFIT_COLUMNS = {
+    "client_code": "HCODL",
+    "name": "HNAME",
+    "address": "HADRS",
+    "nationality": "HNAT",
+    "shares_egp": "HSHRP",
+    "shares_usd": "HSHRD",
+    "profit_egp": "HAMTPR",
+    "profit_usd": "HAMTDR",
+    "payout_date": "HDATD",
+    "balance_usd": "HAMTD",
+    "balance_egp": "HAMTP",
+}
+
+
+def coupons_profit_rows(client_code):
+    """
+    أرباح كوبونات الأسهم لعميل واحد — فلتر على ``HCODL`` بس.
+
+    الجدول مافيهوش عمود فرع، فمفيش فلتر فرع في الشاشة دي. الرقم بيتبعت
+    باراميترات (احتمالات الرقم زي باقي الشاشات: 10 و000010 و0000010 نفس
+    العميل)، فمفيش نص من إدخال المستخدم جوه الاستعلام.
+
+    بيرجع (sql, params).
+    """
+    columns = COUPONS_PROFIT_COLUMNS
+    selected = ", ".join(quote_identifier(columns[key]) for key in (
+        "name", "address", "nationality", "shares_egp", "shares_usd",
+        "profit_egp", "profit_usd", "payout_date", "balance_usd", "balance_egp",
+    ))
+    sql = f"""
+        SELECT {selected}
+        FROM {safe_table(COUPONS_PROFIT_TABLE)}
+        WHERE {quote_identifier(columns["client_code"])} IN (:client_0, :client_1, :client_2, :client_3)
+    """
+    params = _variant_params(
+        "client", statement_balance.client_number_variants(client_code), CLIENT_NUMBER_SLOTS)
+    return sql, params
