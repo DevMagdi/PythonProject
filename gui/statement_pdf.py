@@ -84,16 +84,6 @@ def ar(text):
         return raw
 
 
-def ar_with_date(label, stamp):
-    """
-    سطر عربي فيه تاريخ لاتيني في آخره.
-
-    التاريخ بيتحط في آخر السطر ومش بيتعرض على bidi، فالترتيب مايتقلبش:
-    «تاريخ الطباعة: 2026-12-31 20:58» — مش «20:58 31-12-2026».
-    """
-    return f"{ar(label)} {stamp}"
-
-
 # =========================================================
 # 🗂️ الخط واللوجو
 # =========================================================
@@ -271,7 +261,9 @@ def draw_header_footer(canv, doc, *, title, printed_at, logo_img, font_name=FONT
     canv.line(SIDE_MARGIN, FOOTER_LINE_FROM_BOTTOM, ww - SIDE_MARGIN, FOOTER_LINE_FROM_BOTTOM)
     canv.setFillColor(DGRAY)
     canv.setFont(font_name, FOOTER_SIZE)
-    canv.drawString(SIDE_MARGIN, footer_y, ar_with_date(LABEL_PRINTED_AT, printed_at))
+    # نفس صياغة كشف الحساب بالحرف (السطر كله يتشكّل مع بعضه) — مخرَج
+    # كشف الحساب مايتغيّرش ولا بكسل.
+    canv.drawString(SIDE_MARGIN, footer_y, ar(f"{LABEL_PRINTED_AT} {printed_at}"))
     canv.drawRightString(ww - SIDE_MARGIN, footer_y, ar(f"{LABEL_PAGE} {doc.page}"))
     canv.restoreState()
 
