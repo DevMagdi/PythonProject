@@ -11,6 +11,7 @@ import threading
 from datetime import datetime
 
 import tkinter as tk
+import tkinter.font as tkfont
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
@@ -39,6 +40,10 @@ LAYOUT_STEPS = (
          pad_top=2, pad_bottom=2, head=12, head_h=18, gap=8, row_gap=2),
     dict(card=32, label=9, label_h=12, base=11, base_h=15, money=12, money_h=17,
          pad_top=1, pad_bottom=1, head=11, head_h=16, gap=7, row_gap=1),
+    # آخر درجة: للشاشات القصيرة (لابتوب ١٠٨٠×٦٠٠ بتكبير ١٢٥٪) — الصف الأخير
+    # في «التأمينات الاجتماعية» كان بيتقطع ورا شريط المهام
+    dict(card=28, label=9, label_h=11, base=10, base_h=14, money=11, money_h=16,
+         pad_top=1, pad_bottom=1, head=10, head_h=15, gap=6, row_gap=1),
 )
 
 # ألوان الشاشة: أخضر البنك أساسي، وخلفية هادية، وحدود رقيقة
@@ -163,9 +168,13 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         ctk.CTkLabel(search_inner, text="رقم الملف:", font=(MAIN_FONT, 14, "bold"), text_color=TEXT_DARK).pack(
             side="left", padx=(12, 4))
 
-        # فريم النتائج الثابت (بدون سكرول)
-        self.basic_data_results_frame = ctk.CTkFrame(main_container, fg_color="transparent")
-        self.basic_data_results_frame.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+        # منطقة النتائج: الفريم الخارجي ثابت، وجواه فريم محتوى. في الحالة
+        # العادية المحتوى هو نفسه الفريم ده (بدون سكرول). لو المحتوى طلع أطول
+        # من المساحة المتاحة بنبدّل المحتوى لـCTkScrollableFrame — سكرول
+        # احتياطي بدل ما آخر صف يتقطع، والشكل العادي ما بيتغيّرش.
+        self.basic_data_results_outer = ctk.CTkFrame(main_container, fg_color="transparent")
+        self.basic_data_results_outer.pack(fill="both", expand=True, padx=15, pady=(0, 10))
+        self.basic_data_results_frame = self.basic_data_results_outer
 
         # =========================================
         # ⚙️ إعدادات الأحداث ودوال المساعدة (محدثة لضمان عرض الداتا)
@@ -201,6 +210,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         # 🚀 تنفيذ الاستعلام فائق السرعة
         # =========================================
         def execute_search():
+            self._reset_results_host()
             file_no = self.ent_basic_data_file_no.get().strip()
 
             if not file_no:
@@ -415,6 +425,11 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                     if viewport <= 1 or needed <= viewport + 2:
                         return
 
+                # لسه أطول من المساحة حتى بأصغر درجة: سكرول بدل قطع
+                self._enable_results_scroll()
+                clear_results()
+                render(LAYOUT_STEPS[-1], cols)
+
             fit()
 
     # =========================================================
@@ -468,6 +483,77 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         canvas.create_oval(13, 7, 25, 19, fill="#EAF5EF", outline="")
         canvas.create_arc(6, 19, 32, 43, start=0, extent=180, fill="#EAF5EF", outline="")
 
+    def _reset_results_host(self):
+        """يرجّع منطقة النتائج لفريم عادي من غير سكرول — بيتنادى قبل أي بحث."""
+        outer = getattr(self, 'basic_data_results_outer', None)
+        if outer is None:
+            return
+        for child in outer.winfo_children():
+            child.destroy()
+        self.basic_data_results_frame = outer
+
+    def _enable_results_scroll(self):
+        """
+        خطة احتياطية: المحتوى أطول من المساحة المتاحة (شاشة قصيرة أو تكبير
+        كبير) — بنعرضه في سكرول بدل ما آخر صف يتقطع.
+        """
+        outer = getattr(self, 'basic_data_results_outer', None)
+        if outer is None or self.basic_data_results_frame is not outer:
+            return
+        for child in outer.winfo_children():
+            child.destroy()
+        scroll = ctk.CTkScrollableFrame(outer, fg_color="transparent")
+        scroll.pack(fill="both", expand=True)
+        self.basic_data_results_frame = scroll
+
+    def _header_name_budget(self):
+        """أقصى عرض لاسم الموظف بالبكسل — نسبة من عرض الشاشة."""
+        try:
+            screen_w = int(self.winfo_screenwidth())
+        except Exception:
+            screen_w = 1080
+        if screen_w <= 1:
+            screen_w = 1080
+        return max(190, min(340, int(screen_w * 0.30)))
+
+    def _header_fonts(self):
+        """خطوط الاسم بدرجات — بنقيس بيها قبل ما نختار المقاس."""
+        fonts = getattr(self, '_hdr_fonts', None)
+        if fonts is None:
+            fonts = {size: tkfont.Font(family=MAIN_FONT, size=size, weight="bold")
+                     for size in (15, 14, 13, 12)}
+            self._hdr_fonts = fonts
+        return fonts
+
+    def _fit_name(self, name):
+        """
+        الاسم كامل من غير «…»: لو مش داخل بعرض اللوحة، بننزل بالخط درجة، وبعدين
+        نعرضه على سطرين. القص ممنوع — اسم الموظف لازم يبان كله.
+        """
+        text = " ".join(str("—" if name in (None, "") else name).split())
+        budget = self._header_name_budget()
+        fonts = self._header_fonts()
+        for size in (15, 14, 13, 12):
+            if fonts[size].measure(text) <= budget:
+                return text, size
+        return self._split_name(text, fonts[12], budget), 12
+
+    @staticmethod
+    def _split_name(text, font, budget):
+        """يقسم الاسم على سطرين عند أقرب مسافة بتخلي أطول سطر جوه العرض."""
+        words = text.split()
+        best = None
+        for cut in range(1, len(words)):
+            first = " ".join(words[:cut])
+            second = " ".join(words[cut:])
+            widest = max(font.measure(first), font.measure(second))
+            if best is None or widest < best[0]:
+                best = (widest, first, second)
+        if best is not None and best[0] <= budget * 1.15:
+            return best[1] + "\n" + best[2]
+        middle = max(1, len(text) // 2)
+        return text[:middle].strip() + "\n" + text[middle:].strip()
+
     @staticmethod
     def _clip_name(text, limit):
         """نص طويل بيتقص بـ… بدل ما اللوحة تزقّ باقي الهيدر بره الشاشة."""
@@ -487,10 +573,10 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         if texts is not None:
             for child in texts.winfo_children():
                 child.destroy()
+            name_text, name_size = self._fit_name(self._header_name)
             self.hdr_name_label = ctk.CTkLabel(
-                texts, text=self._clip_name(self._header_name, 26),
-                font=(MAIN_FONT, 15, "bold"), text_color="#FFFFFF",
-                fg_color="transparent", height=20, anchor="e")
+                texts, text=name_text, font=(MAIN_FONT, name_size, "bold"),
+                text_color="#FFFFFF", fg_color="transparent", anchor="e", justify="right")
             self.hdr_name_label.pack(side="top", anchor="e")
             self.hdr_line_label = ctk.CTkLabel(
                 texts, text=self._clip_name(self._header_line, 30),
