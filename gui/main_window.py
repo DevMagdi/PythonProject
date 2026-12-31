@@ -103,6 +103,42 @@ BRANCHES_QUERY = """
 """
 
 
+# عرض اللوجو في السايدبار (بالبكسل المنطقي). الارتفاع بيتحسب من نسبة أبعاد
+# الصورة نفسها، فاللوجو مايتضغطش ولا يتمدد (محمد، 31 ديسمبر).
+SIDEBAR_LOGO_WIDTH = 150
+
+
+def logo_display_size(source_size, width=SIDEBAR_LOGO_WIDTH):
+    """
+    (عرض, ارتفاع) اللوجو بنسبة أبعاده الأصلية.
+
+    كان بيتحط في مقاس ثابت (132×38) لنسبة أبعاد 3.5، واللوجو الحقيقي 400×349
+    (نسبة 1.15) — فالنتيجة كانت لوجو مضغوط طوليًا ومش مفهوم.
+    """
+    source_w, source_h = int(source_size[0]), int(source_size[1])
+    if source_w <= 0 or source_h <= 0:
+        raise ValueError("مقاس صورة اللوجو غير صالح")
+    width = int(width)
+    height = max(1, int(round(width * source_h / float(source_w))))
+    return width, height
+
+
+def sidebar_logo_image(path=None, width=SIDEBAR_LOGO_WIDTH):
+    """
+    صورة اللوجو جاهزة للعرض، بنسبة أبعادها الأصلية.
+
+    بتقرا logo.png — أعلى دقة في الريبو (400×349، بخلفية شفافة) — والـjpg
+    نفس المقاس بجودة أقل. الخلفية الشفافة بتتركب على أبيض السايدبار، فألوان
+    اللوجو الأخضر والذهبي بتبان زي ما هي.
+    """
+    img_path = path or resource_path("logo.png")
+    image = Image.open(img_path)
+    if image.mode != "RGBA":
+        image = image.convert("RGBA")
+    size = logo_display_size(image.size, width)
+    return ctk.CTkImage(light_image=image, dark_image=image, size=size), size
+
+
 class MainWindow(ctk.CTk):
     """النافذة الرئيسية للتطبيق — السايد بار + منطقة المحتوى + التنقل."""
 
@@ -436,19 +472,19 @@ class MainWindow(ctk.CTk):
 
         self.sidebar.grid_rowconfigure(2, weight=1)
 
-        # 1. Logo Area
+        # 1. Logo Area — اللوجو بنسبته الأصلية على خلفية بيضا نضيفة.
+        # قبل كده كان مقاسه ثابت (132×38) على صورة 400×349، فكان مضغوط ومش مفهوم.
         logo_frame = ctk.CTkFrame(self.sidebar, fg_color="transparent")
-        logo_frame.grid(row=0, column=0, pady=(20, 14), padx=8, sticky="ew")
+        logo_frame.grid(row=0, column=0, pady=(14, 10), padx=8, sticky="ew")
 
         try:
-            img_path = resource_path("logo.png")
-            self.logo_image = ctk.CTkImage(
-                light_image=Image.open(img_path),
-                dark_image=Image.open(img_path),
-                size=(132, 38)
-            )
-            ctk.CTkLabel(logo_frame, text="", image=self.logo_image).pack()
+            self.logo_image, self.logo_size = sidebar_logo_image()
+            logo_plate = ctk.CTkFrame(logo_frame, fg_color=COLOR_WHITE, corner_radius=12,
+                                      border_width=1, border_color="#EEF2F6")
+            logo_plate.pack()
+            ctk.CTkLabel(logo_plate, text="", image=self.logo_image).pack(padx=10, pady=8)
         except Exception:
+            self.logo_size = None
             ctk.CTkLabel(logo_frame, text="FIB SYSTEM", font=("Arial", 20, "bold"), text_color=FIB_GREEN).pack()
 
         ctk.CTkFrame(self.sidebar, height=2, fg_color=FIB_GOLD).grid(row=1, column=0, sticky="ew", padx=12,
