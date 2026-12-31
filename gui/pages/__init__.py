@@ -37,6 +37,7 @@ PAGE_REGISTRY = {
     "client_history": "gui.pages.client_history:ClientHistoryInquiryPage",
     # 📄 الارباح والمساهمين
     "contributing_clients": "gui.pages.contributing_clients:ContributingClientsInquiryPage",
+    "coupons_profit": "gui.pages.coupons_profit:CouponsProfitPage",
     # العلاج الطبي
     "alphabetical_employees_families": "gui.pages.alphabetical_employees_families:AlphabeticalEmployeesFamiliesPage",
     "medical_balances_inquiry": "gui.pages.medical_balances_inquiry:MedicalBalancesInquiryPage",
