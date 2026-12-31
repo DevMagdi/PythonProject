@@ -118,6 +118,8 @@ PRIMARY_KEYS = ("profit_egp", "profit_usd", "shares_egp", "shares_usd")
 PROFIT_KEYS = ("profit_egp", "profit_usd")
 
 EMPTY_MESSAGE = "🔍 لا توجد أرباح كوبونات أسهم لهذا الرقم الكودي"
+# نص زرار الطباعة في مكان واحد — بيتشال وقت التصوير ويرجع بعديه.
+PRINT_BUTTON_TEXT = "🖨 طباعة"
 
 
 # =========================================================
@@ -375,8 +377,94 @@ class CouponsProfitPage(BaseInquiryPage):
             corner_radius=RADIUS_FIELD, command=self.on_search)
         self.btn_search.pack(side="right")
 
+        # زرار «طباعة» (طلب محمد، 31 ديسمبر): صورة الشاشة زي ما هي في PDF
+        # بستايل تقرير الحسابات. نفس شكل زرار التصدير في شاشات الحسابات
+        # (أخضر سادة وأيقونة طابعة)، ومكانه في صف الأدوات. مقفول لحد ما تبقى
+        # فيه بيانات، عشان مايتطبعش PDF فاضي.
+        self.btn_print = ctk.CTkButton(
+            row, text=PRINT_BUTTON_TEXT, font=_font(12, "bold"), fg_color=FIB_GREEN,
+            hover_color=FIB_GREEN_DARK, text_color="#FFFFFF", width=96, height=34,
+            corner_radius=RADIUS_FIELD, state="disabled", command=self.on_print)
+        self.btn_print.pack(side="left", padx=(8, 0))
+
         ctk.CTkLabel(row, text="بيانات البحث", font=_font(10, "bold"),
                      text_color=TEXT_MUTED).pack(side="left")
+
+    # =========================================================
+    # 🖨️ الطباعة: صورة الشاشة في PDF بستايل تقرير الحسابات
+    # =========================================================
+    def _set_print_state(self, enabled):
+        """الزرار بيتفتح لما يبقى على الشاشة بيانات تتعرض."""
+        button = getattr(self, "btn_print", None)
+        if button is None:
+            return
+        try:
+            button.configure(state="normal" if enabled else "disabled")
+        except Exception:
+            pass
+
+    def on_print(self):
+        """
+        يدوس «طباعة» → صورة الشاشة زي ما هي (ألوانها وخطها وبياناتها) في PDF
+        بنفس قالب تقرير الحسابات: هيدر بلوجو البنك، عنوان الشاشة، التاريخ
+        والمستخدم، إطار حوالين الصورة، وفوتر برقم الصفحة.
+
+        بنستنى لحظة قصيرة قبل التصوير عشان الزرار يرجع لحالته العادية، والصورة
+        تبقى هي الشاشة نفسها مش الزرار وهو مضغوط.
+        """
+        if not self._rows:
+            messagebox.showinfo("طباعة", "مفيش بيانات على الشاشة. اعمل بحث الأول وبعدها اطبع.")
+            return
+        self._log_step("طباعة", "فتح نافذة الحفظ", step="coupons_profit_print")
+        self.after(120, self._do_print)
+
+    def _ghost_print_button(self, ghost=True):
+        """
+        الزرار بلون الكارت من غير نص — وقت التصوير بس.
+
+        المستند المطبوع مايعرضش زرار «طباعة» جوّه نفسه (طلب محمد، 31 ديسمبر)،
+        وبنسيبه في مكانه (مش بنشيله) عشان الصف مايتحركش والصورة تفضل مطابقة
+        للشاشة. بعد التصوير بيرجع شكله الطبيعي في كل الحالات.
+        """
+        button = getattr(self, "btn_print", None)
+        if button is None:
+            return
+        try:
+            if ghost:
+                button.configure(text="", fg_color=CARD_BG, hover_color=CARD_BG,
+                                 text_color=CARD_BG, border_width=0)
+            else:
+                button.configure(text=PRINT_BUTTON_TEXT, fg_color=FIB_GREEN,
+                                 hover_color=FIB_GREEN_DARK, text_color="#FFFFFF",
+                                 border_width=0)
+            self.update_idletasks()
+        except Exception as exc:  # الشكل مش شرط للطباعة
+            logging.debug("تعذر تغيير شكل زرار الطباعة: %s", exc)
+
+    def _do_print(self):
+        """التصوير والـ PDF — أي فشل بيطلع رسالة عربية، والبرنامج مايقعش."""
+        self._ghost_print_button(True)
+        try:
+            from gui import print_screen
+            path = print_screen.print_screen(
+                self.main_container, HEADER_TITLE,
+                file_stem=SIDEBAR_LABEL,
+                parent=self.winfo_toplevel(),
+                log=self._log_print)
+        except Exception as exc:  # آخر شبكة أمان: الزرار مايوقّعش البرنامج
+            logging.exception("تعذرت طباعة الشاشة: %s", exc)
+            messagebox.showerror("تعذرت الطباعة",
+                                 "مش قادر أطلع ملف الطباعة. جرّب تاني.")
+            self._log_print("فشل الطباعة", str(exc))
+            return
+        finally:
+            self._ghost_print_button(False)
+        if path:
+            self._log_print("حفظ ملف الطباعة", path)
+
+    def _log_print(self, description, detail=""):
+        """سطر الطباعة في السجل — باسم خطوة مستقل عن البحث."""
+        self._log_step(description, detail, step="coupons_profit_print")
 
     # =========================================================
     # 🔍 البحث
@@ -438,6 +526,7 @@ class CouponsProfitPage(BaseInquiryPage):
         ctk.CTkFrame(card, fg_color=FIB_GOLD, height=2, corner_radius=0).pack(
             fill="x", padx=16, pady=(0, 10))
         self._render_values(card, record)
+        self._set_print_state(True)
 
     def _render_identity(self, card, record):
         """بيانات العميل: الاسم والعنوان على اليمين، والرقم الكودي والجنسية على الشمال."""
@@ -532,30 +621,34 @@ class CouponsProfitPage(BaseInquiryPage):
     def _show_start_hint(self):
         self.clear_results()
         self._notice_card("اكتب الرقم الكودي للعميل واضغط بحث", pady=32)
+        self._set_print_state(False)
 
     def show_loading(self, text=None):
         self.clear_results()
         self._notice_card(text or self.LOADING_TEXT, pady=32)
+        self._set_print_state(False)
 
     def show_empty(self, message=None):
         self.clear_results()
         self._notice_card(message or self.EMPTY_MESSAGE, pady=32, ipady=24)
+        self._set_print_state(False)
 
     def show_error(self, error):
         self.clear_results()
         self._notice_card(f"{self.ERROR_TITLE}{error}", color=ERROR_RED,
                           background=DANGER_BG, pady=32)
+        self._set_print_state(False)
 
     # =========================================================
     # 🧾 السجل
     # =========================================================
-    def _log_step(self, description, detail=""):
+    def _log_step(self, description, detail="", step="coupons_profit_search"):
         """سطر في سجل البرنامج — نفس مسار باقي الشاشات (audit_log + logging)."""
         message = f"أرباح كوبونات الأسهم: {description} — {detail}"
         logging.info(message)
         try:
             from audit_log import get_step_logger
-            get_step_logger().step(screen=type(self).__name__, step="coupons_profit_search",
+            get_step_logger().step(screen=type(self).__name__, step=step,
                                    description=description, detail=detail)
         except Exception as log_error:  # السجل مش شرط لعرض الشاشة
             logging.debug("تعذر الكتابة في سجل الخطوات: %s", log_error)
