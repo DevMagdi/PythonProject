@@ -11,7 +11,6 @@ import threading
 from datetime import datetime
 
 import tkinter as tk
-import tkinter.font as tkfont
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
 import pandas as pd
@@ -48,6 +47,8 @@ SHADOW_SOFT = "#EDF1F6"
 PILL_BG = "#F1F5F9"
 
 # الهيدر: شريط أخضر بتدرّج — أفتح على الشمال وأغمق على اليمين
+# العنوان «الاستحقاقات» وبس — نفس اسم الشاشة في السايدبار، من غير سطر تحته
+HEADER_TITLE = "الاستحقاقات"
 HEADER_H = 64
 HDR_LEFT = "#0C7A4D"
 HDR_RIGHT = "#00462C"
@@ -91,8 +92,9 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         # =========================================
         # 🎩 الهيدر: شريط أخضر بتدرّج، هوية الموظف، وشرائح رقم الملف والفرع
         # =========================================
-        # الرسم كله على Canvas: التدرّج والأشكال المدوّرة والأيقونات. النصوص
-        # بس هي ويدجت (عشان العربي يتشكّل زي باقي الشاشات).
+        # التدرّج بس هو اللي بيتـرسم على Canvas. العنوان والاسم والشرائح ويدجت
+        # حقيقية مرصوصة بـpack جوه الكانفس — مفيش place بإحداثيات محسوبة من
+        # عرض الشاشة، فالنص بيظهر على أي مقاس ومن غير ما نستنى أي <Configure>.
         header = ctk.CTkFrame(main_container, fg_color=HDR_RIGHT, height=HEADER_H, corner_radius=0)
         header.pack(fill="x")
         header.pack_propagate(False)
@@ -100,15 +102,33 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         self.hdr_canvas = tk.Canvas(header, height=HEADER_H, bg=HDR_RIGHT,
                                     highlightthickness=0, bd=0)
         self.hdr_canvas.pack(fill="both", expand=True)
-        self.hdr_canvas.bind("<Configure>", lambda _event: self._paint_header())
+        self.hdr_canvas.bind("<Configure>", self._paint_header_gradient)
 
-        # العنوان الكبير: «الاستحقاقات» — نفس اسم الشاشة في السايدبار
-        self.hdr_title_label = ctk.CTkLabel(self.hdr_canvas, text="الاستحقاقات",
+        # العنوان: «الاستحقاقات» وبس — نفس اسم الشاشة في السايدبار
+        self.hdr_title_label = ctk.CTkLabel(self.hdr_canvas, text=HEADER_TITLE,
                                             font=(MAIN_FONT, 20, "bold"), text_color="#FFFFFF",
-                                            fg_color=HDR_RIGHT, height=28)
-        self.hdr_sub_label = ctk.CTkLabel(self.hdr_canvas, text="البيانات الأساسية للموظفين",
-                                          font=(MAIN_FONT, 10, "bold"), text_color=HDR_SUB,
-                                          fg_color=HDR_RIGHT, height=15)
+                                            fg_color=HDR_RIGHT, height=30)
+        self.hdr_title_label.pack(side="right", padx=(0, 18))
+
+        # فاصل ذهبي رفيع بين العنوان وهوية الموظف
+        ctk.CTkFrame(self.hdr_canvas, fg_color=FIB_GOLD, width=2, height=34,
+                     corner_radius=0).pack(side="right", padx=(0, 14))
+
+        # لوحة الموظف: أفاتار دائري بحد ذهبي + الاسم + سطر صغير
+        self.hdr_plate = ctk.CTkFrame(self.hdr_canvas, fg_color=PLATE_FILL, corner_radius=12)
+        self.hdr_plate.pack(side="right", padx=(0, 14))
+
+        self.hdr_avatar = tk.Canvas(self.hdr_plate, width=38, height=38, bg=PLATE_FILL,
+                                    highlightthickness=0, bd=0)
+        self.hdr_avatar.pack(side="right", padx=(10, 8), pady=4)
+        self._paint_avatar(self.hdr_avatar)
+
+        self.hdr_texts = ctk.CTkFrame(self.hdr_plate, fg_color="transparent")
+        self.hdr_texts.pack(side="right", pady=4)
+
+        # شرائح رقم الملف والفرع (بتتبني من جديد مع كل نتيجة)
+        self.hdr_chips = ctk.CTkFrame(self.hdr_canvas, fg_color="transparent")
+        self.hdr_chips.pack(side="left", padx=(16, 0))
 
         # الحالة الافتراضية قبل أي بحث
         self._header_name = "—"
@@ -117,9 +137,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         self.hdr_name_label = None
         self.hdr_line_label = None
         self.hdr_chip_labels = []
-        self._hdr_chip_widths = []
-        self._hdr_plate_w = 240
-        self._hdr_dynamic_labels = []
+        self._build_header_texts()
 
         ctk.CTkFrame(main_container, fg_color=FIB_GOLD, height=2, corner_radius=0).pack(fill="x")
 
@@ -405,42 +423,104 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
     # =========================================================
     # 🎩 الهيدر: تدرّج + هوية الموظف + شرائح رقم الملف والفرع
     # =========================================================
-    def _header_fonts(self):
-        """خطوط الهيدر مرة واحدة — بنستخدمها في قياس النصوص قبل رسمها."""
-        fonts = getattr(self, '_hdr_fonts', None)
-        if fonts is None:
-            fonts = {
-                'title': tkfont.Font(family=MAIN_FONT, size=20, weight="bold"),
-                'sub': tkfont.Font(family=MAIN_FONT, size=10, weight="bold"),
-                'name': tkfont.Font(family=MAIN_FONT, size=15, weight="bold"),
-                'line': tkfont.Font(family=MAIN_FONT, size=10, weight="bold"),
-                'chip': tkfont.Font(family=MAIN_FONT, size=11, weight="bold"),
-            }
-            self._hdr_fonts = fonts
-        return fonts
+    def _paint_header_gradient(self, event=None):
+        """
+        التدرّج على خلفية الهيدر — بيتنادى مع كل تغيير مقاس.
+
+        الرسم هنا خلفية بس: مفيش نص ولا إحداثي بيتحسب من عرض الشاشة، فلو المقاس
+        لسه مش معروف (أول لحظة على ويندوز) النص بيفضل في مكانه والخلفية تفضل
+        أخضر غامق سادة لحد ما المقاس يوصل.
+        """
+        canvas = getattr(self, 'hdr_canvas', None)
+        if canvas is None:
+            return
+        width = int(getattr(event, 'width', 0) or 0)
+        height = int(getattr(event, 'height', 0) or 0)
+        try:
+            if width <= 1:
+                width = int(canvas.winfo_width())
+            if height <= 1:
+                height = int(canvas.winfo_height())
+        except Exception:
+            return
+        if width <= 1:
+            return
+        if height <= 1:
+            height = HEADER_H
+
+        canvas.delete("gradient")
+        # آخر ربع مسطّح عشان العنوان يقعد على لون واحد من غير أي حد باين
+        ramp_end = max(2, int(width * 0.78))
+        band = max(1, int(round(ramp_end / float(GRADIENT_BANDS))))
+        for x in range(0, ramp_end, band):
+            canvas.create_rectangle(x, 0, x + band, height,
+                                    fill=_blend(HDR_LEFT, HDR_RIGHT, x / float(ramp_end)),
+                                    outline="", tags="gradient")
+        canvas.create_rectangle(ramp_end, 0, width, height, fill=HDR_RIGHT,
+                                outline="", tags="gradient")
+        canvas.tag_lower("gradient")
 
     @staticmethod
-    def _clip_to(text, font, max_width):
-        """نص طويل بيتقص بـ… بدل ما يزقّ باقي الهيدر بره الشاشة."""
+    def _paint_avatar(canvas):
+        """أفاتار دائري بحد ذهبي — مرسوم، مش إيموجي."""
+        canvas.delete("all")
+        canvas.create_oval(0, 0, 37, 37, fill=HDR_AVATAR, outline=FIB_GOLD)
+        canvas.create_oval(13, 7, 25, 19, fill="#EAF5EF", outline="")
+        canvas.create_arc(6, 19, 32, 43, start=0, extent=180, fill="#EAF5EF", outline="")
+
+    @staticmethod
+    def _clip_name(text, limit):
+        """نص طويل بيتقص بـ… بدل ما اللوحة تزقّ باقي الهيدر بره الشاشة."""
         text = " ".join(str("—" if text in (None, "") else text).split())
-        if max_width <= 12:
-            return ""
-        if font.measure(text) <= max_width:
-            return text
-        cut = text
-        while cut and font.measure(cut + "…") > max_width:
-            cut = cut[:-1]
-        return (cut.rstrip() + "…") if cut else "…"
+        if limit and len(text) > limit:
+            return text[:limit - 1].rstrip() + "…"
+        return text
 
-    @staticmethod
-    def _round_rect(canvas, x1, y1, x2, y2, radius, fill):
-        """مستطيل بحواف مدوّرة — CTkFrame بيطلع مكسور على الخلفيات المتدرّجة."""
-        points = (
-            x1 + radius, y1, x2 - radius, y1, x2, y1, x2, y1 + radius,
-            x2, y2 - radius, x2, y2, x2 - radius, y2, x1 + radius, y2,
-            x1, y2, x1, y2 - radius, x1, y1 + radius, x1, y1,
-        )
-        return canvas.create_polygon(points, smooth=True, fill=fill, outline=fill)
+    def _build_header_texts(self):
+        """
+        نصوص الهيدر: الاسم والسطر الصغير والشرائح.
+
+        بتتبني من جديد كل مرة (مش configure) — تحديث نص عربي على CTkLabel
+        بيسيب النص القديم في بعض البيئات.
+        """
+        texts = getattr(self, 'hdr_texts', None)
+        if texts is not None:
+            for child in texts.winfo_children():
+                child.destroy()
+            self.hdr_name_label = ctk.CTkLabel(
+                texts, text=self._clip_name(self._header_name, 26),
+                font=(MAIN_FONT, 15, "bold"), text_color="#FFFFFF",
+                fg_color="transparent", height=20, anchor="e")
+            self.hdr_name_label.pack(side="top", anchor="e")
+            self.hdr_line_label = ctk.CTkLabel(
+                texts, text=self._clip_name(self._header_line, 30),
+                font=(MAIN_FONT, 10, "bold"), text_color=HDR_SUB,
+                fg_color="transparent", height=14, anchor="e")
+            self.hdr_line_label.pack(side="top", anchor="e")
+
+        chips = getattr(self, 'hdr_chips', None)
+        if chips is None:
+            return
+        for child in chips.winfo_children():
+            child.destroy()
+        self.hdr_chip_labels = []
+        # من الشمال لليمين: الفرع ثم رقم الملف (رقم الملف أقرب للوحة الموظف)
+        for kind, text in reversed(list(self._header_chips)):
+            chip = ctk.CTkFrame(chips, fg_color=CHIP_FILL, corner_radius=14)
+            chip.pack(side="left", padx=(0, 8))
+            icon = tk.Canvas(chip, width=15, height=16, bg=CHIP_FILL,
+                             highlightthickness=0, bd=0)
+            icon.pack(side="left", padx=(10, 5))
+            if kind == "doc":
+                self._icon_doc(icon, 1, 1)
+            else:
+                self._icon_branch(icon, 0, 1)
+            label = ctk.CTkLabel(
+                chip, text=self._clip_name(text, 34 if kind == "branch" else 24),
+                font=(MAIN_FONT, 11, "bold"), text_color="#EAF5EF",
+                fg_color="transparent", height=22)
+            label.pack(side="left", padx=(0, 12), pady=4)
+            self.hdr_chip_labels.append(label)
 
     @staticmethod
     def _icon_doc(canvas, x, y):
@@ -460,161 +540,6 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                                         x + 5 + col * 4, y + 8 + row * 4,
                                         outline=HDR_ICON, fill=HDR_ICON)
 
-    def _paint_header(self):
-        """بيرسم التدرّج والأشكال ويحط النصوص في مكانها — بيتنادى مع كل تغيير مقاس."""
-        canvas = getattr(self, 'hdr_canvas', None)
-        if canvas is None:
-            return
-        try:
-            width = int(canvas.winfo_width())
-            height = int(canvas.winfo_height())
-        except Exception:
-            return
-        if width <= 1:
-            return
-        height = height if height > 1 else HEADER_H
-
-        canvas.delete("all")
-
-        # التدرّج: شرائح من الأفتح (شمال) للأغمق (يمين). آخر ربع مسطّح عشان
-        # نصوص العنوان تقعد على لون واحد من غير أي حد باين.
-        ramp_end = max(2, int(width * 0.78))
-        band = max(1, int(round(ramp_end / float(GRADIENT_BANDS))))
-        for x in range(0, ramp_end, band):
-            canvas.create_rectangle(x, 0, x + band, height,
-                                    fill=_blend(HDR_LEFT, HDR_RIGHT, x / float(ramp_end)),
-                                    outline="")
-        canvas.create_rectangle(ramp_end, 0, width, height, fill=HDR_RIGHT, outline="")
-
-        # بنجرّب قصّات مختلفة للاسم والفرع لحد ما الهيدر يدخل العرض
-        metrics = None
-        for name_chars, branch_chars in ((26, 24), (20, 18), (16, 14), (12, 10)):
-            self._build_header_labels(name_chars, branch_chars)
-            metrics = self._header_metrics(width)
-            if metrics['total'] <= width - 6:
-                break
-        if metrics is None:
-            return
-
-        right_pad = 16
-        gap = 12
-        cy = height // 2
-
-        # ---- يمين: العنوان ----
-        cursor = width - right_pad
-        self.hdr_title_label.place(x=cursor, y=7, anchor="ne")
-        self.hdr_sub_label.place(x=cursor, y=35, anchor="ne")
-        cursor -= metrics['title'] + gap
-
-        # ---- فاصل ذهبي رفيع ----
-        canvas.create_rectangle(cursor, 16, cursor + 2, height - 16, fill=FIB_GOLD, outline="")
-        cursor -= 2 + gap
-
-        # ---- وسط: بلوك الموظف (أفاتار دائري بحد ذهبي + الاسم + سطر صغير) ----
-        plate_w = metrics['plate']
-        x2 = cursor
-        x1 = x2 - plate_w
-        self._round_rect(canvas, x1, 12, x2, height - 12, 12, PLATE_FILL)
-
-        avatar_cx = x2 - 12 - 19
-        canvas.create_oval(avatar_cx - 19, cy - 19, avatar_cx + 19, cy + 19,
-                           fill=HDR_AVATAR, outline=FIB_GOLD)
-        canvas.create_oval(avatar_cx - 6, cy - 13, avatar_cx + 6, cy - 1,
-                           fill="#EAF5EF", outline="")
-        canvas.create_arc(avatar_cx - 11, cy - 2, avatar_cx + 11, cy + 22,
-                          start=0, extent=180, fill="#EAF5EF", outline="")
-
-        text_right = avatar_cx - 19 - 10
-        self.hdr_name_label.place(x=text_right, y=13, anchor="ne")
-        self.hdr_line_label.place(x=text_right, y=33, anchor="ne")
-        cursor = x1 - gap
-
-        # ---- شمال: شرائح رقم الملف والفرع (من اليمين للشمال) ----
-        for index, label in enumerate(getattr(self, 'hdr_chip_labels', [])):
-            pill_w = metrics['pills'][index]
-            chip_x2 = cursor
-            chip_x1 = chip_x2 - pill_w
-            self._round_rect(canvas, chip_x1, cy - 14, chip_x2, cy + 14, 14, CHIP_FILL)
-
-            kind = self._header_chips[index][0]
-            icon_x = chip_x2 - 12 - 15
-            if kind == "doc":
-                self._icon_doc(canvas, icon_x, cy - 7)
-            else:
-                self._icon_branch(canvas, icon_x, cy - 8)
-
-            label.place(x=icon_x - 6, y=cy - 11, anchor="ne")
-            cursor = chip_x1 - 8
-
-    def _header_metrics(self, width):
-        """
-        مقاسات الهيدر من عرض النصوص الحقيقي اللي اتزرع فعلاً.
-
-        قياس الخط قبل التشكيل بيكدب مع العربي (الحروف بتتوصّل وبتضيق/بتوسّع)،
-        فبنقيس الويدجت نفسه بعد ما يترسم.
-        """
-        self.update_idletasks()
-        title_w = max(self.hdr_title_label.winfo_reqwidth(), self.hdr_sub_label.winfo_reqwidth())
-        name_w = max(self.hdr_name_label.winfo_reqwidth(), self.hdr_line_label.winfo_reqwidth())
-        plate_w = 12 + name_w + 10 + 38 + 12
-        pills = [label.winfo_reqwidth() + 12 + 15 + 6 + 12
-                 for label in getattr(self, 'hdr_chip_labels', [])]
-        gap = 12
-        total = (16 + title_w + gap + 2 + gap + plate_w + gap
-                 + sum(pills) + 8 * max(0, len(pills) - 1))
-        return {'title': title_w, 'plate': plate_w, 'pills': pills, 'total': total}
-
-    def _build_header_labels(self, name_chars=26, branch_chars=24):
-        """
-        نصوص الهيدر المتغيّرة: الاسم، السطر الصغير تحته، ونص الشرائح.
-
-        بتتبني من جديد كل مرة (مش configure) — تحديث نص عربي على CTkLabel
-        بيسيب النص القديم في بعض البيئات.
-        """
-        canvas = getattr(self, 'hdr_canvas', None)
-        if canvas is None:
-            return
-        try:
-            width = int(canvas.winfo_width())
-        except Exception:
-            width = 0
-        if width <= 1:
-            width = 760
-
-        for label in getattr(self, '_hdr_dynamic_labels', []):
-            try:
-                label.destroy()
-            except Exception:
-                pass
-        self._hdr_dynamic_labels = []
-
-        fonts = self._header_fonts()
-
-        def clipped(text, font, max_px, max_chars):
-            text = " ".join(str("—" if text in (None, "") else text).split())
-            if max_chars and len(text) > max_chars:
-                text = text[:max_chars - 1].rstrip() + "…"
-            return self._clip_to(text, font, max_px)
-
-        # عرض الاسم محدود عشان اللوحة ماتاكلش الهيدر كله على 1080
-        name_max = 178
-        self.hdr_name_label = ctk.CTkLabel(
-            canvas, text=clipped(getattr(self, '_header_name', '—'), fonts['name'], name_max, name_chars),
-            font=(MAIN_FONT, 15, "bold"), text_color="#FFFFFF", fg_color=PLATE_FILL, height=20)
-        self.hdr_line_label = ctk.CTkLabel(
-            canvas, text=clipped(getattr(self, '_header_line', ''), fonts['line'], name_max, name_chars),
-            font=(MAIN_FONT, 10, "bold"), text_color=HDR_SUB, fg_color=PLATE_FILL, height=14)
-        self._hdr_dynamic_labels += [self.hdr_name_label, self.hdr_line_label]
-
-        self.hdr_chip_labels = []
-        for kind, text in list(getattr(self, '_header_chips', ())):
-            limit = None if kind == "doc" else branch_chars
-            label = ctk.CTkLabel(canvas, text=clipped(text, fonts['chip'], 190, limit),
-                                 font=(MAIN_FONT, 11, "bold"), text_color="#EAF5EF",
-                                 fg_color=CHIP_FILL, height=22)
-            self.hdr_chip_labels.append(label)
-            self._hdr_dynamic_labels.append(label)
-
     def _render_header_info(self, emp_data, file_no):
         """هوية الموظف (أفاتار + اسم + سطر صغير) وشرائح رقم الملف والفرع."""
         administration = emp_data.get('PADM')
@@ -625,7 +550,7 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         self._header_chips = (("doc", f"رقم الملف: {file_no}"),
                               ("branch", f"الفرع: {emp_data.get('branch') or '—'}"))
 
-        self._paint_header()
+        self._build_header_texts()
 
     def _build_field_section(self, title, fields, emp_data, m, cols):
         """
