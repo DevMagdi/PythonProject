@@ -8,10 +8,9 @@
 اللي اتغير عن القديم:
 - الاستعلام اتنقل لـ``screen_queries.cheques_and_promissory_rows`` بقيم مربوطة
   (parameters) بدل f-string فيه ``N'{value}'`` — القديم كان قابل لحقن SQL.
-- اسم العميل المعروض بيجي من المسار المشترك المقيّد بالفرع (البيانات الأساسية
-  المركزية ← جدول الفرع ← الملغاة)، وBNAME من ``tbl_asher`` (نفس مصدر الكود
-  القديم) احتياطي لما المسار ده مايلاقيش الاسم — لأن ربطه برقم العميل لوحده
-  ممكن يجيب اسم عميل فرع تاني لو الرقم متكرر.
+- اسم العميل المعروض يأتي من المسار المشترك المقيّد بالفرع (البيانات الأساسية
+  المركزية ← جدول الفرع ← الملغاة)، ولا يعتمد على ``tbl_asher``. يُفحص الجدول
+  الاختياري قبل تضمينه في الاستعلام حتى لا تفشل قواعد البيانات التي لا تحتويه.
 - الفلترة على التلات مفاتيح (الفرع، العميل، العملة) والأعمدة اللي بتتعرض بس هي
   اللي بتتقرأ من السيرفر، والشاشة بتعرض الجدول المشترك بدل كارت لكل صف.
 - اسم الجدول في مكان واحد: ``screen_queries.CHEQUES_AND_PROMISSORY_TABLE``
@@ -34,6 +33,46 @@ from gui.base_inquiry_page import BaseInquiryPage
 from gui.components import DataTable
 from gui.constants import CARD_BG, FIB_GREEN, TEXT_DARK, DB_UNAVAILABLE_MESSAGE
 from gui.table_model import DATE, MONEY, TEXT, column
+
+
+def cheques_and_promissory_query(branch_code, client_no, currency_code, include_client_names=True):
+    """بناء استعلام الشيكات مع تضمين جدول الأسماء عند وجوده فقط."""
+    if include_client_names:
+        sql = f"""
+            SELECT cp.CCHNO, cp.CCOD1, cp.CCLIENT, cp.CGl AS CGL, cp.CSUB,
+                   cp.CDAT1, cp.CDAT4, cp.CAMT1, cp.CCOD5, cp.CSEQ, cp.CYYY,
+                   a.BNAME
+            FROM {safe_table(screen_queries.CHEQUES_AND_PROMISSORY_TABLE)} AS cp
+            OUTER APPLY (
+                SELECT MAX(n.BNAME) AS BNAME
+                FROM {safe_table(screen_queries.CLIENT_NAMES_TABLE)} AS n
+                WHERE n.BCLNT = cp.CCLNT
+            ) AS a
+            WHERE cp.CBR IN (:branch_0, :branch_1, :branch_2)
+              AND cp.CCLNT IN (:client_0, :client_1, :client_2, :client_3)
+              AND cp.CCUR = :currency
+            ORDER BY cp.CDAT4, cp.CSEQ
+        """
+    else:
+        sql = f"""
+            SELECT cp.CCHNO, cp.CCOD1, cp.CCLIENT, cp.CGl AS CGL, cp.CSUB,
+                   cp.CDAT1, cp.CDAT4, cp.CAMT1, cp.CCOD5, cp.CSEQ, cp.CYYY,
+                   CAST(NULL AS NVARCHAR(200)) AS BNAME
+            FROM {safe_table(screen_queries.CHEQUES_AND_PROMISSORY_TABLE)} AS cp
+            WHERE cp.CBR IN (:branch_0, :branch_1, :branch_2)
+              AND cp.CCLNT IN (:client_0, :client_1, :client_2, :client_3)
+              AND cp.CCUR = :currency
+            ORDER BY cp.CDAT4, cp.CSEQ
+        """
+    params = {}
+    params.update(screen_queries._variant_params(
+        "branch", statement_balance.branch_number_variants(branch_code),
+        screen_queries.BRANCH_NUMBER_SLOTS))
+    params.update(screen_queries._variant_params(
+        "client", statement_balance.client_number_variants(client_no),
+        screen_queries.CLIENT_NUMBER_SLOTS))
+    params["currency"] = screen_queries._text(currency_code)
+    return sql, params
 
 
 class ChequesAndPromissoryPage(BaseInquiryPage):
@@ -77,6 +116,7 @@ class ChequesAndPromissoryPage(BaseInquiryPage):
         # الاسم -> الكود، من نفس القايمة اللي في القائمة: مفيش استعلام وقت البحث
         self._currency_by_name = {}
         self._currencies_loaded = False
+        self._table_exists_cache = {}
 
     def on_show(self):
         """
@@ -103,7 +143,11 @@ class ChequesAndPromissoryPage(BaseInquiryPage):
             if not engine:
                 raise RuntimeError(DB_UNAVAILABLE_MESSAGE)
             sql, params = screen_queries.currencies()
-            return query_cap.read_sql(text(sql), engine, params=params)
+            try:
+                return query_cap.read_sql(text(sql), engine, params=params)
+            except Exception as exc:
+                logging.exception("تعذر تحميل العملات: %s", exc)
+                raise RuntimeError("تعذر تحميل قائمة العملات. حاول مرة أخرى.") from exc
 
         def apply(df):
             mapping = {}
@@ -163,8 +207,8 @@ class ChequesAndPromissoryPage(BaseInquiryPage):
         # اسم الجدول جاي من الداتابيز: بنتحقق منه قبل ما يدخل في نص الاستعلام
         try:
             table_name = safe_table(table_name)
-        except ValueError as tbl_err:
-            messagebox.showerror("خطأ", f"اسم جدول غير صالح لهذا الفرع: {tbl_err}")
+        except ValueError:
+            messagebox.showerror("خطأ", "اسم جدول بيانات الفرع غير صالح.")
             return
 
         self._branch_label = branch_name
@@ -175,7 +219,16 @@ class ChequesAndPromissoryPage(BaseInquiryPage):
         def work():
             engine = self.get_engine()
             if not engine:
-                raise Exception(DB_UNAVAILABLE_MESSAGE)
+                raise RuntimeError(DB_UNAVAILABLE_MESSAGE)
+
+            try:
+                if not self._table_exists(engine, table_name):
+                    raise RuntimeError(f"جدول بيانات فرع «{branch_name}» غير موجود.")
+            except RuntimeError:
+                raise
+            except Exception as exc:
+                logging.exception("تعذر التحقق من جدول الفرع: %s", exc)
+                raise RuntimeError(f"تعذر التحقق من جدول بيانات فرع «{branch_name}».") from exc
 
             # اسم العميل من المسار المشترك: البيانات الأساسية المركزية بالفرع
             # ورقم الحساب، بعدين جدول الفرع، بعدين الملغاة («حساب ملغي»).
@@ -193,13 +246,40 @@ class ChequesAndPromissoryPage(BaseInquiryPage):
                 logging.warning("تعذر جلب اسم العميل: %s", cl_err)
                 cust_name = statement_balance.CLIENT_UNKNOWN
 
-            sql, params = screen_queries.cheques_and_promissory_rows(
-                branch_code, acc_num, currency_code
+            try:
+                has_asher = self._table_exists(engine, screen_queries.CLIENT_NAMES_TABLE)
+            except Exception as exc:
+                logging.warning("تعذر التحقق من جدول أسماء العملاء الاختياري: %s", exc)
+                self._table_exists_cache[str(screen_queries.CLIENT_NAMES_TABLE).strip().lower()] = False
+                has_asher = False
+
+            sql, params = cheques_and_promissory_query(
+                branch_code, acc_num, currency_code, include_client_names=has_asher
             )
-            df = query_cap.read_sql(text(sql), engine, params=params)
+            try:
+                df = query_cap.read_sql(text(sql), engine, params=params)
+            except Exception as exc:
+                logging.exception("تعذر تحميل بيانات الشيكات والكمبيالات: %s", exc)
+                raise RuntimeError("تعذر تحميل بيانات الشيكات والكمبيالات. حاول مرة أخرى.") from exc
             return cust_name, df
 
         self.run_async(work, self._on_data_loaded)
+
+    def _table_exists(self, engine, table_name):
+        """فحص وجود الجدول مرة واحدة لكل اسم طوال عمر الشاشة."""
+        key = str(table_name).strip().lower()
+        if key in self._table_exists_cache:
+            return self._table_exists_cache[key]
+        object_name = safe_table(table_name).replace("[", "").replace("]", "")
+        sql = "SELECT CASE WHEN OBJECT_ID(:object_name, N'U') IS NULL THEN 0 ELSE 1 END AS table_exists"
+        result = query_cap.read_sql(text(sql), engine, params={"object_name": object_name})
+        value = None if result is None or result.empty else result.iloc[0].get("table_exists")
+        try:
+            exists = int(value) == 1
+        except (TypeError, ValueError):
+            exists = str(value).strip().lower() in ("true", "yes", "1")
+        self._table_exists_cache[key] = exists
+        return exists
 
     def _on_data_loaded(self, result):
         cust_name, self._current_df = result
@@ -207,24 +287,13 @@ class ChequesAndPromissoryPage(BaseInquiryPage):
         self._render_page()
 
     def _display_name(self, cust_name, df):
-        """
-        الاسم المعروض فوق الجدول.
-
-        الأول المسار المشترك المقيّد بالفرع. لو ما لاقاش الاسم («غير مسجل»)،
-        بنستخدم BNAME اللي جاي مع نفس الاستعلام من ``tbl_asher`` — نفس مصدر
-        الكود القديم — بدل ما السطر يفضل فاضي.
-        """
-        if cust_name != statement_balance.CLIENT_UNKNOWN:
-            return cust_name
-        if "BNAME" not in getattr(df, "columns", []):
-            return cust_name
-        for value in df["BNAME"].tolist():
-            if pd.isna(value):
-                continue
-            name = str(value).strip()
-            if name:
-                return self.fix_arabic_name(name)
-        return cust_name
+        """الاسم يأتي من المسار المشترك فقط، ويظهر شرطة عند عدم العثور عليه."""
+        if cust_name is None or cust_name == statement_balance.CLIENT_UNKNOWN:
+            return "—"
+        name = str(cust_name).strip()
+        if not name or name.lower() == "nan":
+            return "—"
+        return name
 
     # =========================================================
     # 📋 العرض
