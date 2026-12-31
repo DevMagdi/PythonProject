@@ -148,7 +148,33 @@ def _search(page, code="10"):
 
 def test_the_header_carries_the_long_title_and_the_sidebar_name_is_short(page):
     assert page.TITLE == coupons_profit.HEADER_TITLE
-    assert coupons_profit.HEADER_TITLE in _texts(page.hdr_canvas)
+    assert coupons_profit.HEADER_TITLE in _texts(page.hdr_bar)
+
+
+def test_the_header_carries_the_title_only_and_no_client_code_chip(page):
+    """شريحة الرقم الكودي اتشالت من الهيدر (محمد، 31 ديسمبر) — الرقم في كارت البحث والكارت."""
+    _search(page)
+
+    header_texts = [text for text in _texts(page.hdr_bar) if text]
+    assert header_texts == [coupons_profit.HEADER_TITLE]
+
+
+def test_a_payout_stored_in_arabic_indic_digits_shows_as_one_number():
+    """المبالغ المتخزنة نص بأرقام عربية هندية تتعرض رقم واحد متصل (محمد، 31 ديسمبر)."""
+    record = coupons_profit.coupon_records(pd.DataFrame([{
+        "HNAME": "هدى محمد", "HADRS": "الجيزة", "HNAT": "مصري",
+        "HSHRP": "٠", "HSHRD": "٢٨٩٫٥", "HAMTPR": "٠٫٠٠", "HAMTDR": "٨٠١٫١٥",
+        "HDATD": "٢٠٢٥٠٦٣٠", "HAMTD": "١٢٠٫٠٠", "HAMTP": "١٣٧٥٠٫٠٠",
+    }]))[0]
+
+    assert coupons_profit.display_value(record["profit_usd"], coupons_profit.MONEY) == "801.15"
+    assert coupons_profit.display_value(record["profit_egp"], coupons_profit.MONEY) == "0.00"
+    assert coupons_profit.display_value(record["shares_egp"], coupons_profit.NUMBER) == "0"
+    assert coupons_profit.display_value(record["balance_egp"], coupons_profit.MONEY) == "13,750.00"
+    assert record["payout_date"] == "2025-06-30"
+    for key, kind in (("profit_usd", coupons_profit.MONEY), ("shares_usd", coupons_profit.NUMBER)):
+        shown = coupons_profit.display_value(record[key], kind)
+        assert " " not in shown, shown
 
 
 def test_a_client_typed_without_zeros_finds_his_padded_row(page):
