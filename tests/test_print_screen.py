@@ -221,19 +221,43 @@ def _mediabox(pdf_path):
     return x1 - x0, y1 - y0
 
 
-def test_the_page_is_the_statement_page(tmp_path):
-    """نفس مقاس ورق كشف الحساب (A4 طولي) ونفس هوامشه."""
+def test_the_page_is_as_tall_as_its_content(tmp_path):
+    """الورقة على قد المحتوى: عرض A4، وطول = هيدر + مسافة + صورة + مسافة + فوتر."""
     image = Image.new("RGB", (1400, 600), (240, 246, 250))
     path = tmp_path / "page.pdf"
     ps.render_screen_pdf(image, str(path), LONG_TITLE, when=WHEN)
 
     width, height = _mediabox(str(path))
-    assert (width, height) == pytest.approx(statement_pdf.A4, abs=1.0)
+    expected_h = statement_pdf.fitted_page_height(
+        statement_pdf.content_width() * 600 / 1400)
+    assert width == pytest.approx(statement_pdf.A4[0], abs=1.0)
+    assert height == pytest.approx(expected_h, abs=1.0)
+    assert height < statement_pdf.A4[1]          # مفيش بياض زيادة تحت الصورة
 
-    doc = statement_pdf.document(str(path))
-    assert doc.leftMargin == statement_pdf.SIDE_MARGIN
-    assert doc.rightMargin == statement_pdf.SIDE_MARGIN
-    assert doc.topMargin == statement_pdf.HEADER_H + statement_pdf.TOP_GAP
+
+def test_the_gaps_above_and_below_the_image_are_equal(tmp_path):
+    """المسافة بين الصورة والهيدر = المسافة بينها وبين خط الفوتر = 14مم."""
+    image = Image.new("RGB", (1400, 500), (240, 246, 250))
+    path = tmp_path / "gaps.pdf"
+    ps.render_screen_pdf(image, str(path), LONG_TITLE, when=WHEN)
+
+    _, page_h = _mediabox(str(path))
+    img_h = statement_pdf.content_width() * 500 / 1400
+    # الطول = هيدر + مسافة + صورة + مسافة + فوتر (مفيش أي مساحة زيادة)
+    assert page_h == pytest.approx(
+        statement_pdf.HEADER_H + 2 * statement_pdf.IMAGE_GAP
+        + img_h + statement_pdf.FOOTER_LINE_FROM_BOTTOM, abs=1.0)
+    assert statement_pdf.IMAGE_GAP == statement_pdf.SIDE_MARGIN   # نفس الهامش الجانبي
+
+    # الصورة بتقعد في الإطار بالظبط: فوقها وتحتـها نفس المسافة
+    doc = statement_pdf.fitted_document(str(path), img_h)
+    _, avail_h = statement_pdf.content_size(doc)
+    assert avail_h == pytest.approx(img_h, abs=0.5)
+    pad = statement_pdf.FRAME_PADDING
+    assert doc.topMargin + pad == pytest.approx(
+        statement_pdf.HEADER_H + statement_pdf.IMAGE_GAP, abs=0.5)      # المسافة فوق الصورة
+    assert doc.bottomMargin + pad == pytest.approx(
+        statement_pdf.FOOTER_LINE_FROM_BOTTOM + statement_pdf.IMAGE_GAP, abs=0.5)  # تحتها
 
 
 def test_the_header_and_footer_come_from_the_statement_template(tmp_path, monkeypatch):
@@ -273,10 +297,21 @@ def test_the_image_is_placed_inside_the_statement_content_area(tmp_path, monkeyp
     image = Image.new("RGB", (1000, 400), (240, 246, 250))
     ps.render_screen_pdf(image, str(tmp_path / "w.pdf"), LONG_TITLE, when=WHEN)
 
-    doc = statement_pdf.document(str(tmp_path / "w.pdf"))
-    assert seen["width"] == pytest.approx(doc.width)
-    assert seen["height"] == pytest.approx(doc.width * 400 / 1000)
+    assert seen["width"] == pytest.approx(statement_pdf.content_width())
+    assert seen["height"] == pytest.approx(statement_pdf.content_width() * 400 / 1000)
     assert seen["exists"]
+
+
+def test_a_tall_image_falls_back_to_full_a4_pages(tmp_path):
+    """لو المحتوى أطول من A4، الصفحة ترجع A4 كاملة وتتقسم زي الأول."""
+    image = Image.new("RGB", (1300, 9000), (255, 255, 255))
+    path = tmp_path / "long.pdf"
+    pages = ps.render_screen_pdf(image, str(path), LONG_TITLE, when=WHEN)
+
+    assert pages >= 2
+    width, height = _mediabox(str(path))
+    assert (width, height) == pytest.approx(statement_pdf.A4, abs=1.0)
+    assert _pages(str(path)) == pages
 
 
 def test_render_writes_one_page_for_a_screen_that_fits(tmp_path):
