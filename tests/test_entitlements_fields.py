@@ -74,12 +74,19 @@ def test_amount_text():
     assert entitlements_fields.amount_text("") == "—"
 
 
-def test_the_screen_renders_every_field_with_its_column():
-    """الشاشة بترسم الأقسام من نفس القايمة، وبتقرا من جدول الاستحقاقات."""
+def test_the_screen_renders_every_field_with_its_arabic_name_only():
+    """
+    الشاشة بترسم الأقسام من نفس القايمة، وبتقرا من جدول الاستحقاقات.
+
+    اسم العمود الإنجليزي (PAMT*) ليه لازمة في قراءة الداتابيز وفي القايمة هنا،
+    بس محمد طلب إنه ما يظهرش على الشاشة — العربي بس.
+    """
     source = io.open(SCREEN, encoding="utf-8").read()
     assert "entitlements_fields.sections()" in source
     assert "TBL_Entitlements" in source
     assert "PDOC = ?" in source
-    # اسم العمود بيتعرض جنب اسم الحقل، والحقل اللي من غير عمود بيشرح نفسه
-    assert "text=column" in source
+    # مفيش اسم عمود بيتعرض في أي ليبل على الشاشة
+    assert "text=column" not in source
+    assert "COLUMN_FONT" not in source
+    # الحقل اللي من غير عمود بيشرح نفسه
     assert "اسم العمود غير معروف بعد" in source
