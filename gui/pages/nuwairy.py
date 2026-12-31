@@ -38,7 +38,6 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 from reportlab.lib.enums import TA_RIGHT, TA_CENTER, TA_LEFT
 
 from gui import query_cap
-from gui import statement_pdf
 from gui.constants import *
 from gui.legacy_page import LegacyInquiryPage
 
@@ -1222,16 +1221,14 @@ class NuwairyPage(LegacyInquiryPage):
         if not file_path:
             return
 
-        # ألوان المستند من القالب المشترك (gui/statement_pdf.py) — نفس ألوان
-        # كشف الحساب، ومكان واحد بيتغير فيه.
-        GREEN = statement_pdf.GREEN
-        GOLD = statement_pdf.GOLD
-        DGRAY = statement_pdf.DGRAY
-        GRID = statement_pdf.GRID
-        BORDER = statement_pdf.BORDER
-        ZEBRA = statement_pdf.ZEBRA
-        OPEN_BG = statement_pdf.OPEN_BG
-        CLOSE_BG = statement_pdf.CLOSE_BG
+        GREEN = colors.HexColor("#1F6B4B")
+        GOLD = colors.HexColor("#B08D2D")
+        DGRAY = colors.HexColor("#5B6770")
+        GRID = colors.HexColor("#E7ECEF")
+        BORDER = colors.HexColor("#C9D1D8")
+        ZEBRA = colors.HexColor("#FAFBFC")
+        OPEN_BG = colors.HexColor("#FFF1D6")
+        CLOSE_BG = colors.HexColor("#FFF5DB")
 
         def resource_try(*names):
             for n in names:
@@ -1325,7 +1322,8 @@ class NuwairyPage(LegacyInquiryPage):
                 messagebox.showerror("خطأ", "ملف الخط Amiri-Regular.ttf غير موجود جنب gui.py")
                 return
 
-            base_font = statement_pdf.register_font(font_path)
+            pdfmetrics.registerFont(TTFont("AR", font_path))
+            base_font = "AR"
 
             styles = getSampleStyleSheet()
             align_choice = TA_LEFT if lang == "en" else TA_RIGHT
@@ -1342,7 +1340,9 @@ class NuwairyPage(LegacyInquiryPage):
                                           leading=14, alignment=TA_CENTER, textColor=colors.black)
 
             w, h = A4
-            doc = statement_pdf.document(file_path)
+            header_h = 34 * mm
+            doc = SimpleDocTemplate(file_path, pagesize=A4, leftMargin=14 * mm, rightMargin=14 * mm,
+                                    topMargin=(header_h + 12 * mm), bottomMargin=14 * mm)
             logo_png = resource_try("logo.png", "faisal_logo.png")
             logo_jpg = resource_try("logo.jpeg", "logo.jpg", "faisal_logo.jpeg", "faisal_logo.jpg")
 
@@ -1360,14 +1360,39 @@ class NuwairyPage(LegacyInquiryPage):
 
             logo_img = ImageReader(logo_path) if logo_path else None
 
-            # الهيدر والفوتر من القالب المشترك — نفس الكود اللي زرار الطباعة
-            # بيستخدمه، فالمستندين مضمون إنهم نفس الشكل.
-            branch_val = (meta.get("branch_name") or "").strip()
-            branch_name = transliterate_ar_to_en(branch_val) if lang == "en" else branch_val
-            title = f"{t('كشف حساب')}  |  {t('فرع:')} {branch_name}" if branch_name else t("كشف حساب")
+            def draw_header_footer(canv, doc_):
+                canv.saveState()
+                ww, hh = A4
+                canv.setFillColor(GREEN)
+                canv.rect(0, hh - header_h, ww, header_h, fill=1, stroke=0)
+                canv.setFillColor(GOLD)
+                canv.rect(0, hh - header_h, ww, 2.0 * mm, fill=1, stroke=0)
 
-            draw_header_footer, draw_header_footer_later = statement_pdf.page_callbacks(
-                title, printed_at, logo_img, base_font)
+                if logo_img:
+                    box_x, box_y, box_w, box_h = 13 * mm, hh - header_h + 4.5 * mm, 26 * mm, 26 * mm
+                    canv.setFillColor(colors.white)
+                    canv.roundRect(box_x, box_y, box_w, box_h, 3 * mm, fill=1, stroke=0)
+                    canv.drawImage(logo_img, box_x + 2 * mm, box_y + 2 * mm, width=22 * mm, height=22 * mm,
+                                   preserveAspectRatio=True, mask='auto')
+
+                canv.setFillColor(colors.white)
+                canv.setFont(base_font, 16.2)
+
+                branch_val = (meta.get("branch_name") or "").strip()
+                branch_name = transliterate_ar_to_en(branch_val) if lang == "en" else branch_val
+                title = f"{t('كشف حساب')}  |  {t('فرع:')} {branch_name}" if branch_name else t("كشف حساب")
+
+                canv.drawCentredString(ww / 2, hh - 17.5 * mm, ar(title))
+
+                footer_y = 9 * mm
+                canv.setStrokeColor(colors.HexColor("#D7DCE0"))
+                canv.setLineWidth(0.55)
+                canv.line(14 * mm, footer_y + 6 * mm, ww - 14 * mm, footer_y + 6 * mm)
+                canv.setFillColor(DGRAY)
+                canv.setFont(base_font, 9.2)
+                canv.drawString(14 * mm, footer_y, ar(f"{t('تاريخ الطباعة:')} {printed_at}"))
+                canv.drawRightString(ww - 14 * mm, footer_y, ar(f"{t('صفحة')} {doc_.page}"))
+                canv.restoreState()
 
             story = []
 
@@ -1547,7 +1572,7 @@ class NuwairyPage(LegacyInquiryPage):
 
             story.append(main_tbl)
 
-            doc.build(story, onFirstPage=draw_header_footer, onLaterPages=draw_header_footer_later)
+            doc.build(story, onFirstPage=draw_header_footer, onLaterPages=draw_header_footer)
             messagebox.showinfo("تم / Success", "تم تصدير PDF بنجاح ✅\nPDF Exported Successfully ✅")
             if hasattr(self, 'sys_logger'): self.sys_logger.log(f"📄  تم تصدير PDF بنجاح إلى ملف: {file_path}")
         except Exception as e:
