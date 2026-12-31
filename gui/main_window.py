@@ -74,6 +74,7 @@ MENU_STRUCTURE = [
     ]),
     ("📄 الارباح والمساهمين", [
         ("الاستفسار الأبجدي عن عملاء مساهمين", "contributing_clients"),
+        ("أرباح كوبونات الأسهم", "coupons_profit"),
     ]),
     ("العلاج الطبي", [
         ("الاستفسار الأبجدي عن الموظفين واسرهم", "alphabetical_employees_families"),
