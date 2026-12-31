@@ -27,7 +27,7 @@ EXPECTED = [
     ("بدل سماعة", "PAMTS7"),
     ("مرتب أساسي تأمينات", "PAMTST"),
     ("قسط تأمينات ربع سنوي", "PAMT1"),
-    ("ت. انتهاء قسط مدة سابقة", None),
+    ("ت. انتهاء قسط مدة سابقة", "PDAT3"),
     ("مرتب اشتراك حالي في ن/خ", "PAMT6"),
 ]
 
@@ -51,10 +51,18 @@ def test_pamts44_label_is_the_one_mohamed_confirmed():
     assert label == "بدل إشراف"
 
 
-def test_the_previous_period_installment_date_has_no_column_yet():
+def test_the_previous_period_installment_date_reads_pdat3():
+    """محمد أكّد إن عمود الحقل ده PDAT3 — تاريخ، مش مبلغ."""
     field = [f for f in entitlements_fields.FIELDS if f[1] == "ت. انتهاء قسط مدة سابقة"]
     assert len(field) == 1
-    assert field[0][2] is None
+    assert field[0][2] == "PDAT3"
+
+
+def test_the_date_column_is_shown_as_a_date():
+    assert entitlements_fields.display_text("PDAT3", "2025-06-30 00:00:00") == "2025-06-30"
+    assert entitlements_fields.display_text("PDAT3", None) == "—"
+    # المبالغ فضلت زي ما هي
+    assert entitlements_fields.display_text("PAMTH", 14497) == "14,497.00"
 
 
 def test_missing_columns_are_reported_not_swallowed():
