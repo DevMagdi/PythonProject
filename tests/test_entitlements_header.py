@@ -147,8 +147,11 @@ def test_no_long_subtitle_under_the_title():
         root.destroy()
 
 
-def test_long_name_is_clipped_not_pushed_out():
-    """اسم طويل بيتقص بـ… بدل ما يزقّ الهيدر بره الشاشة."""
+def test_long_name_shows_fully_without_ellipsis():
+    """
+    الاسم كامل — مفيش «…»: لو مش داخل بعرض اللوحة ينزل بالخط درجة أو يتقسم
+    على سطرين، مش يتقص.
+    """
     root, page = _open_page(1080, 600)
     try:
         with ui_display.display_guard():
@@ -156,9 +159,25 @@ def test_long_name_is_clipped_not_pushed_out():
             page._render_header_info(dict(EMP, name=long_name), "123456")
             root.update()
             shown = page.hdr_name_label.cget("text")
-            assert shown.endswith("…")
-            assert len(shown) <= 26
+            assert "…" not in shown, f"الاسم اتقص: {shown!r}"
+            assert " ".join(shown.split()) == long_name
             assert page.hdr_name_label.winfo_ismapped()
+            assert page.hdr_name_label.winfo_width() > 1
+            assert page.hdr_plate.winfo_x() >= 0
+    finally:
+        root.destroy()
+
+
+def test_short_name_stays_one_line():
+    """الاسم القصير في سطر واحد بالخط الكبير — مفيش تصغير على الفاضي."""
+    root, page = _open_page(1366, 768)
+    try:
+        with ui_display.display_guard():
+            page._render_header_info(EMP, "123456")
+            root.update()
+            shown = page.hdr_name_label.cget("text")
+            assert "\n" not in shown
+            assert page.hdr_name_label.cget("font")[1] >= 13
     finally:
         root.destroy()
 
@@ -172,3 +191,30 @@ def test_sidebar_entry_is_short_name():
     # الجيران في نفس القسم ما اتغيّروش
     assert labels["previous_leaves_inquiry"] == "الاستفسار عن إجازات الموظف السابقة"
     assert labels["leaves_movement"] == "الاستفسار عن اجمالي إجازات الموظف السابقة"
+
+
+def test_no_scroll_by_default():
+    """في الحالة العادية المحتوى في الفريم العادي — مفيش سكرول ولا شريط ظاهر."""
+    root, page = _open_page(1366, 768)
+    try:
+        with ui_display.display_guard():
+            assert page.basic_data_results_frame is page.basic_data_results_outer
+            assert not isinstance(page.basic_data_results_frame, ctk.CTkScrollableFrame)
+    finally:
+        root.destroy()
+
+
+def test_scroll_fallback_then_back_to_plain():
+    """
+    الخطة الاحتياطية: لو المحتوى أطول من المساحة بنبدّل لمنطقة سكرول، وأول
+    بحث جديد بيرجّع المنطقة عادية تاني.
+    """
+    root, page = _open_page(1080, 420)
+    try:
+        with ui_display.display_guard():
+            page._enable_results_scroll()
+            assert isinstance(page.basic_data_results_frame, ctk.CTkScrollableFrame)
+            page._reset_results_host()
+            assert page.basic_data_results_frame is page.basic_data_results_outer
+    finally:
+        root.destroy()
