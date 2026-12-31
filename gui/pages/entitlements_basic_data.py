@@ -24,37 +24,27 @@ from gui.legacy_page import LegacyInquiryPage
 MAIN_FONT = "Arial"
 
 # حدود ارتفاع بوكس الحقل: الشاشة مالهاش سكرول، فالبوكس بيصغر على الشاشات القصيرة
-MIN_CARD_HEIGHT = 50
-MAX_CARD_HEIGHT = 70
-# تحت الحد ده البوكس يبقى ضيق على الخط العادي، فبننزل بالخط كمان مش بالارتفاع بس
-COMPACT_TRIGGER_HEIGHT = 48
-COMPACT_CARD_HEIGHT = 40
-# 96 = عنواني القسمين + المسافات الثابتة (كارت الموظف بقى جوه الهيدر،
-# وسطر التحذير بره الحساب لأنه بيظهر بس لما يكون فيه عمود ناقص،
-# و`fit` بتصحح بعد القياس لو ظهر)
-OVERHEAD_HEIGHT = 60
+# مقاسات الشاشة بتيجي من سلم خطوات، والـfit بينزل فيه لحد ما المحتوى يدخل
+# المساحة الظاهرة. مفيش رقم واحد محسوب مقدمًا.
+LAYOUT_STEPS = (
+    dict(card=64, label=11, label_h=18, base=15, base_h=24, money=21, money_h=32,
+         pad_top=6, pad_bottom=6, head=16, head_h=26, gap=20, row_gap=5),
+    dict(card=54, label=11, label_h=17, base=14, base_h=22, money=19, money_h=28,
+         pad_top=5, pad_bottom=4, head=15, head_h=24, gap=16, row_gap=4),
+    dict(card=48, label=11, label_h=16, base=14, base_h=21, money=17, money_h=25,
+         pad_top=4, pad_bottom=3, head=14, head_h=22, gap=12, row_gap=4),
+    dict(card=42, label=10, label_h=15, base=13, base_h=19, money=15, money_h=22,
+         pad_top=3, pad_bottom=2, head=13, head_h=20, gap=10, row_gap=3),
+    dict(card=36, label=9, label_h=13, base=12, base_h=17, money=13, money_h=19,
+         pad_top=2, pad_bottom=2, head=12, head_h=18, gap=8, row_gap=2),
+    dict(card=32, label=9, label_h=12, base=11, base_h=15, money=12, money_h=17,
+         pad_top=1, pad_bottom=1, head=11, head_h=16, gap=7, row_gap=1),
+)
 
 # ألوان الشاشة: أخضر البنك أساسي، وخلفية هادية، وحدود رقيقة
 BORDER_SOFT = "#E4E9F0"
 SHADOW_SOFT = "#EDF1F6"
 PILL_BG = "#F1F5F9"
-
-
-def _metrics(card_h):
-    """
-    مقاسات الخطوط والحشو حسب ارتفاع البوكس المتاح.
-
-    البوكس الكبير بياخد خط أكبر للقيمة المالية، وعلى الشاشات القصيرة بننزل
-    بالخط بدل ما نقصّ النص أو نستعمل سكرول.
-    """
-    if card_h >= 58:
-        return dict(label=11, label_h=18, base=15, base_h=24, money=21, money_h=32,
-                    pad_top=6, pad_bottom=6, head=16, head_h=26, gap=20, row_gap=5)
-    if card_h >= 48:
-        return dict(label=11, label_h=17, base=14, base_h=22, money=18, money_h=27,
-                    pad_top=5, pad_bottom=4, head=15, head_h=24, gap=16, row_gap=4)
-    return dict(label=10, label_h=15, base=12, base_h=18, money=15, money_h=21,
-                pad_top=2, pad_bottom=2, head=13, head_h=20, gap=10, row_gap=3)
 
 
 class EntitlementsBasicDataPage(LegacyInquiryPage):
@@ -73,28 +63,26 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         main_container = ctk.CTkFrame(parent, fg_color=BG_MAIN)
         main_container.pack(fill="both", expand=True)
 
-        # هيدر واحد: عنوان الشاشة والموظف في نفس الشريط — مفيش مساحة خضراء ميتة
-        header = ctk.CTkFrame(main_container, fg_color=FIB_GREEN, height=72, corner_radius=0)
+        # هيدر مضغوط: العنوان والموظف في سطر واحد — أخضر البنك، بدون مساحة ميتة
+        header = ctk.CTkFrame(main_container, fg_color=FIB_GREEN, height=54, corner_radius=0)
         header.pack(fill="x")
         header.pack_propagate(False)
 
         title_box = ctk.CTkFrame(header, fg_color="transparent")
-        title_box.pack(side="right", padx=(25, 0))
-        ctk.CTkLabel(title_box, text="الاستحقاقات — البيانات الأساسية للموظفين",
-                     font=(MAIN_FONT, 12, "bold"), text_color="#BFDCCB", height=17).pack(anchor="e")
-        self.hdr_name = ctk.CTkLabel(title_box, text="—", font=(MAIN_FONT, 21, "bold"),
-                                     text_color="#FFFFFF", height=31)
-        self.hdr_name.pack(anchor="e")
+        title_box.pack(side="right", padx=(24, 0))
+        ctk.CTkLabel(title_box, text="الاستحقاقات", font=(MAIN_FONT, 19, "bold"),
+                     text_color="#FFFFFF", height=26).pack(side="right")
+        ctk.CTkLabel(title_box, text="البيانات الأساسية للموظفين", font=(MAIN_FONT, 11, "bold"),
+                     text_color="#A9CDB8", height=18).pack(side="right", padx=(0, 10), pady=(4, 0))
 
-        ctk.CTkLabel(header, text="👤", font=(MAIN_FONT, 18), width=42, height=42, fg_color="#0B6B41",
-                     corner_radius=21, text_color="#FFFFFF").pack(side="right", padx=(20, 20))
+        ctk.CTkLabel(header, text="👤", font=(MAIN_FONT, 14), width=30, height=30, fg_color="#0B6B41",
+                     corner_radius=15, text_color="#FFFFFF").pack(side="right", padx=(14, 14))
 
-        self.hdr_file = ctk.CTkLabel(header, text="رقم الملف  —", font=(MAIN_FONT, 13, "bold"),
-                                     text_color="#FFFFFF", fg_color="#0B6B41", corner_radius=8, height=32)
-        self.hdr_file.pack(side="left", padx=(0, 8), ipadx=14)
-        self.hdr_branch = ctk.CTkLabel(header, text="الفرع  —", font=(MAIN_FONT, 13, "bold"),
-                                       text_color="#FFFFFF", fg_color="#0B6B41", corner_radius=8, height=32)
-        self.hdr_branch.pack(side="left", padx=(25, 12), ipadx=14)
+        # حاويتين فاضيتين: بنعيد بناء اللي فيهم مع كل نتيجة (نص جديد مش تحديث نص)
+        self.hdr_name_box = ctk.CTkFrame(header, fg_color="transparent")
+        self.hdr_name_box.pack(side="right", padx=(0, 4))
+        self.hdr_info_box = ctk.CTkFrame(header, fg_color="transparent")
+        self.hdr_info_box.pack(side="left", padx=(10, 10))
 
         ctk.CTkFrame(main_container, fg_color=FIB_GOLD, height=3, corner_radius=0).pack(fill="x")
 
@@ -107,11 +95,6 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
 
         search_inner = ctk.CTkFrame(search_frame, fg_color="transparent")
         search_inner.pack(side="right", fill="y", padx=15, pady=6)
-
-        btn_clear = ctk.CTkButton(search_inner, text="🧹 مسح", font=(MAIN_FONT, 13, "bold"), fg_color="#64748B",
-                                  hover_color="#475569", width=80, height=36, corner_radius=6,
-                                  command=lambda: clear_search())
-        btn_clear.pack(side="left", padx=(8, 12))
 
         btn_search = ctk.CTkButton(search_inner, text="🔍 بحث", font=(MAIN_FONT, 14, "bold"), fg_color=FIB_GREEN,
                                    hover_color="#004426", width=100, height=36, corner_radius=6,
@@ -133,10 +116,6 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         # ⚙️ إعدادات الأحداث ودوال المساعدة (محدثة لضمان عرض الداتا)
         # =========================================
         self.ent_basic_data_file_no.bind("<Return>", lambda event: execute_search())
-
-        def clear_search():
-            self.ent_basic_data_file_no.delete(0, 'end')
-            clear_results()
 
         def clear_results():
             """يمسح كل حاجة في منطقة النتائج — بيتنادى قبل أي رسم، عشان مفيش رسم مكرر."""
@@ -285,20 +264,17 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
             if not emp_data:
                 return
 
-            def render(card_h, compact=False):
+            def render(m, cols):
                 """
-                رسم منطقة النتائج: كارت الموظف، شبكة البيانات الأساسية، وقسمَي المرتب والتأمينات.
+                رسم منطقة النتائج بمقاس خطوة معيّنة وعدد أعمدة معيّن.
 
-                الشكل واحد في كل المقاسات — اللي بيتغيّر هو مقاسات الخط والحشو
-                حسب المساحة المتاحة، عشان كله يفضل ظاهر من غير سكرول.
+                m = خطوة من LAYOUT_STEPS (مقاسات الخطوط والحشو)، cols = 3 أو 4.
                 """
-                m = _metrics(card_h)
 
                 def shadowed_box(parent, height, row, column, padx, pady):
-                    """بوكس أبيض بحدود رقيقة وفوقه ظل خفيف (فريم أغمق بفرق بكسلين لتحت)."""
+                    """بوكس أبيض بحدود رقيقة وظل خفيف تحته."""
                     shadow = ctk.CTkFrame(parent, fg_color=SHADOW_SOFT, corner_radius=12, height=height)
-                    shadow.grid(row=row, column=column, sticky="nsew",
-                                padx=(padx, padx), pady=(pady + 2, pady))
+                    shadow.grid(row=row, column=column, sticky="nsew", padx=padx, pady=(pady + 2, pady))
                     shadow.grid_propagate(False)
                     box = ctk.CTkFrame(parent, fg_color=CARD_BG, corner_radius=12, border_width=1,
                                        border_color=BORDER_SOFT, height=height)
@@ -307,48 +283,43 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
                     box.pack_propagate(False)
                     return box
 
-                # بيانات الموظف بقت في الهيدر فوق — بنحدّثها هنا
-                try:
-                    self.hdr_name.configure(text=str(emp_data.get('name') or "—"))
-                    self.hdr_file.configure(text=f"رقم الملف  {file_no}")
-                    self.hdr_branch.configure(text=f"الفرع  {emp_data.get('branch') or '—'}")
-                except Exception:
-                    pass
+                # بيانات الموظف في الهيدر: بنعيد بناء النص بدل تحديثه
+                self._render_header_info(emp_data, file_no)
 
-                # ==================== شبكة البيانات الأساسية (4 صفوف × 4 أعمدة) ====================
+                # ==================== شبكة البيانات الأساسية ====================
                 grid_container = ctk.CTkFrame(self.basic_data_results_frame, fg_color="transparent")
-                grid_container.pack(fill="x", padx=9, pady=(m['gap'] - 4, 0))
+                grid_container.pack(fill="x", padx=9, pady=(max(2, m['gap'] - 6), 0))
 
-                for i in range(4):
+                for i in range(cols):
                     grid_container.grid_columnconfigure(i, weight=1, uniform="col")
 
-                fields_layout = [
-                    [("الإدارة", emp_data['PADM']), ("مستوى وظيفي جديد", emp_data['PJOB']),
-                     ("كود الوظيفة", emp_data['PCOD']), ("رقم الحساب", emp_data['PCLNT'])],
-                    [("تاريخ الميلاد", emp_data['PDATMM']), ("ت. التعيين - هجري", emp_data['PDATH']),
-                     ("الحالة الاجتماعية", emp_data['PCOD1']), ("المدة الاعتبارية", emp_data['PDAY'])],
-                    [("المؤهل الدراسي 1", emp_data['PBAH1']), ("سنة الحصول عليه", emp_data['PDAT1']),
-                     ("المؤهل الدراسي 2", emp_data['PBAH2']), ("سنة الحصول عليه", emp_data['PDAT2'])],
-                    [("ت. اشتراك ن/خ - م", emp_data['PDATM1']), ("كود اشتراك ن/خ", emp_data['PCOD2']),
-                     ("كود اشتراك نقابة", emp_data['PCOD3']), ("كود استثناء حد/ق", emp_data['PCOD4'])]
+                base_fields = [
+                    ("الإدارة", emp_data['PADM']), ("مستوى وظيفي جديد", emp_data['PJOB']),
+                    ("كود الوظيفة", emp_data['PCOD']), ("رقم الحساب", emp_data['PCLNT']),
+                    ("تاريخ الميلاد", emp_data['PDATMM']), ("ت. التعيين - هجري", emp_data['PDATH']),
+                    ("الحالة الاجتماعية", emp_data['PCOD1']), ("المدة الاعتبارية", emp_data['PDAY']),
+                    ("المؤهل الدراسي 1", emp_data['PBAH1']), ("سنة الحصول عليه", emp_data['PDAT1']),
+                    ("المؤهل الدراسي 2", emp_data['PBAH2']), ("سنة الحصول عليه", emp_data['PDAT2']),
+                    ("ت. اشتراك ن/خ - م", emp_data['PDATM1']), ("كود اشتراك ن/خ", emp_data['PCOD2']),
+                    ("كود اشتراك نقابة", emp_data['PCOD3']), ("كود استثناء حد/ق", emp_data['PCOD4']),
                 ]
 
-                for r_idx, row_data in enumerate(fields_layout):
-                    for c_idx, (title, val) in enumerate(row_data):
-                        actual_col = 3 - c_idx  # ترتيب من اليمين لليسار
-                        box = shadowed_box(grid_container, card_h, r_idx, actual_col, 5, m['row_gap'])
+                for idx, (title, val) in enumerate(base_fields):
+                    r_idx, c_idx = divmod(idx, cols)
+                    # كل البوكسات بعرض واحد، وآخر صف ناقص بيبدأ من اليمين
+                    box = shadowed_box(grid_container, m['card'], r_idx, (cols - 1) - c_idx, 5, m['row_gap'])
 
-                        inner_box = ctk.CTkFrame(box, fg_color="transparent")
-                        inner_box.pack(expand=True, fill="x", padx=10)
-                        ctk.CTkLabel(inner_box, text=title, font=(MAIN_FONT, m['label'], "bold"),
-                                     text_color=TEXT_MUTED, height=m['label_h']).pack()
-                        ctk.CTkLabel(inner_box, text=val, font=(MAIN_FONT, m['base'], "bold"),
-                                     text_color=TEXT_DARK, height=m['base_h']).pack()
+                    inner_box = ctk.CTkFrame(box, fg_color="transparent")
+                    inner_box.pack(expand=True, fill="x", padx=10)
+                    ctk.CTkLabel(inner_box, text=title, font=(MAIN_FONT, m['label'], "bold"),
+                                 text_color=TEXT_MUTED, height=m['label_h']).pack()
+                    ctk.CTkLabel(inner_box, text=val, font=(MAIN_FONT, m['base'], "bold"),
+                                 text_color=TEXT_DARK, height=m['base_h']).pack()
 
                 # ============ الابدالات و المرتب + التأمينات الاجتماعية ============
                 # بالاسم العربي بس — اسم العمود الإنجليزي فاضل في entitlements_fields.py
                 for section_title, section_fields in entitlements_fields.sections():
-                    self._build_field_section(section_title, section_fields, emp_data, card_h, m)
+                    self._build_field_section(section_title, section_fields, emp_data, m, cols)
 
                 # عمود مطلوب مش موجود في الجدول: نقولها بصراحة بدل ما نعرض شرطة ونسكت
                 if emp_data.get('missing_columns'):
@@ -360,56 +331,67 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
 
             def fit():
                 """
-                يرسم مرة واحدة، ويقيس، ولو المحتوى طالع عن مساحة العرض يصغّر البوكسات مرة واحدة بس.
+                يقيس بعد الرسم فعليًا وينزل في سلم المقاسات لحد ما المحتوى يدخل.
 
-                المساحة اللي بنقيس عليها هي المساحة الظاهرة فعلاً لمنطقة النتائج
-                (viewport)، والمحتوى المطلوب هو ارتفاع المحتوى الطبيعي
-                (`winfo_reqheight`) — مش مواضع الولاد. الفرق مهم: الـpack بيضغط
-                آخر صف بدل ما يسيب المحتوى يخرج، فقياس المواضع بيقول «كله تمام»
-                والصف بيتقص من غير ما حد يحس.
+                القياس على ارتفاع المحتوى المطلوب (`winfo_reqheight`) مقابل
+                ارتفاع المساحة الظاهرة، لأن الـpack بيضغط آخر صف بدل ما يخرجه
+                بره الشاشة — فقياس مواضع الولاد بيكدب.
                 """
-                card_h = self._card_height()
-                clear_results()
-                render(card_h)
-
+                frame = self.basic_data_results_frame
                 try:
                     self.update_idletasks()
-                    frame = self.basic_data_results_frame
                     viewport = int(frame.winfo_height())
-                    needed = int(frame.winfo_reqheight())
                 except Exception:
-                    return
-                if viewport <= 1 or needed <= viewport + 2:
-                    return
+                    viewport = 0
 
-                deficit = needed - viewport
-                rows = max(1, self._box_row_count())
-                target = card_h - (-(-deficit // rows)) - 1
-                # الخط العادي محتاج بوكس 42 على الأقل؛ تحته بننزل بالخط كمان
-                compact = target < COMPACT_TRIGGER_HEIGHT
-                target = max(COMPACT_CARD_HEIGHT if compact else COMPACT_TRIGGER_HEIGHT, target)
-                if target >= card_h:
-                    return
-                clear_results()
-                render(target, compact=compact)
+                start_step = self._starting_step(viewport)
+                # 4 أعمدة في كل المقاسات: صفوف أقل، وتراص أحسن، والـfit بيتصرف في الارتفاع
+                cols = 4
 
+                for step in LAYOUT_STEPS[start_step:]:
+                    clear_results()
+                    render(step, cols)
+                    try:
+                        self.update_idletasks()
+                        viewport = int(frame.winfo_height())
+                        needed = int(frame.winfo_reqheight())
+                    except Exception:
+                        return
+                    if viewport <= 1 or needed <= viewport + 2:
+                        return
 
             fit()
 
     # =========================================================
     # 🧱 قسم حقول مضغوط (اسم الحقل + اسم العمود + القيمة)
     # =========================================================
-    def _build_field_section(self, title, fields, emp_data, card_h, metrics=None):
+    def _render_header_info(self, emp_data, file_no):
+        """اسم الموظف ورقم الملف والفرع في الهيدر — نص جديد كل مرة."""
+        for frame in (getattr(self, 'hdr_name_box', None), getattr(self, 'hdr_info_box', None)):
+            if frame is None:
+                continue
+            for child in frame.winfo_children():
+                child.destroy()
+
+        ctk.CTkLabel(self.hdr_name_box, text=str(emp_data.get('name') or "—"),
+                     font=(MAIN_FONT, 16, "bold"), text_color="#FFFFFF", height=24).pack(side="right")
+
+        ctk.CTkLabel(self.hdr_info_box, text=f"رقم الملف: {file_no}", font=(MAIN_FONT, 13, "bold"),
+                     text_color="#D8E9E0", height=24).pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(self.hdr_info_box, text="|", font=(MAIN_FONT, 12), text_color="#4E8A6C",
+                     height=22).pack(side="left")
+        ctk.CTkLabel(self.hdr_info_box, text=f"الفرع: {emp_data.get('branch') or '—'}",
+                     font=(MAIN_FONT, 13, "bold"), text_color="#D8E9E0", height=24).pack(side="left", padx=(10, 0))
+
+    def _build_field_section(self, title, fields, emp_data, m, cols):
         """
-        قسم بعنوان أخضر تحته خط ذهبي، وبعده بوكسات 4 في الصف.
+        قسم بعنوان أخضر تحته خط ذهبي، وبعده بوكسات الصفوف.
 
         البوكس بيوري الاسم العربي والقيمة بس — اسم العمود الإنجليزي (PAMT*)
         موجود في `entitlements_fields.py` وبيتستخدم في قراءة الداتابيز،
         ومش بيتعرض للعميل.
         """
-        m = metrics or _metrics(card_h)
-        # سطر «اسم العمود غير معروف بعد» محتاج مساحة زيادة جوه البوكس
-        note_extra = 16 if card_h < 56 else 18
+        note_extra = 16 if m['card'] < 50 else 18
 
         wrapper = ctk.CTkFrame(self.basic_data_results_frame, fg_color="transparent")
         wrapper.pack(fill="x", padx=9, pady=(m['gap'], 0))
@@ -418,25 +400,25 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
         head.pack(fill="x")
         head.pack_propagate(False)
         ctk.CTkLabel(head, text="", fg_color=FIB_GREEN, width=5, corner_radius=2,
-                     height=m['head_h'] - 6).pack(side="right", padx=(0, 10))
+                     height=max(10, m['head_h'] - 8)).pack(side="right", padx=(0, 8))
         ctk.CTkLabel(head, text=title, font=(MAIN_FONT, m['head'], "bold"),
                      text_color=FIB_GREEN, height=m['head_h']).pack(side="right")
-        ctk.CTkFrame(head, fg_color=BORDER_SOFT, height=1).pack(side="left", fill="x", expand=True, padx=(16, 2))
-        ctk.CTkFrame(wrapper, fg_color=FIB_GOLD, height=3, corner_radius=0).pack(fill="x", pady=(0, 7))
+        ctk.CTkFrame(head, fg_color=BORDER_SOFT, height=1).pack(side="left", fill="x", expand=True, padx=(14, 2))
+        ctk.CTkFrame(wrapper, fg_color=FIB_GOLD, height=2, corner_radius=0).pack(fill="x", pady=(0, 4))
 
         grid = ctk.CTkFrame(wrapper, fg_color="transparent")
         grid.pack(fill="x")
-        for i in range(4):
+        for i in range(cols):
             grid.grid_columnconfigure(i, weight=1, uniform="col")
 
         # الحقل اللي لسه من غير اسم عمود بياخد سطر صغير تحت القيمة يشرح كده،
         # وكل بوكسات القسم بتاخد نفس الارتفاع عشان الصف يفضل مستوي.
-        box_height = card_h + (note_extra if any(col is None for _lbl, col in fields) else 0)
+        box_height = m['card'] + (note_extra if any(col is None for _lbl, col in fields) else 0)
 
         extra = emp_data.get('extra') or {}
         for idx, (label, column) in enumerate(fields):
-            r_idx, c_idx = divmod(idx, 4)
-            actual_col = 3 - c_idx
+            r_idx, c_idx = divmod(idx, cols)
+            actual_col = (cols - 1) - c_idx
 
             shadow = ctk.CTkFrame(grid, fg_color=SHADOW_SOFT, corner_radius=12, height=box_height)
             shadow.grid(row=r_idx, column=actual_col, sticky="nsew", padx=5,
@@ -450,19 +432,25 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
             box.pack_propagate(False)
 
             ctk.CTkLabel(box, text=label, font=(MAIN_FONT, m['label'], "bold"), text_color=TEXT_MUTED,
-                         height=m['label_h']).pack(fill="x", padx=12, pady=(m['pad_top'], 0))
+                         height=m['label_h']).pack(fill="x", padx=10, pady=(m['pad_top'], 0))
 
             if column:
                 ctk.CTkLabel(box, text=extra.get(column, "—"), font=(MAIN_FONT, m['money'], "bold"),
                              text_color=TEXT_DARK, height=m['money_h']).pack(
-                    fill="x", padx=12, pady=(1, m['pad_bottom']))
+                    fill="x", padx=10, pady=(1, m['pad_bottom']))
             else:
-                # الحقل اللي من غير عمود: بنقولها بالنص بدل شرطة فاضية،
-                # عشان العميل ما يشوفش خانة فاضية من غير تفسير
+                # الحقل اللي من غير عمود: بنقولها بالنص بدل شرطة فاضية
                 note_holder = ctk.CTkFrame(box, fg_color="transparent")
                 note_holder.pack(fill="both", expand=True)
-                ctk.CTkLabel(note_holder, text="اسم العمود غير معروف بعد", font=(MAIN_FONT, 10, "bold"),
-                             text_color=TEXT_MUTED, height=16).pack(expand=True)
+                ctk.CTkLabel(note_holder, text="اسم العمود غير معروف بعد", font=(MAIN_FONT, 9, "bold"),
+                             text_color=TEXT_MUTED, height=14).pack(expand=True)
+
+    def _starting_step(self, viewport):
+        """أول خطوة في السلم على حسب المساحة المتاحة — عشان مانرسمش خمس مرات ببلاش."""
+        for index, limit in enumerate((660, 560, 480, 420)):
+            if viewport >= limit:
+                return index
+        return 4
 
     def _viewport_height(self):
         """
@@ -493,27 +481,3 @@ class EntitlementsBasicDataPage(LegacyInquiryPage):
             pass
         return 519
 
-    def _box_row_count(self):
-        """عدد صفوف البوكسات اللي بيكبر ويصغر معاها ارتفاع البوكس (4 + صفوف الأقسام)."""
-        try:
-            rows = 4
-            for _title, fields in entitlements_fields.sections():
-                rows += -(-len(fields) // 4)
-            return max(1, rows)
-        except Exception:
-            return 8
-
-    def _card_height(self):
-        """
-        ارتفاع البوكس على حسب المساحة الظاهرة.
-
-        الشاشة فيها صفوف بوكسات + عنوانين أقسام تحت الهيدر والبحث وكارت
-        الموظف، والمطلوب كله يبان من غير سكرول — فالبوكس بيصغر على الشاشات
-        القصيرة ويفضل مريح على الطويلة. الرقم ده نقطة بداية بس؛ `fit` بيقيس
-        بعد الرسم ويصححه لو لزم.
-        """
-        available = self._viewport_height()
-        rows = self._box_row_count()
-        # 8px لكل صف = المسافة بين البوكسات، والباقي بيتقسم على ارتفاع البوكس
-        usable = available - OVERHEAD_HEIGHT - (8 * rows)
-        return max(MIN_CARD_HEIGHT, min(MAX_CARD_HEIGHT, int(usable / rows)))
