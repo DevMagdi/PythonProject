@@ -172,27 +172,29 @@ def test_the_statement_still_builds_after_the_shared_template(tmp_path):
     assert _mediabox(str(target)) == pytest.approx(statement_pdf.A4, abs=1.0)
 
 
-def test_the_statement_draws_its_header_with_the_shared_template(tmp_path, monkeypatch):
-    calls = []
-    original = statement_pdf.draw_header_footer
+def test_the_statement_screen_was_not_touched(tmp_path):
+    """
+    شاشة كشف الحساب بترسم قالبها بنفسها زي الأصل (محمد، 31 ديسمبر).
 
-    def spy(canv, doc, **kwargs):
-        calls.append(kwargs)
-        return original(canv, doc, **kwargs)
+    الطباعة بتنادي القالب المشترك، وكشف الحساب بيفضل على كوده القديم بالحرف —
+    التكرار مقبول، والتعديل في شاشته مرفوض.
+    """
+    source = open(SOURCE_PATH, encoding="utf-8").read()
+    assert "statement_pdf" not in source          # مفيش أي استيراد للقالب المشترك
+    assert 'canv.setFont(base_font, 16.2)' in source   # الهيدر لسه مرسوم هنا
 
-    monkeypatch.setattr(statement_pdf, "draw_header_footer", spy)
-    run_statement_export(str(tmp_path / "header.pdf"))
-
-    assert calls, "كشف الحساب مابيرسمش الهيدر بالقالب المشترك"
-    assert "كشف حساب" in calls[0]["title"]
-    assert calls[0]["logo_img"] is not None      # لوجو البنك
-    assert calls[0]["printed_at"]                 # سطر تاريخ الطباعة
+    target = tmp_path / "statement.pdf"
+    run_statement_export(str(target))
+    assert target.exists()
 
 
-def test_the_footer_date_stays_in_latin_order():
-    line = statement_pdf.ar_with_date(statement_pdf.LABEL_PRINTED_AT, "2026-12-31 20:58")
-    assert line.rstrip().endswith("2026-12-31 20:58")
-    assert "31-12-2026" not in line
+def test_the_print_footer_is_built_exactly_like_the_statement():
+    """فوتر الطباعة بيتشكّل كسطر واحد زي كشف الحساب بالحرف — من غير تنسيق جديد."""
+    print_template = open(os.path.join(ROOT, "gui", "statement_pdf.py"), encoding="utf-8").read()
+    assert 'ar(f"{LABEL_PRINTED_AT} {printed_at}")' in print_template
+
+    statement = open(SOURCE_PATH, encoding="utf-8").read()
+    assert "تاريخ الطباعة:" in statement and "{printed_at}" in statement
 
 
 def test_a_long_title_gets_a_smaller_font_than_a_short_one():
