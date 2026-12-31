@@ -11,7 +11,7 @@
   بيتطبّع لـ«0» قبل ما يتخزن.
 - العميل اللي بيتكتب «10» بيلاقي شيكاته المتخزنة تحت 000010.
 - شيكات فرع تاني أو عملة تانية مايجوش في النتيجة، والإجمالي بيجمع اللي ظهر بس.
-- اسم العميل بيروح للمسار المشترك بالفرع، وBNAME من tbl_asher احتياطي.
+- اسم العميل يتجاب من المسار المشترك المقيّد بالفرع، ويظهر «—» لو المسار ما لقاش اسم.
 - حساب فاضي أو عملة مش متحمّلة بيوقفوا البحث قبل أي استعلام، وفشل تحميل
   العملات بيظهر كخطأ في الشاشة مش كقائمة فاضية.
 
@@ -67,9 +67,13 @@ CENTRAL = pd.DataFrame([{"BBR": "001", "BCLNT": "000010", "BNAME": "محمد م�
 class FakeReader:
     """بديل query_cap.read_sql: بيرد على كل استعلام، وبيفلتر الشيكات بالباراميترات."""
 
-    def __init__(self, fail_currency=False):
+    def __init__(self, fail_currency=False, existing_tables=None, fail_cheques=False):
         self.calls = []
         self.fail_currency = fail_currency
+        self.existing_tables = ({"dbo.tbl_asher", "dbo.tbl_clients"}
+                                if existing_tables is None else set(existing_tables))
+        self.fail_cheques = fail_cheques
+        self.table_exists_calls = []
 
     def __call__(self, sql, con=None, *args, params=None, notice=None, **kwargs):
         statement = str(sql)
@@ -77,7 +81,13 @@ class FakeReader:
         params = dict(params or {})
         self.calls.append((statement, params))
 
+        if "object_id(" in low:
+            object_name = str(params.get("object_name", "")).strip().lower()
+            self.table_exists_calls.append(object_name)
+            return pd.DataFrame([{"table_exists": int(object_name in self.existing_tables)}])
         if "cheques_and_promissory_notes" in low:
+            if self.fail_cheques:
+                raise RuntimeError("[Microsoft][ODBC Driver 17] Invalid object name 'dbo.tbl_asher'")
             return self._filter(statement, params)
         if "tbl_currency" in low:
             if self.fail_currency:
@@ -297,24 +307,58 @@ def test_an_empty_result_shows_the_empty_state_not_an_error(page):
     assert not hasattr(page, "cheques_table")
 
 
-def test_the_asher_name_is_the_fallback_when_the_shared_path_finds_nothing(page, monkeypatch, reader):
-    """عميل مش في الأساسية ولا في جدول الفرع: BNAME من tbl_asher يملأ مكانه."""
-    original = reader
+def test_missing_asher_table_does_not_block_cheque_rows(page, reader):
+    reader.existing_tables.remove("dbo.tbl_asher")
 
-    def empty_names(sql, con=None, *args, params=None, notice=None, **kwargs):
-        low = str(sql).lower()
-        if "tbl_client_name" in low:
-            return pd.DataFrame(columns=["BNAME", "BADRS3", "BADRS4"])
-        if "tbl_cancelledclients" in low:
-            return pd.DataFrame(columns=["has_rows"])
-        if "where bclnt" in low:
-            return pd.DataFrame(columns=["BNAME"])
-        return original(sql, con, params=params)
-
-    monkeypatch.setattr(query_cap, "read_sql", empty_names)
     _search(page)
 
-    assert page._cust_name == "اسم من أشر"
+    assert len(page.cheques_table.rows) == 2
+    sql, _params = reader.cheque_calls()[0]
+    assert "tbl_asher" not in sql.lower()
+    assert page._cust_name == "محمد مجدي"
+    assert reader.table_exists_calls.count("dbo.tbl_asher") == 1
+
+
+def test_the_asher_table_probe_is_cached_between_searches(page, reader):
+    _search(page)
+    _search(page)
+
+    assert reader.table_exists_calls.count("dbo.tbl_asher") == 1
+
+
+def test_a_missing_branch_table_shows_a_short_arabic_error(page, reader):
+    errors = []
+    reader.existing_tables.remove("dbo.tbl_clients")
+    page.show_error = lambda message: errors.append(message)
+
+    _search(page)
+
+    assert errors == ["جدول بيانات فرع «الفرع الرئيسي» غير موجود."]
+    assert reader.cheque_calls() == []
+    assert "ODBC" not in errors[0]
+
+
+def test_a_database_error_is_not_shown_as_raw_odbc_text(page, reader):
+    errors = []
+    reader.fail_cheques = True
+    page.show_error = lambda message: errors.append(message)
+
+    _search(page)
+
+    assert errors == ["تعذر تحميل بيانات الشيكات والكمبيالات. حاول مرة أخرى."]
+    assert "ODBC" not in errors[0]
+    assert "Invalid object name" not in errors[0]
+
+
+def test_missing_shared_name_displays_an_em_dash_even_if_asher_has_a_name(page, monkeypatch):
+    monkeypatch.setattr(
+        statement_balance, "client_display_name",
+        lambda *args, **kwargs: statement_balance.CLIENT_UNKNOWN,
+    )
+
+    _search(page)
+
+    assert page._cust_name == "—"
 
 
 def test_a_currency_load_failure_is_shown_as_an_error(monkeypatch):

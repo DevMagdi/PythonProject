@@ -9,15 +9,17 @@
 - مفيش قيمة مستخدم بتتحط في نص الـSQL (القديم كان بيحطها بـN'{value}').
 - الأعمدة اللي بترجع هي اللي الشاشة بتعرضها بس — مفيش SELECT * ولا كود عملة
   ولا اسم عملة (الشاشة بتعرض اسم العملة اللي المستخدم اختارها).
-- اسم العميل الاحتياطي من tbl_asher بـOUTER APPLY TOP 1: رقم متكرر في الجدول
-  مايضاعفش الصفوف، فالإجمالي اللي فوق مايطلعش مضاعف.
+- اسم العميل يأتي من المسار المشترك. جدول ``tbl_asher`` اختياري ولا يدخل الاستعلام إلا بعد فحص وجوده.
 """
+import ast
 import os
 import re
 
 import pytest
 
 import screen_queries
+import statement_balance
+from utils import safe_table
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PAGE = os.path.join(ROOT, "gui", "pages", "cheques_and_promissory.py")
@@ -39,8 +41,21 @@ def _select_part(sql):
     return sql.split("FROM", 1)[0]
 
 
-def _build(branch="001", client="10001", currency="0"):
-    return screen_queries.cheques_and_promissory_rows(branch, client, currency)
+def _build(branch="001", client="10001", currency="0", include_client_names=True):
+    tree = ast.parse(_source())
+    function = next(node for node in tree.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "cheques_and_promissory_query")
+    namespace = {
+        "screen_queries": screen_queries,
+        "statement_balance": statement_balance,
+        "safe_table": safe_table,
+    }
+    module = ast.Module(body=[function], type_ignores=[])
+    exec(compile(module, PAGE, "exec"), namespace)
+    return namespace["cheques_and_promissory_query"](
+        branch, client, currency, include_client_names=include_client_names
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -188,15 +203,22 @@ def test_the_table_names_come_from_one_constant_each():
     assert "TBL_Cheques_and_promissoryNotes" not in sql
 
 
-def test_the_client_name_join_is_the_old_source_but_not_the_displayed_name():
-    """
-    tbl_asher هو نفس مصدر الكود القديم، لكنه مش الاسم المعروض: ربطه برقم
-    العميل لوحده ممكن يجيب اسم عميل فرع تاني (باج كشف الحساب).
-    """
+def test_a_missing_asher_table_builds_the_query_without_the_optional_apply():
+    sql, params = _build("001", "10001", "0", include_client_names=False)
+
+    assert "tbl_asher" not in sql.lower()
+    assert "outer apply" not in sql.lower()
+    assert "CAST(NULL AS NVARCHAR(200)) AS BNAME" in sql
+    assert ":branch_0" in sql and params["branch_0"] == "001"
+
+
+def test_the_client_name_display_uses_only_the_shared_path():
     source = _source()
     assert "statement_balance.client_display_name(" in source
     assert "def _display_name(" in source
     assert "statement_balance.CLIENT_UNKNOWN" in source
+    assert 'return "—"' in source
+    assert "self.fix_arabic_name(name)" not in source
 
 
 def test_the_currency_list_carries_the_code_and_the_name():
@@ -211,20 +233,35 @@ def test_the_currency_list_carries_the_code_and_the_name():
 # ---------------------------------------------------------------------------
 # الشاشة: بتستخدم المنطق المشترك مش نسخة قديمة
 # ---------------------------------------------------------------------------
-def test_the_screen_uses_the_shared_query_builder():
+def test_the_screen_uses_the_page_query_builder_and_shared_currency_query():
     source = _source()
-    assert "screen_queries.cheques_and_promissory_rows(" in source
+    assert "cheques_and_promissory_query(" in source
     assert "screen_queries.currencies()" in source
 
 
-def test_the_screen_never_builds_sql_itself():
+def test_the_page_query_builder_uses_constants_and_bound_parameters():
     source = _source()
-    assert "[dbo].[tbl_cheques_and_promissory_notes]" not in source
-    assert "SELECT " not in source
+    assert "safe_table(screen_queries.CHEQUES_AND_PROMISSORY_TABLE)" in source
+    assert 'params["currency"]' in source
+    assert "SELECT cp.CCHNO" in source
 
+
+def test_table_existence_probe_is_parameterized_and_cached():
+    source = _source()
+    assert "OBJECT_ID(:object_name, N'U')" in source
+    assert 'params={"object_name": object_name}' in source
+    assert "self._table_exists_cache" in source
+    assert "include_client_names=has_asher" in source
+
+
+def test_database_errors_are_wrapped_with_short_arabic_messages():
+    source = _source()
+    assert "تعذر تحميل بيانات الشيكات والكمبيالات. حاول مرة أخرى." in source
+    assert "تعذر التحقق من جدول بيانات فرع" in source
+    assert "Invalid object name" not in source
 
 def test_the_screen_loads_currencies_through_the_shared_async_helper():
-    """التحميل على run_async وعند أول عرض (on_show) مش في build، فبيقع جوه نطاق السجل."""
+    """تحميل العملات يتم عبر run_async عند أول عرض."""
     source = _source()
     assert "self.run_async(work, apply)" in source
     assert "threading" not in source
@@ -260,6 +297,7 @@ def test_the_empty_state_has_one_source():
 
 
 def test_the_screen_is_registered_and_in_the_menu():
+    pytest.importorskip("tkinter", reason="tkinter مش متاح على الجهاز ده")
     from gui.pages import PAGE_REGISTRY
     import gui.main_window as main_window
 
