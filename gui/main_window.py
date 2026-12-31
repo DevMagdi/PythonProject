@@ -144,13 +144,27 @@ class MainWindow(ctk.CTk):
 
         # Window Setup
         self.title("Faisal Islamic Bank | Data Integration Hub")
-        # شاشة «تسجيل شركات الأوراق المالية» تسعة أعمدة بعناوين عربية طويلة، فمحتاجة
-        # عرض أكبر من 1200 عشان تدخل كلها من غير سكرول أفقي. الحد الأدنى زي ما هو،
-        # والنافذة بتفتح على الشاشة كاملة على ويندوز (zoomed) زي الأول.
-        self.geometry("1440x880")
-        # سيتركس كتير بيشغّل 1024×768. نافذة 1200×800 من غير حد أدنى كانت بتقطع
-        # كارت الترخيص تحت حدود الشاشة، فبنحدد حد أدنى وبنفتح على الشاشة كاملة.
-        self.minsize(1024, 640)
+        # مقاس النافذة من الشاشة الحقيقية، مش رقم ثابت: على ويندوز بتكبير ١٢٥٪
+        # أو ١٥٠٪ الشاشة الفعلية أصغر من 1440×880، والنافذة اللي أكبر من الشاشة
+        # بيتقطع الجزء اللي تحت منها. والحد الأدنى القديم (1024×640) كان بيفرض
+        # القطع ده حتى مع zoomed، لأن 640 أطول من مساحة العمل على شاشة قصيرة.
+        # فبنحسب من winfo_screenwidth/height ناقص هامش، والحد الأدنى بيتقصّ معاها.
+        try:
+            screen_w = int(self.winfo_screenwidth() or 1024)
+            screen_h = int(self.winfo_screenheight() or 768)
+        except Exception:
+            screen_w, screen_h = 1024, 768
+        win_w = max(900, min(1440, screen_w - 24))
+        win_h = max(520, min(880, screen_h - 80))
+        self.geometry(f"{win_w}x{win_h}+0+0")
+        self.minsize(min(1024, win_w), min(640, win_h))
+        # تكبير Tk من الـDPI الفعلي: 96 → 1.0، 120 → 1.25، 144 → 1.5
+        try:
+            dpi = float(self.winfo_fpixels("1i"))
+            if dpi > 0:
+                self.tk.call("tk", "scaling", dpi / 72.0)
+        except Exception:
+            pass
         try:
             self.state("zoomed")
         except Exception:
